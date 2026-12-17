@@ -43,7 +43,12 @@ of it the machine working.
 | Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
 
 After the install the repository lives on the box as the agent's own (`/srv/git/opsbox.git`), and the
-console can change and re-ship itself: ask it to.
+console can change and re-ship itself: ask it to. `opsbox-update` (or "update yourself from upstream" in
+a chat) brings later improvements from this repository, checked before they go live and put back if
+they do not work.
+
+The console's own files here are not written by hand: they are made from the console this kit came out
+of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([docs/ADR/0022](docs/ADR/0022-made-from-the-console-it-came-out-of.md)).
 
 ## What the console does
 
@@ -51,8 +56,14 @@ console can change and re-ship itself: ask it to.
 - Messages sent while the agent is busy are held and delivered in order; "Send now" cuts in.
 - A chat that was cut off (a crash, an API error, a reboot) is picked up again by itself.
 - Notifications to your own browser or phone when a chat finishes, needs you, or stops.
-- Attach photos and files; the agent hands files back through "Files left for you".
-- Sign-in is one account, a password plus an authenticator code, with wrong tries limited.
+- A chat at work always says so: the page does not trust one reading of the screen to call it stopped.
+- Attach photos and files; the agent hands files back through "Files left for you", and a report it
+  writes opens in your browser as a page.
+- A long press on a chat deletes it; it can be brought back for 30 days.
+- A question nobody answers is said on your phone and answered "no" after three minutes, so a chat
+  never waits for good.
+- Sign-in is one account, a password plus an authenticator code, with wrong tries limited by browser and
+  in total. Every page sends HSTS and a content policy; each app's data is closed to other accounts.
 - Each chat works in its own copy of a repository, so two chats never write over each other.
 
 ## What it was proven on
@@ -89,4 +100,5 @@ should treat a machine that is different or already in use.
     docs/APPS.md         shipping apps: the contract, new and existing apps, data, sign-in
     docs/RUNBOOK.md      day two: updates, switching Claude account, rollback, restore, lockout
     docs/ADR/            the decisions behind the console, and what each one cost
+    KIT-SOURCE           which files are made upstream, from which commit, and their hashes
     install/  bin/  kit/  console/  template/  tools/

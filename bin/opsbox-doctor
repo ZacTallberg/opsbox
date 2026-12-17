@@ -80,7 +80,8 @@ c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TP/healthz");
 c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AP/status"); [ "$c" = 403 ] && ok "control plane refuses a request with no signed-in operator (:$AP)" || fail "control plane answered ${c:-nothing} to an anonymous request (want 403)"
 if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ":($TP|$AP)$" | grep -vq '^127\.0\.0\.1:'; then fail "a console port listens beyond loopback"; else ok "console ports listen on loopback only"; fi
 if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$AP/" 2>/dev/null; then fail "another account on the box can reach the console's ports (opsbox-firewall.service)"; else ok "other accounts on the box are refused the console's ports"; fi
-ALOG=/var/log/opsbox/actions.jsonl
+# One file a month; an install from before that has the single file.
+ALOG=/var/log/opsbox/actions-$(date -u +%Y-%m).jsonl; [ -e "$ALOG" ] || ALOG=/var/log/opsbox/actions.jsonl
 if [ -e "$ALOG" ]; then
   if lsattr "$ALOG" 2>/dev/null | cut -d' ' -f1 | grep -q a; then ok "action log is append-only ($(wc -l < "$ALOG") lines)"; else fail "the action log can be rewritten: $ALOG is not append-only"; fi
   grep -qs 'tool-log.py' "/home/$U/.claude/settings.json" && ok "the agent's actions are logged (hook installed)" || fail "the action-log hook is missing from /home/$U/.claude/settings.json"

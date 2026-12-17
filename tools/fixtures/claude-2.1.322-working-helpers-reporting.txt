@@ -1,0 +1,45 @@
+
+● Agent "Sleep 50 agent 2" is waiting on its own background work · 1s
+
+● Agent "Sleep 50 agent 3" is waiting on its own background work · 2s
+
+● STARTED
+
+✻ Waiting for 3 background agents to finish
+
+● Agent "Sleep 50 agent 4" is waiting on its own background work · 1s
+
+● Agent "Sleep 50 agent 5" is waiting on its own background work · 2s
+
+● ok
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Sleep 50 agent 6" is waiting on its own background work · 2s
+
+● ok
+
+✻ Cooked for 10s · done 10:01 AM · 3 shells still running
+
+● Agent "Sleep 50 agent 1" finished · 51s
+
+● ok
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Sleep 50 agent 2" finished · 51s
+
+* Transmogrifying…
+  ⎿  Tip: Use Plan Mode to prepare for a complex request before making changes. Press shift+tab twice to enable.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 3 shells · /tasks to see subagents · esc to interrupt · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Sleep 50 agent 3                                                                                                                         51s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 4                                                                                                                          1s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 5                                                                                                                          2s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 6                                                                                                                          2s · ↓ 10.9k tokens
+

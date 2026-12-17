@@ -131,7 +131,7 @@ Set in `/etc/opsbox/opsbox.env` as `OPSBOX_CLAUDE_FLAGS`, then install the kit a
   that you accept responsibility for what it runs; nothing is delivered until you accept. This is how
   the setup this came from runs: the point of the console is that you approve nothing.
 
-Either way, every command, edit and fetch the agent makes is written to `/var/log/opsbox/actions.jsonl`
+Either way, every command, edit and fetch the agent makes is written to `/var/log/opsbox/` (one file a month)
 before it runs, and the agent cannot rewrite that file.
 
 The first time Claude Code starts for a new account it shows its security notes and asks whether to

@@ -13,6 +13,7 @@
   form { width:min(340px, calc(100vw - 48px)); display:grid; gap:12px; }
   h1 { font-size:20px; font-weight:600; margin:0 0 6px; }
   label { display:grid; gap:4px; font-size:13px; color:#9da7b3; }
+  [hidden] { display:none !important; }
   input { font:inherit; padding:11px 12px; border-radius:8px; border:1px solid #30363d; background:#161b22; color:inherit; }
   input:focus { outline:2px solid #58a6ff; outline-offset:1px; }
   button { font:inherit; font-weight:600; padding:12px; border:0; border-radius:8px; background:#238636; color:#fff; cursor:pointer; }
@@ -29,7 +30,7 @@
   <button id="b">Sign in</button>
   <p id="e" role="alert"></p>
 </form>
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   var f = document.getElementById("f"), b = document.getElementById("b"), e = document.getElementById("e");
   function csrf() { var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; }

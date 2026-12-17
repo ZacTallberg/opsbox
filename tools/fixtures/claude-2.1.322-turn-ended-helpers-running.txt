@@ -1,0 +1,45 @@
+   ├ Sleep 50 agent 1
+   ├ Sleep 50 agent 2
+   ├ Sleep 50 agent 3
+   ├ Sleep 50 agent 4
+   ├ Sleep 50 agent 5
+   └ Sleep 50 agent 6
+
+● Agent "Sleep 50 agent 1" is waiting on its own background work · 2s
+
+● Agent "Sleep 50 agent 2" is waiting on its own background work · 1s
+
+● Agent "Sleep 50 agent 3" is waiting on its own background work · 2s
+
+● STARTED
+
+✻ Waiting for 3 background agents to finish
+
+● Agent "Sleep 50 agent 4" is waiting on its own background work · 1s
+
+● Agent "Sleep 50 agent 5" is waiting on its own background work · 2s
+
+● ok
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Sleep 50 agent 6" is waiting on its own background work · 2s
+
+● ok
+
+✻ Cooked for 10s · done 10:01 AM · 6 shells still running
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 6 shells · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Sleep 50 agent 1                                                                                                                          2s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 2                                                                                                                          1s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 3                                                                                                                          2s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 4                                                                                                                          1s · ↓ 10.8k tokens
+  ◯ general-purpose  Sleep 50 agent 5                                                                                                                          2s · ↓ 10.8k tokens
+  ↓ 1 more
+
+

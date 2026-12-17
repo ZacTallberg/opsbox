@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Who may reach the operator console's two ports (docs/ADR/0010). Run as root by opsbox-firewall.service.
+# Who may reach the operator console's two ports (ADR 0010). Run as root by ops-console-firewall.
 #
 # The ports listen on loopback with no sign-in of their own: nginx reaches them only after the ops
 # app has confirmed the operator's session. So the rule names who is let in, and everyone else on
@@ -8,10 +8,13 @@
 #   www-data    nginx
 #   the agent   its own checks and tests
 # usage: console-firewall.sh <first port> <last port> <agent account>
+# The same rule guards the site studios' console ports (7791-7794), which had the same fault: their
+# own units keep the site agents off them by name and left them open to every other account. A site
+# agent is not let in to its own console either, so it cannot drive or answer itself.
 # Safe to run again: the chain is replaced in one step, so there is no moment with no rule.
 set -euo pipefail
 FIRST="$1"; LAST="$2"; AGENT="$3"
-CHAIN="${CONSOLE_FW_CHAIN:-OPSBOX}"
+CHAIN="${CONSOLE_FW_CHAIN:-OPSCONSOLE}"
 JUMP=(OUTPUT -o lo -p tcp -m multiport --dports "$FIRST:$LAST" -j "$CHAIN")
 {
   echo "*filter"
@@ -25,7 +28,9 @@ JUMP=(OUTPUT -o lo -p tcp -m multiport --dports "$FIRST:$LAST" -j "$CHAIN")
   echo "COMMIT"
 } | iptables-restore --noflush
 iptables -C "${JUMP[@]}" 2>/dev/null || iptables -I "${JUMP[@]}"
-# Rules from an earlier version of this kit that named single accounts to keep out: the chain covers them.
+# The rules from before this one named two accounts to keep out; the chain covers them. Rules that
+# belong to another unit (a site studio's own firewall) are left for that unit: CONSOLE_FW_KEEP_OLD=1.
+[ "${CONSOLE_FW_KEEP_OLD:-}" = 1 ] && exit 0
 old="$(iptables -S OUTPUT | grep -E -- "--dports $FIRST:$LAST .*--uid-owner [0-9]+ -j REJECT" || true)"
 if [ -n "$old" ]; then
   while read -r rule; do

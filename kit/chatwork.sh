@@ -10,7 +10,9 @@
 # The copy is a git worktree of ~/work/<repo>: same history, separate files, branch chat-<id>.
 # Commit there. `--land` rebases onto what other chats pushed meanwhile and pushes to main; if two
 # chats changed the same lines it stops and says so, with both versions kept, instead of one
-# silently overwriting the other.
+# silently overwriting the other. It also stops a commit that would undo what another chat landed
+# since this copy last saw main: that is what a squash made with `git reset --soft origin/main`
+# on older files does (ADR 0012). CHATWORK_UNDO_OK=1 lands it anyway, when undoing is the point.
 set -euo pipefail
 WORK=${CHATWORK_ROOT:-$HOME/work}
 chat="${CONSOLE_CHAT:-}"
@@ -43,6 +45,7 @@ case "$cmd" in
       if git -C "$main" rev-parse -q --verify "$branch" >/dev/null; then git -C "$main" worktree add -q "$mine" "$branch"
       else git -C "$main" worktree add -q -b "$branch" "$mine" "$base"; fi
       git -C "$mine" branch -q --set-upstream-to="$base" >/dev/null
+      git -C "$mine" update-ref "refs/chatwork/$short" "$(git -C "$mine" rev-parse HEAD)"
       echo "chatwork: made $mine on $branch from $base. Commit here, then: chatwork --land $repo" >&2
     fi
     echo "$mine" ;;
@@ -56,13 +59,58 @@ case "$cmd" in
       echo "  In $mine run: git rebase $base   then settle the marked files, git rebase --continue, and land again." >&2
       exit 1
     fi
+    # What main would hold if this copy's work since it last saw main were added to main as it is now.
+    # When that merges cleanly and is not what HEAD holds, HEAD has dropped another chat's change.
+    seen=$(git -C "$mine" rev-parse -q --verify "refs/chatwork/$short" 2>/dev/null || git -C "$mine" reflog show --format=%H "$branch" 2>/dev/null | tail -1 || true)
+    if [ -n "$seen" ] && [ "${CHATWORK_UNDO_OK:-}" != 1 ] && git -C "$mine" merge-base --is-ancestor "$seen" "$base" 2>/dev/null; then
+      undone=""; whole=""
+      if out=$(git -C "$mine" merge-tree --write-tree --merge-base="$seen" "$base" HEAD 2>/dev/null); then
+        whole=$(head -1 <<<"$out")
+        if [ -n "$whole" ] && [ "$whole" != "$(git -C "$mine" rev-parse 'HEAD^{tree}')" ]; then
+          undone=$(git -C "$mine" diff --name-only HEAD "$whole" | head -20 | tr '\n' ' ')
+        fi
+      else
+        # The other chats' changes and this copy's touch the same lines, so git cannot say what both
+        # together would be. Until 2026-12-17 that case was let through unlooked at, and a commit
+        # made from older files took a whole change of another chat's off main (ADR 0015). So look
+        # at what was added to main since this copy last saw it, file by file: a file of theirs
+        # that is gone, or one that has lost half or more of the lines they added, was undone.
+        whole=""
+        while IFS= read -r f; do
+          [ -n "$f" ] || continue
+          theirs=$(git -C "$mine" diff -U0 "$seen" "$base" -- "$f" | grep '^+' | grep -v '^+++' | cut -c2- | grep -v '^[[:space:]]*$' | LC_ALL=C sort -u || true)
+          [ -n "$theirs" ] || continue
+          n=$(wc -l <<<"$theirs")
+          if git -C "$mine" cat-file -e "HEAD:$f" 2>/dev/null; then
+            gone=$(LC_ALL=C comm -23 <(printf '%s\n' "$theirs") <(git -C "$mine" show "HEAD:$f" | LC_ALL=C sort -u) | wc -l)
+          else
+            gone=$n
+          fi
+          if [ "$gone" -ge 3 ] && [ $((gone * 2)) -ge "$n" ]; then undone="$undone$f "; fi
+        done < <(git -C "$mine" diff --name-only "$seen" "$base")
+      fi
+      if [ -n "$undone" ]; then
+        echo "chatwork: this would undo what another chat landed on main since this copy last saw it. Nothing was pushed." >&2
+        echo "  Files that would lose their change: $undone" >&2
+        echo "  It happens when a commit is made on top of $base from files older than it (git reset --soft $base)." >&2
+        if [ -n "$whole" ]; then
+          echo "  To keep both: in $mine run  git read-tree -u --reset $whole && git commit -q --amend --no-edit  then land again." >&2
+        else
+          echo "  To keep both: in $mine run  git checkout $base -- <those files>  make your own changes to them again, git commit --amend, then land again." >&2
+        fi
+        echo "  To undo their change on purpose: CHATWORK_UNDO_OK=1 chatwork --land $repo" >&2
+        exit 1
+      fi
+    fi
     git -C "$mine" push -q origin "HEAD:${base#origin/}"
     git -C "$mine" fetch -q origin
+    git -C "$mine" update-ref "refs/chatwork/$short" "$(git -C "$mine" rev-parse HEAD)"
     echo "landed $(git -C "$mine" rev-parse --short=7 HEAD) on ${base#origin/}; ship from $mine" ;;
   done)
     [ -d "$mine" ] || exit 0
     git -C "$mine" fetch -q origin
     [ -z "$(git -C "$mine" status --porcelain)" ] || { echo "chatwork: the copy has changes that are not committed; not removed" >&2; exit 1; }
     [ "$(git -C "$mine" rev-list --count "$base..HEAD")" = 0 ] || { echo "chatwork: the copy has commits that are not on main; land them first" >&2; exit 1; }
-    git -C "$main" worktree remove "$mine" && git -C "$main" branch -q -D "$branch" && echo "removed $mine" ;;
+    git -C "$main" worktree remove "$mine" && git -C "$main" branch -q -D "$branch" && echo "removed $mine"
+    git -C "$main" update-ref -d "refs/chatwork/$short" 2>/dev/null || true ;;
 esac

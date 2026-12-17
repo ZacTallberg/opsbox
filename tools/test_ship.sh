@@ -90,4 +90,33 @@ check "two chats changing the same lines: the second is stopped, told, and loses
   '[ $code = 1 ] && grep -q "same lines" <<<"$ob" && [ "$(git -C "$T/demo.git" show main:app/page.txt)" = a-says ] && [ "$(cat "$b/app/page.txt")" = b-says ] && [ -z "$(git -C "$b" status --porcelain)" ]' "$ob"
 od=$(CONSOLE_CHAT=bbbbbbbb-2222 cw --done demo 2>&1); oa=$(CONSOLE_CHAT=aaaaaaaa-1111 cw --done demo 2>&1)
 check "a copy with work not on main is not removed; a landed one is" '[ -d "$b" ] && grep -q "not on main" <<<"$od" && [ ! -d "$a" ]' "$od / $oa"
+# A squash onto main's tip from files older than it would undo what another chat landed in between.
+c=$(CONSOLE_CHAT=cccccccc-3333 cw demo 2>/dev/null); d=$(CONSOLE_CHAT=dddddddd-4444 cw demo 2>/dev/null)
+(cd "$d" && echo from-d > d.txt && printf 'top\nmiddle\nbottom\n' > shared.txt && git add -A && git commit -q -m d) && CONSOLE_CHAT=dddddddd-4444 cw --land demo >/dev/null 2>&1
+(cd "$c" && echo from-c > c.txt && git add -A && git commit -q -m "wip c" && git fetch -q origin && git add -A && git reset -q --soft origin/main && git commit -q -m "c, squashed")
+oc=$(CONSOLE_CHAT=cccccccc-3333 cw --land demo 2>&1); code=$?
+check "a squashed commit that would undo another chat's landed work is stopped, and the files are named" \
+  '[ $code = 1 ] && grep -q "d.txt" <<<"$oc" && git -C "$T/demo.git" cat-file -e main:d.txt && ! git -C "$T/demo.git" cat-file -e main:c.txt 2>/dev/null' "$oc"
+fix=$(grep -o 'git read-tree -u --reset [0-9a-f]*' <<<"$oc")
+(cd "$c" && $fix && git commit -q --amend --no-edit); oc=$(CONSOLE_CHAT=cccccccc-3333 cw --land demo 2>&1); code=$?
+check "the way on that it prints keeps both chats' work, and then it lands" \
+  '[ $code = 0 ] && [ "$(git -C "$T/demo.git" show main:d.txt)" = from-d ] && [ "$(git -C "$T/demo.git" show main:c.txt)" = from-c ]' "$oc"
+(cd "$d" && git pull -q --rebase && printf 'top\nmiddle, by d\nbottom\n' > shared.txt && git commit -q -am "d again") && od=$(CONSOLE_CHAT=dddddddd-4444 cw --land demo 2>&1); code=$?
+check "ordinary work on top of what others landed is not mistaken for undoing it" '[ $code = 0 ] && git -C "$T/demo.git" cat-file -e main:c.txt' "$od"
+(cd "$c" && git pull -q --rebase && git rm -q d.txt && git commit -q -m "c removes d's file on purpose")
+oc=$(CONSOLE_CHAT=cccccccc-3333 cw --land demo 2>&1); code=$?
+check "work of this chat's own that changes another chat's earlier file is its to land" '[ $code = 0 ] && ! git -C "$T/demo.git" cat-file -e main:d.txt 2>/dev/null' "$oc"
+
+# The same undoing, when the two chats also touched the same lines (git cannot merge them, and until
+# 2026-12-17 that case went through unlooked at: a whole change of another chat's came off main).
+e=$(CONSOLE_CHAT=eeeeeeee-5555 cw demo 2>/dev/null); f=$(CONSOLE_CHAT=ffffffff-6666 cw demo 2>/dev/null)
+(cd "$f" && printf 'one\ntwo\nthree\nfour\nfive\n' > f.txt && printf 'top\nmiddle, by f\nbottom\n' > shared.txt && git add -A && git commit -q -m f) && CONSOLE_CHAT=ffffffff-6666 cw --land demo >/dev/null 2>&1
+(cd "$e" && printf 'top\nmiddle, by e\nbottom\n' > shared.txt && echo from-e > e.txt && git add -A && git commit -q -m "wip e" && git fetch -q origin && git reset -q --soft origin/main && git commit -q -m "e, squashed from older files")
+oe=$(CONSOLE_CHAT=eeeeeeee-5555 cw --land demo 2>&1); code=$?
+check "undoing another chat's work is stopped even when both touched the same lines" \
+  '[ $code = 1 ] && grep -q "f.txt" <<<"$oe" && [ "$(git -C "$T/demo.git" show main:f.txt | wc -l)" = 5 ] && ! git -C "$T/demo.git" cat-file -e main:e.txt 2>/dev/null' "$oe"
+(cd "$e" && git checkout -q origin/main -- f.txt shared.txt && printf 'top\nmiddle, by e after f\nbottom\n' > shared.txt && git add -A && git commit -q --amend --no-edit)
+oe=$(CONSOLE_CHAT=eeeeeeee-5555 cw --land demo 2>&1); code=$?
+check "with their files put back and its own change made again, it lands, and one changed line of theirs is not mistaken for undoing" \
+  '[ $code = 0 ] && git -C "$T/demo.git" cat-file -e main:f.txt && git -C "$T/demo.git" cat-file -e main:e.txt && [ "$(git -C "$T/demo.git" show main:shared.txt | sed -n 2p)" = "middle, by e after f" ]' "$oe"
 exit $((bad > 0))

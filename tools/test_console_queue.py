@@ -27,6 +27,9 @@ cases = {
     "idle (a dialog left on screen above a new prompt)": DIALOG + "\n\n ▐▛███▛█   Claude Code v2.1.322\n" + BOX + "\n",
     "working (prompt wording in its output)": PROMPT + WORDS + "✶ Deliberating… (12s · ↓ 2k tokens)\n" + BOX + " · esc to interrupt\n",
     "error": PROMPT + "\n  ⎿  API Error: 529 overloaded\n\n❯ \n",
+    "idle (an answer whose own lines start with the words of an error)":
+        PROMPT + "\n● This is what the log said:\n  API Error: 529 overloaded\n  You're out of usage credits.\n" + BOX + "\n",
+    "error (out of usage credits, as 2.1.322 draws it)": PROMPT + "\n  ⎿  You're out of usage credits. /model to switch models.\n\n❯ \n",
     "error (usage limit)": PROMPT + "\nClaude usage limit reached. Your limit will reset at 5pm.\n\n❯ \n",
     "needs-you (approval dialog, 2.1.322)": DIALOG,
     "needs-you (a dialog that is not a yes/no)": PROMPT + "\n Is this a project you trust?\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel\n",
@@ -39,12 +42,77 @@ for name, pane in cases.items():
     bad += not ok
     print(("ok  " if ok else "FAIL"), f"classify {name}: {got}")
 
+# A console whose agent runs in auto mode is asked this the first time a file tool reaches outside the
+# work folder. It is a yes/no the page can answer, not a question to send the operator to a terminal for.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-read-outside.txt"), encoding="utf-8") as f:
     READ_OUTSIDE = f.read()
 got = (c._classify(PROMPT + "\n" + READ_OUTSIDE), c._dialog(PROMPT + "\n" + READ_OUTSIDE))
 ok = got == ("needs-you", {"approve": True})
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"auto mode's question about reading outside the work folder is a yes/no the page can answer: {got}")
+
+# The list of helper agents Claude Code draws under its mode line (ADR 0017). HELPERS is this console's
+# own screen on 2026-12-17, at work with seven helpers, when the page said it had stopped (captured with
+# five still listed; the "↓ 2 more" row is put back as it stood a minute earlier).
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-helpers-working.txt"), encoding="utf-8") as f:
+    HELPERS = f.read()
+got = c._classify(HELPERS)
+ok = got == "working"
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a chat at work with helper agents listed under its mode line reads as working: {got}")
+
+rested = "\n".join(l for l in HELPERS.replace(" · esc to interrupt", "").splitlines() if not l.startswith("✽"))
+got = c._classify(rested)
+ok = got == "idle" and "esc to interrupt" not in rested and "Roosting" not in rested
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the same screen with the turn over and helpers still listed reads as idle: {got}")
+
+got = c._last_line(HELPERS)
+ok = got not in ("main", "") and "general-purpose" not in got
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"what the chat is doing is not read out of the helpers' list: {got!r}")
+
+wrong = []
+for n in range(1, 41):
+    for row in ("  ◯ general-purpose  Reading a file {i}", "  some later panel, line {i}", "tasks {i}"):
+        under = "\n".join(row.format(i=i) for i in range(n))
+        if c._classify(PROMPT + "\n✶ Deliberating… (12s · ↓ 2k tokens)\n" + BOX + " · esc to interrupt\n\n  ● main\n" + under + "\n") != "working":
+            wrong.append(("working", n, row))
+        if c._classify(PROMPT + "\n✻ Baked for 3s\n" + BOX + "\n\n  ● main\n" + under + "\n  ◯ general-purpose  Fixing the esc to interrupt reader\n") != "idle":
+            wrong.append(("idle", n, row))
+ok = not wrong
+bad += not ok
+print(("ok  " if ok else "FAIL"), "1 to 40 lines of anything under the mode line change nothing, and a helper's own words are not state", wrong[:3])
+
+stale = PROMPT + "\n* Working… (1s · ↓ 1 tokens)\n" + BOX + " · esc to interrupt\n● done\n✻ Baked for 3s\n" + BOX + "\n\n  ● main\n  ◯ general-purpose  Reading\n"
+ok = c._classify(stale) == "idle"
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a spinner line left higher up the screen by an earlier turn is not this turn's")
+
+typed = f"\n{RULE}\n❯ a message still in the box\n{RULE}\n  ⏵⏵ bypass permissions on · esc to interrupt\n\n  ● main\n" + "".join(f"  ◯ general-purpose  row {i}\n" for i in range(7))
+ok = c._in_box(PROMPT + typed) == "a message still in the box" and c._in_box(HELPERS) == ""
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a message left in the input box is seen with the helpers' list under it")
+
+# How many helpers a chat has at work, and commands left running: with its own turn over they are
+# why it is not finished (ADR 0018). Four more of Claude Code 2.1.322's own screens, from a scratch
+# chat that was asked to start six helpers: at work, at work as they report, its turn over with all
+# six still running, and after the last one.
+def screen(name):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-" + name + ".txt"), encoding="utf-8") as f:
+        return f.read()
+got = [(c._classify(p), c._helpers(p)) for p in (screen("working-six-helpers"), screen("working-helpers-reporting"),
+                                                 screen("turn-ended-helpers-running"), screen("idle-after-helpers"), HELPERS, DIALOG)]
+ok = got == [("working", {"agents": 6, "shells": 6}), ("working", {"agents": 4, "shells": 3}), ("idle", {"agents": 6, "shells": 6}),
+             ("idle", {"agents": 0, "shells": 0}), ("working", {"agents": 7, "shells": 0}), ("needs-you", {"agents": 0, "shells": 0})]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the helpers at work and the commands left running are counted, the rows that say 'more' included: {got}")
+
+listed = DIALOG.rstrip("\n") + "\n\n  ● main\n  ◯ general-purpose  Reading a file\n  ↓ 2 more\n"
+ok = c._classify(listed) == "needs-you" and c._dialog(listed) == {"approve": True}
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a dialog with the helpers' list drawn under it is still a dialog")
+
 ok = c._dialog(DIALOG) == {"approve": True} and c._permission_prompt(DIALOG)["command"] == "touch probe.txt" \
     and c._dialog(cases["needs-you (a dialog that is not a yes/no)"]) == {"approve": False} \
     and c._dialog(cases["idle (prompt and status wording in its output)"]) is None
@@ -216,15 +284,241 @@ record(rows[:2])
 before = c.chat("u-test")["tail"].get("dismissed")
 gone = c.dismiss("u-test", "cccc-3333")
 after = c.chat("u-test")["tail"].get("dismissed")
+# Rows that are not messages (Claude Code's own bookkeeping when a chat is opened) do not undo it.
 with open(path, "a", encoding="utf-8") as f:
-    f.write(json.dumps(rows[1]) + "\n")
-back = c.chat("u-test")["tail"]
-ok = before is None and gone == {"ok": True} and after is True and back["open"] is True and back.get("dismissed") is None \
+    f.write(json.dumps({"type": "last-prompt", "lastPrompt": "x"}) + "\n" + json.dumps({"type": "permission-mode", "mode": "bypass"}) + "\n")
+kept_ = c.chat("u-test")["tail"].get("dismissed")
+ok = before is None and gone == {"ok": True} and after is True and kept_ is True and c.dismiss("u-test", "/dev/zero").get("ok") is False \
     and c.dismiss("u-test", "no-such-chat").get("ok") is False
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a dismissal holds when the record only gains rows that are not messages, and a name that is not a chat is refused before anything is read")
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps(dict(rows[1], timestamp="2026-12-16T02:09:00.000Z")) + "\n")
+back = c.chat("u-test")["tail"]
+ok = back["open"] is True and back.get("dismissed") is None
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a dismissed cut off chat is not marked unfinished, and is marked again once it is written in and cut off again")
 # The operator console publishes no single site: preview, versions and undo are a site studio's, off unless switched on.
 ok = c.FEATURES == set() and c.start_undo(1).get("ok") is False and "no versions" in c.start_undo(1)["error"]
 bad += not ok
 print(("ok  " if ok else "FAIL"), "with no site features switched on, nothing can be put back")
+# A message typed into its chat just before the service was stopped is still on the list when the
+# service comes back. It is in the chat's record, so it is taken off the list, not sent a second time.
+with open(c._qfile("u-test"), "w") as f:
+    f.write("[]")
+c._live_activity = lambda t: {"activity": "idle"}
+c._windows = lambda s: [X]
+X = {"wid": "@9", "conv": "cccc-3333", "active": True}
+# The turn the message started took thirty steps before the service looked: it is still found.
+steps = [{"type": "assistant", "timestamp": "2026-12-17T03:00:%02d.000Z" % (10 + n), "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "step %d" % n}}]}} for n in range(30)]
+record(rows[:3] + [{"type": "user", "timestamp": "2026-12-17T03:00:05.000Z", "message": {"content": "ship it"}}] + steps)
+typed_at = 1797476400  # 2026-12-17T03:00:00Z
+sent.clear()
+for mark, text in ((typed_at, "ship it"), (typed_at, "ship the other one"), (None, "ship it")):
+    qid = c.queue_add("u-test", text, "cccc-3333")["id"]
+    if mark:
+        items = c._q_load("u-test"); items[-1]["sending"] = mark; c._q_save("u-test", items)
+st = {"idle_streak": 0, "waiting_since": 0.0}
+for _ in range(12):
+    st["waiting_since"] = 0.0
+    c.dispatch_step("u-test", X, st)
+ok = sent == [("@9", "ship the other one"), ("@9", "ship it")] and not c._q_load("u-test")
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a held message already in the chat's record is not sent a second time; one that is not there, and a later one with the same words, are sent: {sent}")
+ok = c._q_mark("u-test", "not-on-the-list") is False
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a held message that was removed a moment ago is not typed")
+# The second opinion on "idle" (ADR 0018). A screen nobody has taught the console to read (the next
+# Claude Code will draw one) still belongs to a chat at work when its window has been written to for
+# a while and the chat's record has a request with no finished answer: it reads as working, and once
+# that has lasted the screen is kept. One write is not work (tmux counts a window as written to when
+# it is merely put on screen), nor are the few seconds Claude Code draws for when it starts.
+STRANGE = PROMPT + "\n  a status line drawn some new way\n" + BOX.replace("bypass permissions on (shift+tab to cycle)", "a mode line drawn some new way") + "\n"
+facts = {"span": 30.0, "quiet": 1.0}
+c._writing = lambda target: (facts["span"], facts["quiet"], "cccc-3333")
+def reads(rs, span=30.0, quiet=1.0):
+    facts.update(span=span, quiet=quiet)
+    record(rs)
+    return c._read("@9", STRANGE)
+cut = rows[:2] + [{"type": "user", "timestamp": "2026-12-16T02:04:11.000Z", "message": {"content": [{"type": "tool_result", "content": "ok"}]}}]
+stopped = rows[:2] + [{"type": "user", "timestamp": "2026-12-16T02:04:12.000Z", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}]
+failed = rows[:2] + [{"type": "assistant", "isApiErrorMessage": True, "timestamp": "2026-12-16T02:04:13.000Z",
+                      "message": {"model": "<synthetic>", "stop_reason": "stop_sequence", "content": [{"type": "text", "text": "API Error: 529"}]}}]
+again = failed + [{"type": "user", "timestamp": "2026-12-16T02:05:00.000Z", "message": {"content": "try that again"}}]
+misread = os.path.join(c.LIVE_DIR, "misread")
+short = reads(cut, span=10.0)
+none_yet = not os.path.isdir(misread)
+got = [c._classify(STRANGE), short["activity"], short.get("by"), reads(cut)["activity"], reads(cut, span=0.0)["activity"], reads(cut, span=5.0)["activity"],
+       reads(rows[:3])["activity"], reads(stopped)["activity"], reads(failed)["activity"], reads(again)["activity"]]
+kept_screens = os.listdir(misread) if os.path.isdir(misread) else []
+ok = got == ["idle", "working", "writes", "working", "idle", "idle", "idle", "idle", "idle", "working"] and none_yet \
+    and len(kept_screens) == 1 and kept_screens[0].endswith("-cccc-333.txt")
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a screen that cannot be read is a chat at work while its window is written to under an unanswered request, and is kept once that has lasted: {got} {kept_screens}")
+# What tmux says of a window: one write (being put on screen is one) is not work; writes seen look
+# after look are; and what this service did to the window itself is not counted at all.
+real_writing = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(real_writing)
+clock = {"now": 1000.0, "at": 0}
+real_writing.time = type("T", (), {"time": staticmethod(lambda: clock["now"])})
+real_writing._tmux = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "@5\t%d\tcccc-3333\n" % clock["at"]})()
+def look(now, at):
+    clock.update(now=float(now), at=at)
+    return real_writing._writing("@5")[0]
+one = [look(1001, 1000), look(1003, 1000), look(1006, 1000)]
+steady = [look(1100 + n, 1100 + n) for n in range(0, 12, 2)]
+sparse = [look(1200, 1200), look(1210, 1210), look(1222, 1222)]
+gone = look(1300, 1222)
+real_writing._touch("@5", 30)
+ours = [look(1300 + n, 1300 + n) for n in range(0, 20, 4)]
+ok = one == [0, 0, 0] and steady == [0, 2, 4, 6, 8, 10] and sparse == [0, 10, 22] and gone == 0 and ours == [0] * 5
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"one write is not work, steady writing is, and a window this service has just opened is not counted: {one} {steady} {sparse} {ours}")
+# The keeper tells a chat to continue only when its screen has been still. With everything else
+# saying "cut off" (the screen reads idle, the record ends mid-step, minutes have passed), a screen
+# written to a moment ago is a chat doing something. And a chat seen working only by the second
+# opinion is not thereby the keeper's to restart: an old unfinished chat stays the admin's.
+record(cut)
+c._live_activity = lambda t: {"activity": "idle"}
+sent.clear()
+k = {"saw": True}
+facts.update(span=0.0, quiet=5.0)
+moving = [c.keeper_step("u-test", X, k) for _ in range(8)]
+facts["quiet"] = 120.0
+still = [c.keeper_step("u-test", X, k) for _ in range(5)]
+ok = moving == [""] * 8 and still == ["", "", "", "continued", ""] and sent == [("@9", c.KEEP_TEXT)]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a cut off chat is told to continue once, and only after its screen has been still: {moving} {still}")
+sent.clear()
+k = {}
+c._live_activity = lambda t: {"activity": "working", "by": "writes"}
+c.keeper_step("u-test", X, k)
+c._live_activity = lambda t: {"activity": "idle"}
+later = [c.keeper_step("u-test", X, k) for _ in range(8)]
+k2 = {}
+c._live_activity = lambda t: {"activity": "working"}
+c.keeper_step("u-test", X, k2)
+ok = not k.get("saw") and later == [""] * 8 and not sent and k2.get("saw") is True
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"only a chat seen at work on its own screen's word is the keeper's to restart: {k.get('saw')} {later} {k2.get('saw')}")
+# What only one console does lives in a module of its own; the service calls it and is never broken by it.
+site = os.path.join(os.environ["HOME"], "site_console.py")
+with open(site, "w") as f:
+    f.write("seen = []\n"
+            "def status_extra(api, s, w, pane, out):\n    out['plain'] = 'Editing the home page'; out['kit'] = api.APP\n"
+            "def sent(api, target, text):\n    seen.append((target, text))\n"
+            "def tick(api, s, w):\n    raise RuntimeError('a fault in the site module')\n")
+c.SITE_MODULE = site
+c._SITE.update(mod=None, tried=False)
+out = {}
+c._site("status_extra", "u-test", None, "", out)
+c._site("sent", "@1", "hello")
+import contextlib, io
+with contextlib.redirect_stderr(io.StringIO()) as err:
+    faulted = c._site("tick", "u-test", X)
+ok = out == {"plain": "Editing the home page", "kit": c.APP} and c._SITE["mod"].seen == [("@1", "hello")] and faulted is None \
+    and "a fault in the site module" in err.getvalue() and c._site("no_such_hook") is None
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a console's own module adds to the status, hears of sent messages, and a fault in it stays in it")
+ok = c._health_word({"status": "ok"}) == "ok" and c._health_word({"ok": True, "build": "b"}) == "ok" and c._health_word({"build": "b"}) == "unknown"
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a site that says it is well either way reads as well")
+# --- a question nobody answers (ADR 0021) ---
+def fixture(name):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", name), encoding="utf-8") as f:
+        return f.read()
+
+
+HELPER_ASKS, OWN_ASKS = fixture("claude-2.1.322-helper-rm-check.txt"), fixture("claude-2.1.322-rm-check-countdown.txt")
+h, o, plain = c._ask(HELPER_ASKS), c._ask(OWN_ASKS), c._ask(DIALOG)
+ok = c._classify(HELPER_ASKS) == "needs-you" and h["approve"] and h["who"] == "general-purpose" and h["limit"] is None \
+    and "could not be checked" in h["why"] and h["command"].startswith("cd /tmp/") and "rm -f $H/live" in h["command"] \
+    and o["who"] == "" and 100 < o["limit"] <= 120 and "could not be checked" in o["why"] and "automatically block" not in o["why"] \
+    and plain["command"] == "touch probe.txt" and plain["what"] == "Create empty probe.txt file" and plain["limit"] is None \
+    and c._ask(cases["idle (prompt and status wording in its output)"]) is None
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a question is read from its dialog: who asks, what would run, why, and Claude Code's own time limit")
+
+st = {"saw_working": False, "notified": False, "idle_streak": 0}
+notes = []
+for act in ("idle", "idle", "needs-you", "needs-you", "idle", "working", "needs-you", "needs-you"):
+    st, note = c.notifier_step(st, act)
+    notes.append(note[0] if note else None)
+ok = notes == [None, None, "Needs you", None, None, None, "Needs you", None]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a question is announced when it appears, once, even in a chat whose own turn ended long ago: {notes}")
+
+answered, logged = [], []
+keep = (c.respond, c._keeper_log, c.ASK_WAIT)
+c.respond = lambda target, decision: answered.append((target, decision)) or {"ok": True}
+c._keeper_log = lambda s, conv, what: logged.append(what)
+W = {"wid": "@7", "conv": "conv-7"}
+c.ASK_WAIT = 180
+c._ASKING.clear()
+early = c.ask_step("u-test", W, "needs-you", HELPER_ASKS, now=1000)
+still = c.ask_step("u-test", W, "needs-you", HELPER_ASKS, now=1179)
+late = c.ask_step("u-test", W, "needs-you", HELPER_ASKS, now=1181)
+own = [c.ask_step("u-test", {"wid": "@8", "conv": "c8"}, "needs-you", OWN_ASKS, now=t) for t in (1000, 5000)]
+notyes = [c.ask_step("u-test", {"wid": "@9", "conv": "c9"}, "needs-you", cases["needs-you (a dialog that is not a yes/no)"], now=t) for t in (1000, 5000)]
+c.ask_step("u-test", {"wid": "@6", "conv": "c6"}, "needs-you", HELPER_ASKS, now=1000)
+c.ask_step("u-test", {"wid": "@6", "conv": "c6"}, "working", "", now=1100)
+again = c.ask_step("u-test", {"wid": "@6", "conv": "c6"}, "needs-you", HELPER_ASKS, now=1200)
+ok = early is None and still is None and late and late["who"] == "general-purpose" and answered == [("@7", "deny")] \
+    and own == [None, None] and notyes == [None, None] and again is None and "unanswered for 181s" in logged[0]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a helper's question past its time is answered no, never yes; Claude Code's own countdown and other dialogs are left alone")
+c.ASK_WAIT = 0
+c._ASKING.clear()
+del answered[:]
+never = [c.ask_step("u-test", W, "needs-you", HELPER_ASKS, now=t) for t in (1000, 90000)]
+ok = never == [None, None] and not answered
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a console with no time limit set waits for its person")
+
+c.ASK_WAIT = 180
+words = c._ask_words(h)
+ok = "general-purpose helper" in words and "could not be checked" in words and "no in 3 min" in words \
+    and "no in 2 min" in c._ask_words(o) and "terminal view" in c._ask_words({"approve": False, "who": "", "what": "", "why": "", "limit": None})
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the notification says who asks, why, and when the answer becomes no: {words}")
+
+keep2 = (c._current, c._live_activity, c._pane, c.send_text, c.queue_add)
+typed, held = [], []
+c._current = lambda s, wins=None: {"wid": "@7", "conv": "conv-7"}
+c._live_activity = lambda t: {"activity": "needs-you"}
+c._pane = lambda t, lines=0: HELPER_ASKS
+c.send_text = lambda t, text: typed.append(text) or {"ok": True}
+c.queue_add = lambda s, text, conv=None: held.append(text) or {"ok": True, "id": "q", "queue": []}
+c.queue_list = lambda s, conv=None: []
+c._ASKING["@7"] = __import__("time").time() - 30
+yes = c.submit("u-test", "Okay.")
+other = c.submit("u-test", "ok but use the other folder")
+c._ASKING["@7"] = __import__("time").time()
+fresh = c.submit("u-test", "ok")
+ok = yes.get("state") == "answered" and answered == [("@7", "approve")] and other.get("state") == "queued" and other.get("held") == "question" \
+    and fresh.get("state") == "queued" and held == ["ok but use the other folder", "ok"] and not typed
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a plain yes typed under a question that has been on the page answers it; anything else is held and says why")
+c.respond, c._keeper_log, c.ASK_WAIT = keep
+c._current, c._live_activity, c._pane, c.send_text, c.queue_add = keep2
+
+sent = []
+keep3 = (c._ntfy_cfg, c.NTFY_MIN)
+import urllib.request
+real_open = urllib.request.urlopen
+urllib.request.urlopen = lambda req, timeout=0: sent.append((req.full_url, req.get_header("Title")))
+c._ntfy_cfg = lambda: {"NTFY_URL": "https://ntfy.example/topic-1"}
+c.NTFY_MIN = "high"
+c._notify_owner("Done: a chat", "m", "default")
+c._notify_owner("Needs you: a chat", "m", "high")
+c._ntfy_cfg = lambda: {"NTFY_URL": "https://ntfy.example/", "NTFY_TOPIC": "t2"}
+c.NTFY_MIN = ""
+c._notify_owner("Done: a chat", "m", "default")
+c._ntfy_cfg = lambda: {}
+c._notify_owner("Needs you: a chat", "m", "high")
+urllib.request.urlopen = real_open
+c._ntfy_cfg, c.NTFY_MIN = keep3
+ok = sent == [("https://ntfy.example/topic-1", "Needs you: a chat"), ("https://ntfy.example/t2", "Done: a chat")]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"ntfy takes an address with or without its topic, and a console can keep it for what needs its owner: {sent}")
 sys.exit(1 if bad else 0)

@@ -1,4 +1,4 @@
-"""The second step of the operator's sign-in: a six-digit code from an authenticator (docs/ADR/0010).
+"""The second step of the operator's sign-in: a six-digit code from an authenticator (ADR 0010).
 
 The password alone was the only thing between the internet and an agent with root on the box.
 With this on, a sign-in needs the password and a code that changes every 30 seconds (RFC 6238,
@@ -36,7 +36,7 @@ def code_at(secret, step):
 
 def matching_step(secret, code, now=None):
     """The time step a code is good for (this one, the one before or the one after), or 0."""
-    code = "".join(ch for ch in str(code or "") if ch.isdigit())
+    code = "".join(ch for ch in str(code or "") if ch in "0123456789")
     if len(code) != 6:
         return 0
     now_step = int((now or time.time()) // STEP)
@@ -72,15 +72,14 @@ def check(user, code, now=None):
     if row is None or _locked(user):
         return False
     step = matching_step(row.secret, code, now)
-    if step and step > row.last_step:
-        row.last_step = step
-        row.save(update_fields=["last_step"])
+    # One statement decides and records it, so two requests with the same code cannot both pass.
+    if step and SecondStep.objects.filter(pk=row.pk, last_step__lt=step).update(last_step=step):
         return True
     h = _hash(code)
     if not step and h in row.recovery:
-        row.recovery = [r for r in row.recovery if r != h]
-        row.save(update_fields=["recovery"])
-        return True
+        left = [r for r in row.recovery if r != h]
+        if SecondStep.objects.filter(pk=row.pk, recovery=row.recovery).update(recovery=left):
+            return True
     key = "second-step-fails:%d" % user.pk
     caches["throttle"].set(key, caches["throttle"].get(key, 0) + 1, CODE_WINDOW)
     return False

@@ -1,0 +1,31 @@
+{% extends "studio/console.html" %}
+{# This console: what it is called, what it suggests, and the rows only it has. The shared page is console.html. #}
+{% block site %}{ name: 'Operator', title: 'Operator console', live: '',
+    starters: [
+    ['Start a new app', 'what it is for'],
+    ['Change an app', 'which one, and what'],
+    ['Look into a problem', 'what you saw, and where'],
+    ['Improve this console', 'what gets in your way']
+  ],
+    welcome: '**This console reaches the whole box.** Say what you want in your own words. '
+    + 'I carry it through, check it live and tell you what I did.\n\n'
+    + '**Things to ask for:**\n\n'
+    + '- **A new app.** *“Start a notes app and put it live.”*\n'
+    + '- **A change to any app.** *“On the shop, add a filter for orders from this month.”*\n'
+    + '- **A look at something.** *“Is everything up? What changed today?”*\n'
+    + '- **A fix.** *“The contact form stopped sending mail. Find out why.”*\n'
+    + '- **A change to this console.** *“Make the chat list show which chats are unfinished.”*\n'
+    + '- **Something done with a file.** Attach it with the paperclip and say what it is for.\n\n'
+    + 'Chats keep working when you leave. Open another from the menu and come back when it suits you.' }{% endblock %}
+{% block menu %}<button class="drow" id="files"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Files left for you<span class="tail">&#8599;</span></button>
+    <button class="drow" id="secondstep"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="secondsteptext">Sign-in settings{% if second_on %} · second step on{% endif %}</span><span class="tail">&#8599;</span></button>{% endblock %}
+{% block menu_end %}<button class="drow" id="signout"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/></svg>Sign out</button>{% endblock %}
+{% block script %}  $('files').onclick = function () { window.open('/studio/console/files/', '_blank', 'noopener'); };
+  $('secondstep').onclick = function () { window.open('/studio/console/second-step/', '_blank', 'noopener'); };
+  // Signing out ends this browser's sign-in only; chats keep running on the box.
+  $('signout').onclick = function () {
+    if (!confirm('Sign out of the console on this device? Chats keep running.')) return;
+    fetch('/studio/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': csrf } })
+      .then(function () { forgetChats(); location.href = '/'; }, function () { toast('Could not sign out'); });
+  };
+{% endblock %}

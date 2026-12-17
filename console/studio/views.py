@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login
+from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.views import redirect_to_login
 from django.core.cache import caches
 from django.http import HttpResponse, JsonResponse
@@ -25,6 +25,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt, xframe_o
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from . import second
+from .middleware import HINT
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,8 @@ def _console_version():
     publish and reloads only when the console itself changed."""
     import hashlib
     try:
-        src = (Path(__file__).resolve().parent / "templates" / "studio" / "console.html").read_bytes()
+        folder = Path(__file__).resolve().parent / "templates" / "studio"
+        src = (folder / "console.html").read_bytes() + (folder / "console_site.html").read_bytes()
     except OSError:
         return ""
     return hashlib.sha256(src).hexdigest()[:12]
@@ -48,7 +50,7 @@ ALLOWED_SUFFIX = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".
 
 SESSION_ENDED = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>Sign in</title><style>
+<title>Sign in to the Studio</title><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#141013;color:#f6eef0;
 font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;padding:24px;box-sizing:border-box}
 p{margin:0 0 18px;color:#c9b8be}a{display:inline-block;padding:12px 22px;border-radius:999px;
@@ -94,7 +96,8 @@ def console(request):
         return denied
     get_token(request)
     nonce = secrets.token_urlsafe(16)
-    html = render_to_string("studio/console.html", {
+    html = render_to_string("studio/console_site.html", {
+        "console_name": "Operator", "console_title": "Operator console",
         "profile_name": request.user.get_username(), "csp_nonce": nonce, "console_version": CONSOLE_VERSION,
         "embed": request.GET.get("embed") == "1", "second_on": second.is_on(request.user),
     })
@@ -115,8 +118,7 @@ def console(request):
 @require_GET
 def console_auth(request):
     """nginx auth_request target for the WebSocket and control-plane routes. The 204 names the
-    admin in X-Console-User, which nginx passes on so each admin gets their own studio session
-   ."""
+    admin in X-Console-User, which nginx passes on so each admin gets their own studio session."""
     if is_operator(request.user):
         resp = HttpResponse(status=204)
         resp["X-Console-User"] = console_user_key(request.user)
@@ -140,6 +142,62 @@ def console_version(request):
 
 LOGIN_TRIES = 5
 LOGIN_WINDOW = 30 * 60
+# Wrong tries are counted three ways (ADR 0011):
+# - per address, for a browser that has never signed in here. Through the edge the address is the
+#   caller's real one; a request made on the box can name any address it likes.
+# - all together, for those same browsers: past ALL_TRIES in ALL_WINDOW none of them may try, which
+#   holds against many real addresses and against a caller on the box.
+# - per browser, for one that has signed in here before. It carries a signed mark, so it is counted
+#   by that mark and by nothing a stranger can set: nobody else's guessing, and nobody naming the
+#   operator's address, shuts the operator's own browsers out.
+ALL_TRIES = 40
+ALL_WINDOW = 60 * 60
+ALL_KEY = "studio-login-all"
+KNOWN = "ops_known"
+KNOWN_AGE = 60 * 60 * 24 * 400
+
+
+def _known_gen_file():
+    return Path(settings.DATA_DIR) / "known-gen"
+
+
+def known_gen():
+    """Marks are good for one generation. "Sign out every device" starts the next, so a lost phone's
+    mark stops counting as a browser the operator has used."""
+    try:
+        return int(_known_gen_file().read_text().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def forget_known_devices():
+    f = _known_gen_file()
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(str(known_gen() + 1))
+    tmp.replace(f)
+
+
+def known_device(request):
+    """The key this browser's tries are counted under when the operator has signed in on it before
+    ("" when not): a hash of its mark."""
+    import hashlib
+    from django.core import signing
+    raw = request.COOKIES.get(KNOWN, "")
+    try:
+        mark = signing.loads(raw, salt="ops.known-device", max_age=KNOWN_AGE)
+    except signing.BadSignature:
+        return ""
+    if not (isinstance(mark, dict) and mark.get("u") == settings.OPERATOR_USERNAME and mark.get("g") == known_gen()):
+        return ""
+    return hashlib.sha256(raw.encode()).hexdigest()[:20]
+
+
+def mark_known(resp):
+    from django.core import signing
+    resp.set_cookie(KNOWN, signing.dumps({"u": settings.OPERATOR_USERNAME, "g": known_gen(), "k": secrets.token_urlsafe(8)},
+                                         salt="ops.known-device"),
+                    max_age=KNOWN_AGE, samesite="Lax", secure=not settings.DEBUG, httponly=True)
+    return resp
 
 
 def _client_ip(request):
@@ -151,7 +209,7 @@ def _client_ip(request):
 @require_http_methods(["GET", "POST"])
 def site_login(request):
     """The front page's sign-in. GET hands the form a CSRF token. POST signs the operator in: the
-    password, then the second step when it is set up (docs/ADR/0010): a code from the authenticator, or
+    password, then the second step when it is set up (ADR 0010): a code from the authenticator, or
     a recovery code. Wrong tries are limited per address, and the count is kept on the data
     volume so a ship does not clear it."""
     if request.method == "GET":
@@ -159,17 +217,27 @@ def site_login(request):
         signed_in = is_operator(request.user)
         return _secure(JsonResponse({"ok": True, "signed_in": signed_in}))
     throttle = caches["throttle"]
-    key = "studio-login:" + _client_ip(request)
+    known = known_device(request)
+    key = "studio-login:mark:" + known if known else "studio-login:" + _client_ip(request)
     tries = throttle.get(key, 0)
     if tries >= LOGIN_TRIES:
         return _secure(JsonResponse({"ok": False, "error": "Too many tries. Wait a few minutes, then try again."}, status=429))
+    if not known and throttle.get(ALL_KEY, 0) >= ALL_TRIES:
+        return _secure(JsonResponse({"ok": False, "error": "Too many wrong tries. Sign-in from a new browser is paused for now."}, status=429))
+
+    def wrong():
+        throttle.set(key, tries + 1, LOGIN_WINDOW)
+        if not known:
+            throttle.set(ALL_KEY, throttle.get(ALL_KEY, 0) + 1, ALL_WINDOW)
     try:
         data = json.loads(request.body or b"{}")
     except ValueError:
         data = {}
+    if not isinstance(data, dict):
+        data = {}
     user = authenticate(request, username=str(data.get("username", ""))[:150], password=str(data.get("password", ""))[:256])
     if user is None or not is_operator(user):
-        throttle.set(key, tries + 1, LOGIN_WINDOW)
+        wrong()
         return _secure(JsonResponse({"ok": False, "error": "That username and password didn't match the operator."}, status=400))
     if second.is_on(user):
         code = str(data.get("code", ""))[:40].strip()
@@ -178,17 +246,41 @@ def site_login(request):
         if second.locked(user):
             return _secure(JsonResponse({"ok": False, "need": "code", "error": "Too many wrong codes. Wait an hour, then try again."}, status=429))
         if not second.check(user, code):
-            throttle.set(key, tries + 1, LOGIN_WINDOW)
+            wrong()
             return _secure(JsonResponse({"ok": False, "need": "code", "error": "That code didn't match. Use the newest one."}, status=400))
     login(request, user)
     throttle.delete(key)
     resp = _secure(JsonResponse({"ok": True, "next": "/studio/console/"}))
+    resp.set_cookie(HINT, "1", max_age=60 * 60 * 24 * 30, samesite="Lax", secure=not settings.DEBUG, httponly=False)
+    return mark_known(resp)
+
+
+@require_POST
+def sign_out(request):
+    """Sign this browser out of the console. With `everywhere`, every sign-in of the operator's is
+    ended, on every device: for a lost phone."""
+    denied = _admin_only(request)
+    if denied:
+        return denied
+    from django.contrib.auth import SESSION_KEY
+    from django.contrib.sessions.models import Session
+    from django.http import HttpResponseRedirect
+    if request.POST.get("everywhere") == "1":
+        mine = str(request.user.pk)
+        for row in Session.objects.all():
+            if str(row.get_decoded().get(SESSION_KEY)) == mine:
+                row.delete()
+        forget_known_devices()
+        log.info("sign-out: every device")
+    logout(request)
+    resp = _secure(HttpResponseRedirect("/"))
+    resp.delete_cookie(HINT)
     return resp
 
 
 SECOND_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>Second step</title><style>
+<title>Sign-in</title><style>
 :root{color-scheme:dark}body{margin:0;background:#141013;color:#f6eef0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:26rem;margin:0 auto;padding:28px 20px 48px}h1{font-size:1.25rem;margin:0 0 6px}p{margin:0 0 14px;color:#d8c9ce}
 .note{color:#a3929a;font-size:.9rem}.err{color:#f0817a}.ok{color:#6fd39a}
@@ -267,6 +359,9 @@ def console_second_step(request):
                 '<form method="post">%s<button name="action" value="start">Set it up</button></form>'
                 '<p class="note">It takes a minute. You need an authenticator: the phone\'s own Passwords app works.</p>'
                 '<a class="btn quiet" href="/studio/console/" style="background:transparent;color:#d8c9ce;border:1px solid #4a3b42">Back to the console</a>' % (note, csrf))
+    body += ('<hr><form method="post" action="/studio/logout">%s<input type="hidden" name="everywhere" value="1">'
+             '<button class="quiet">Sign out every device</button></form>'
+             '<p class="note">Ends every sign-in to this console, on every phone and computer, this one included. For a lost device.</p>' % csrf)
     resp = _secure(HttpResponse(SECOND_PAGE % body))
     resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     return resp
@@ -318,9 +413,9 @@ def console_upload(request):
 
 @require_GET
 def console_sso(request, app):
-    """Single sign-on for the operator's own apps (docs/ADR/0004). Signed in here as the operator → back to the
+    """Single sign-on for the operator's own apps (ADR 0004). Signed in here as the operator → back to the
     app with a pass: signed with a key only the two apps share, good for 120 seconds, used once there.
-    Only apps listed in SSO_TARGETS; anyone else gets the console's usual refusal."""
+    Only apps listed in settings.SSO_TARGETS; anyone else gets the console's usual refusal."""
     denied = _admin_only(request)
     if denied:
         return denied
@@ -335,13 +430,13 @@ def console_sso(request, app):
     if not nxt.startswith("/") or nxt.startswith("//"):
         nxt = "/"
     token = signing.dumps({"u": request.user.get_username(), "n": secrets.token_urlsafe(16), "a": app},
-                          key=key, salt="opsbox.sso")
+                          key=key, salt=settings.SSO_SALT)
     return _secure(HttpResponseRedirect(f"{target}?t={quote(token)}&next={quote(nxt)}"))
 
 
 def outbox_dir():
     """Files the agent leaves for the operator (packets, exports, reports). The host side is
-    <HOST_MEDIA_DIR>/outbox; the agent writes there, the operator downloads here."""
+    <settings.HOST_MEDIA_DIR>/outbox; the agent writes there, the operator opens or downloads here."""
     return Path(settings.MEDIA_ROOT) / "outbox"
 
 
@@ -351,14 +446,17 @@ def console_files(request):
     denied = _admin_only(request)
     if denied:
         return denied
+    from urllib.parse import quote
     from django.utils.html import escape
     base = outbox_dir()
     files = sorted((p for p in base.glob("*") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True) if base.is_dir() else []
-    rows = "".join(
-        f'<li><a href="/studio/console/files/{escape(p.name)}">{escape(p.name)}</a>'
-        f' <small>{p.stat().st_size // 1024 + 1} KB · {datetime.fromtimestamp(p.stat().st_mtime):%b %d %H:%M}</small></li>'
-        for p in files
-    ) or "<li>Nothing here yet.</li>"
+    def row(p):
+        href = "/studio/console/files/" + escape(quote(p.name))
+        opens = p.suffix.lower() in OPENS_AS
+        return (f'<li><a href="{href}{"?open=1" if opens else ""}">{escape(p.name)}</a>'
+                f' <small>{p.stat().st_size // 1024 + 1} KB · {datetime.fromtimestamp(p.stat().st_mtime):%b %d %H:%M}'
+                + (f' · <a href="{href}">download</a>' if opens else "") + '</small></li>')
+    rows = "".join(row(p) for p in files) or "<li>Nothing here yet.</li>"
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex, nofollow"><title>Outbox</title><style>body{font:16px/1.6 system-ui,sans-serif;'
             'max-width:40rem;margin:2rem auto;padding:0 1rem;background:#141013;color:#f6eef0}a{color:#f0b8b8}small{color:#a99}'
@@ -366,9 +464,20 @@ def console_files(request):
     return _secure(HttpResponse(html))
 
 
+OPENS_AS = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".pdf": "application/pdf",
+            ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".png": "image/png",
+            ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+PAGE_AS_PAPER = ("sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
+                 "media-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+
+
 @require_GET
 def console_file(request, name):
-    """One outbox file, operator only, always as a download."""
+    """One outbox file, operator only: a download, or with ?open=1 shown in the browser (ADR 0019).
+
+    A page opened this way is paper, not a program: the policy gives it no scripts, no forms, no
+    requests of its own and an origin that is not this site's, so nothing in a file the agent wrote
+    can act with the operator's session."""
     denied = _admin_only(request)
     if denied:
         return denied
@@ -377,8 +486,11 @@ def console_file(request, name):
     path = (base / name).resolve()
     if base not in path.parents or not path.is_file():
         raise Http404("No such file")
-    resp = FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)
+    shown = OPENS_AS.get(path.suffix.lower()) if request.GET.get("open") == "1" else None
+    resp = FileResponse(open(path, "rb"), as_attachment=not shown, filename=path.name, content_type=shown)
     resp["X-Content-Type-Options"] = "nosniff"
+    if shown and shown.startswith("text/html"):
+        resp["Content-Security-Policy"] = PAGE_AS_PAPER
     return _secure(resp)
 
 

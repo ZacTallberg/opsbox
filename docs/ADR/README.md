@@ -15,3 +15,17 @@ what it costs, what was turned down. Code comments cite these by number.
 - [0008](0008-the-page-hears-at-once.md) The page hears of changes at once, and chats have names
 - [0009](0009-chats-that-keep-going-and-one-way-to-ship.md) Chats that keep going, one way to ship, and word when something happens
 - [0010](0010-a-second-step-a-record-and-closed-ports.md) A second step on the sign-in, a record the agent cannot rewrite, and ports closed to every other account
+- [0011](0011-closed-to-the-rest-of-the-box.md) Closed to the rest of the box, and a sign-in that cannot be guessed around
+- [0012](0012-ship-tells-the-canary.md) Ship tells the canary what is live, and landing refuses to undo another chat's work
+- [0013](0013-a-long-press-deletes-a-chat.md) A long press on a chat deletes it, and a deleted chat is kept for 30 days
+- [0014](0014-chats-that-come-back.md) Chats come back by themselves, and carry on with another model when one runs out
+- [0015](0015-the-landing-guard-and-a-copy-that-is-read-back.md) The landing guard holds when chats overlap
+- [0016](0016-one-kit-for-every-console.md) One kit and one page for every console
+- [0017](0017-the-screen-is-read-by-its-shape-not-by-counting-lines.md) The screen is read by its shape, not by counting lines from the foot (a chat at work with helper agents read as stopped)
+- [0018](0018-a-chat-at-work-always-says-so.md) A chat at work always says so, and "idle" needs a second opinion
+- [0019](0019-a-page-opens-in-the-browser-as-paper.md) A page the agent leaves opens in the browser, as paper and not as a program
+- [0021](0021-a-question-nobody-answers.md) A question nobody answers
+- [0022](0022-made-from-the-console-it-came-out-of.md) This kit's console files are made from the console it came out of
+
+The numbers are the upstream console's, so a comment in a file made there finds its decision here.
+0020 is about that box's own disk and is not carried.

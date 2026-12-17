@@ -3,7 +3,7 @@ from django.db import models
 
 
 class SecondStep(models.Model):
-    """The second step of the operator's sign-in (docs/ADR/0010): a code from an authenticator.
+    """The second step of the operator's sign-in (ADR 0010): a code from an authenticator.
 
     `secret` is the shared key the authenticator holds too, so it has to be kept as it is.
     `last_step` is the newest 30-second step a code was accepted for, so a code works once.

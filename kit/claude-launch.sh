@@ -5,7 +5,7 @@
 #  1. Keep Claude alive across exits (respawn loop) so the tmux window — and thus the
 #     session — never dies on a crash/usage-limit/`/exit`.
 #  2. Pick the conversation. It never picks up "the latest one in this cwd", which can be
-#     another chat's conversation in the same folder. Only these continue one:
+#     someone else's conversation in the same checkout. Only these continue one:
 #       - a restart inside this window after claude exits: the conversation it was running;
 #       - CC_SESSION_ID from the environment: the console opens every chat's window with the
 #         id of its conversation, resumed if it has a record, new under that id if not;
@@ -14,7 +14,7 @@
 #     window started without an id.)
 #
 # Each admin has their own tmux session, `u-<name>`, and each chat its own window in
-# it, which keeps running while the admin looks at another chat (docs/ADR/0006). The window carries
+# it, which keeps running while the admin looks at another chat (ADR 0006). The window carries
 # its conversation id in the tmux window option @conv. The session's first window, started with
 # no id, opens the chat that was last on screen (live/<session>.id), and every conversation is
 # recorded as owned by the session that started it (owners/<id>).
@@ -39,15 +39,14 @@ if [ -n "$admin" ] && [ -s "$LIVE/$S.id" ]; then
 fi
 note=()
 if [ -n "$admin" ]; then
-  # Name who this window belongs to. Only the operator can sign in to this console
-  # (console/studio/views.py: OPERATOR_USERNAME, superuser only).
-  note=(--append-system-prompt "This console window is the operator '$admin''s session; every message in it comes from them.")
+  # Name who this window belongs to. The wording is each console's own (CC_SESSION_NOTE in its units,
+  # with {admin} standing for the name): the operator's console has one person, a site studio several.
+  # Wording copied from another console once named admins and a publish command that did not exist
+  # here and contradicted the brief (ADR 0005).
+  say="This console window is the operator '{admin}''s session; every message in it comes from them."
+  [ -n "${CC_SESSION_NOTE:-}" ] && say="$CC_SESSION_NOTE"
+  note=(--append-system-prompt "${say//\{admin\}/$admin}")
 fi
-
-# Folders outside the work folder that the agent reads and writes as a matter of course (the
-# operator's uploads, the outbox): named here so the file tools need no permission for them.
-dirs=()
-for d in ${CC_ADD_DIRS:-}; do [ -d "$d" ] && dirs+=(--add-dir "$d"); done
 
 noask=()
 off="${CC_DISALLOWED_TOOLS-AskUserQuestion,EnterPlanMode,ExitPlanMode}"
@@ -104,20 +103,38 @@ while true; do
   # text left from the last run in this window is not this run's state.
   clear 2>/dev/null; [ -n "${TMUX_PANE:-}" ] && tmux clear-history -t "$TMUX_PANE" 2>/dev/null
 
-  # Permissions come from CC_CLAUDE_FLAGS, which the units set from OPSBOX_CLAUDE_FLAGS in
-  # /etc/opsbox/opsbox.env (docs/ADR/0001). Nothing on the box refuses an action; every action is
-  # written to a log the agent cannot rewrite (docs/ADR/0010).
+  # Permissions come from CC_CLAUDE_FLAGS, which the units set to --dangerously-skip-permissions
+  # (ADR 0001). There is no PreToolUse guard on this box; the comment that said so was copied
+  # from an older kit and was not true here (ADR 0005).
   # The tools that stop a turn on a dialog only the terminal can answer (a multiple-choice
   # question, a plan to approve) are off: the operator approves nothing in this console, and the
-  # agent asks in plain words when it has to (docs/ADR/0006). CC_DISALLOWED_TOOLS="" turns that off.
+  # agent asks in plain words when it has to (ADR 0006). CC_DISALLOWED_TOOLS="" turns that off.
   # The agent's commands can tell which chat they belong to: `chatwork` gives each chat its own
   # working copy and `ship` records who shipped.
   export CONSOLE_CHAT="$id"
   start=$(date +%s)
-  # One model for everything (docs/ADR/0005): the main agent, and through the units'
+  # Fable always (operator order 2026-12-11, ADR 0005): the main agent, and through the units'
   # ANTHROPIC_*_MODEL / CLAUDE_CODE_SUBAGENT_MODEL, every model Claude Code would otherwise
   # pick for itself. Effort is set with the flag, not with emphatic words in the brief.
-  "$CLAUDE" --model "${CC_MODEL:-fable}" --effort "${CC_EFFORT:-high}" ${CC_CLAUDE_FLAGS:---permission-mode auto} "${dirs[@]}" "${noask[@]}" "${note[@]}" "$@"
+  # While the console's own model is out of usage, live/model-override names the one to carry on
+  # with (ADR 0014): every model Claude Code would pick for itself is pointed at it too.
+  model="${CC_MODEL:-claude-fable-5-2}"; menv=()
+  if [ -s "$LIVE/model-override" ]; then
+    o="$(head -c 80 "$LIVE/model-override" | tr -dc 'A-Za-z0-9._-')"
+    if [ -n "$o" ]; then
+      model="$o"
+      menv=(env "ANTHROPIC_SMALL_FAST_MODEL=$o" "ANTHROPIC_DEFAULT_HAIKU_MODEL=$o" "ANTHROPIC_DEFAULT_SONNET_MODEL=$o" "ANTHROPIC_DEFAULT_OPUS_MODEL=$o" "CLAUDE_CODE_SUBAGENT_MODEL=$o")
+    fi
+  fi
+  # A console may have a step of its own before its agent starts (CC_LAUNCH_HOOK, a file its bring-up
+  # installs, read here): it may change `model`, add to `menv`, and export what Claude should see.
+  # What only one console does (another login to fall back to, switches for its own mode) lives there.
+  if [ -n "${CC_LAUNCH_HOOK:-}" ] && [ -r "$CC_LAUNCH_HOOK" ]; then . "$CC_LAUNCH_HOOK"; fi
+  [ -n "${TMUX_PANE:-}" ] && tmux set-option -w -t "$TMUX_PANE" @model "$model" 2>/dev/null
+  # CC_EFFORT set to nothing leaves the effort to Claude Code's own default.
+  effort=(--effort "${CC_EFFORT-high}")
+  [ -n "${effort[1]}" ] || effort=()
+  "${menv[@]}" "$CLAUDE" --model "$model" "${effort[@]}" ${CC_CLAUDE_FLAGS:---permission-mode auto} "${noask[@]}" "${note[@]}" "$@"
   code=$?
   dur=$(( $(date +%s) - start ))
 

@@ -49,6 +49,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "studio.middleware.OwnPagesOnlyMiddleware",  # HSTS, a content policy on every page, no rewriting at the edge
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -56,6 +57,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "studio.middleware.StudioHintMiddleware",  # a browser the operator is signed in on is a known one
 ]
 
 ROOT_URLCONF = "project_site.urls"
@@ -112,12 +114,17 @@ SSO_TARGETS = dict(
     if "=" in pair and pair.strip().split("=", 1)[1].startswith("https://"))
 
 LOGIN_URL = "/"
+# The salt of the pass handed to the operator's other apps; template/app checks it with the same one.
+SSO_SALT = "opsbox.sso"
 # Wrong sign-in tries are counted on the data volume, so the count survives a ship (docs/ADR/0010).
 # The default cache stays in memory for everything else.
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
     "throttle": {"BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
-                 "LOCATION": str(DATA_DIR / "throttle"), "TIMEOUT": 60 * 60},
+                 "LOCATION": str(DATA_DIR / "throttle"), "TIMEOUT": 60 * 60,
+                 # The default keeps 300 files and throws a third away at random past that; a count
+                 # thrown away is a limit lifted. Room for far more addresses than an hour brings.
+                 "OPTIONS": {"MAX_ENTRIES": 100000, "CULL_FREQUENCY": 4}},
 }
 MEDIA_ROOT = DATA_DIR / "media"
 MEDIA_URL = "/media/"

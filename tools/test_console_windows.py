@@ -1,4 +1,4 @@
-"""One window per chat (docs/ADR/0006), proven on a scratch tmux server with a stand-in for the CLI.
+"""One window per chat (ADR 0006), proven on a scratch tmux server with a stand-in for the CLI.
 
 Run by check-console.sh:  test_console_windows.py <console_api.py> <claude-launch.sh>
 Nothing here touches the live console: its own tmux socket, HOME and state directory.
@@ -200,8 +200,35 @@ try:
     check("a second Allow does nothing", c.respond(S, "approve").get("error") == "no-prompt" and record(cur).count("approved") == 1)
     c.submit(S, "ask")
     until(lambda: act(cur) == "needs-you")
+    c.resume(S, a)
+    asking = c.status(S).get("asking")
+    c.resume(S, cur)
+    check("a chat that has stopped to ask is named while another chat is on screen, and not while it is the one on screen (ADR 0018)",
+          asking == [{"id": cur, "title": c._chat_name(cur)}] and c.status(S).get("asking") == [], (asking, c.status(S).get("asking")))
     r = c.respond(S, "deny")
     check("Don't cancels it", r.get("ok") and until(lambda: "denied" in record(cur)), (r, record(cur)))
+    # A question nobody answers (ADR 0021): held for its time, then answered no in its own window,
+    # whichever chat is on screen. A plain yes typed under it is the answer.
+    c.submit(S, "ask")
+    until(lambda: act(cur) == "needs-you")
+    c.resume(S, a)
+    w_cur = next(w for w in c._windows(S) if w["conv"] == cur)
+    c.ASK_WAIT, t0 = 60, time.time()
+    c._ASKING.clear()
+    first = c.ask_step(S, w_cur, act(cur), c._pane(w_cur["wid"]), now=t0)
+    held = c.ask_step(S, w_cur, act(cur), c._pane(w_cur["wid"]), now=t0 + 59)
+    said = c.ask_step(S, w_cur, act(cur), c._pane(w_cur["wid"]), now=t0 + 61)
+    check("an unanswered question is answered no after its time, in a chat that is not on screen",
+          first is None and held is None and said and until(lambda: record(cur).count("denied") == 2) and record(cur).count("approved") == 1,
+          (first, held, said, record(cur)))
+    c.resume(S, cur)
+    c.submit(S, "ask")
+    until(lambda: act(cur) == "needs-you")
+    c._ASKING[w_cur["wid"]] = time.time() - 20
+    r = c.submit(S, "ok")
+    check("a plain ok typed under a question allows it and is not typed into the chat",
+          r.get("state") == "answered" and until(lambda: record(cur).count("approved") == 2) and "ok" not in record(cur), (r, record(cur)))
+    c.ASK_WAIT = 0
 
     # --- a chat cut off mid-step is picked up again; one the admin stopped or left long ago is not ----
     def win(conv):
@@ -209,6 +236,37 @@ try:
 
     def looks(conv, k, n, ahead=120):
         return [c.keeper_step(S, win(conv), k, now=time.time() + ahead) for _ in range(n)]
+
+    # --- a chat with helpers, and a screen the console cannot read (2026-12-17) ---------------
+    # Claude Code lists helper agents under its mode line, a row each. With five or more the mode
+    # line fell out of the lines the console read: the chat read as idle while it worked, messages
+    # went into its work unannounced, the page called it cut off and the keeper told it to continue (ADR 0017, ADR 0018).
+    ready(cur)
+    c.submit(S, "team 9")
+    until(lambda: "Helper 9" in (c._pane(win(cur)["wid"]) or ""), 4)
+    time.sleep(0.3)
+    check("a chat at work with nine helpers listed under its mode line reads working", act(cur) == "working", (act(cur), c._pane(win(cur)["wid"])[-400:]))
+    st = c.status(S)
+    check("status says it is working and how many helpers it has", st["activity"] == "working" and (st.get("helpers") or {}).get("agents") == 9, (st["activity"], st.get("helpers")))
+    r = c.submit(S, "after the team")
+    check("a message to it is held for when it is free, not typed into its work", r.get("state") == "queued", r)
+    c.queue_remove(S, r.get("id", ""))
+    check("the keeper does not tell it to continue", looks(cur, {"saw": True}, 6) == [""] * 6 and not any(c.KEEP_TEXT in x for x in record(cur)), record(cur)[-2:])
+    check("it finishes and reads idle", until(lambda: "done team 9" in record(cur) and act(cur) == "idle", 12), (record(cur)[-1:], act(cur)))
+    c.submit(S, "odd 30")
+    until(lambda: any("odd 30" in x for x in record(cur)[-2:]))
+    time.sleep(1.5)
+    pane = c._pane(win(cur)["wid"])
+    early = act(cur)
+    check("a chat at work on a screen the console cannot read reads working once its window has been written to for a while",
+          c._classify(pane) == "idle" and until(lambda: act(cur) == "working", 14) and c._live_activity(win(cur)["wid"]).get("by") == "writes", (c._classify(pane), early, act(cur)))
+    kept = os.path.join(home, "state", "live", "misread")
+    check("the keeper leaves it alone, and a message to it is held", looks(cur, {"saw": True}, 6) == [""] * 6 and c.submit(S, "after the odd one").get("state") == "queued")
+    c._q_save(S, [])
+    check("the screen it could not read is kept to learn from, once that has lasted", until(lambda: act(cur) == "working" and os.path.isdir(kept) and len(os.listdir(kept)) == 1, 16), kept)
+    check("when it finishes it reads idle at once",
+          until(lambda: "done odd 30" in record(cur), 20) and until(lambda: act(cur) == "idle", 1.5), (record(cur)[-1:], act(cur)))
+    check("neither was told to continue", not any(c.KEEP_TEXT in x for x in record(cur)), record(cur))
 
     ready(cur)
     c.submit(S, "work 40")
@@ -220,6 +278,14 @@ try:
     check("its agent dies mid-step and comes back idle with the step unfinished",
           bool(agent) and until(lambda: act(cur) == "idle" and "FAKE claude resume" in (c._pane(win(cur)["wid"]) or ""), 15)
           and c.chat(S)["tail"]["open"] is True, (agent, act(cur), c.chat(S)["tail"]))
+    helpers = os.path.join(c._PROJ, cur, "subagents")
+    os.makedirs(helpers)
+    with open(os.path.join(helpers, "agent-a1.jsonl"), "w", encoding="utf-8") as f:
+        f.write("{}\n")
+    os.utime(os.path.join(helpers, "agent-a1.jsonl"), (time.time() + 100, time.time() + 100))
+    check("a chat whose helper agents wrote to their records 20 seconds ago is not told to continue, whatever its screen reads (ADR 0017)",
+          looks(cur, k, 8) == [""] * 8 and c.KEEP_TEXT not in " ".join(record(cur)), record(cur)[-3:])
+    os.utime(os.path.join(helpers, "agent-a1.jsonl"), (time.time() - 600, time.time() - 600))
     did = looks(cur, k, 3, ahead=10) + looks(cur, k, 5)
     check("the keeper waits, then asks it once to carry on", did.count("continued") == 1 and "continued" not in did[:3]
           and until(lambda: any(c.KEEP_TEXT in r for r in record(cur))) and record(cur).count(c.KEEP_TEXT) == 1, (did, record(cur)[-3:]))
@@ -233,13 +299,39 @@ try:
     with open(c._transcript(old), "w", encoding="utf-8") as f:
         f.write(json.dumps({"type": "user", "timestamp": "2026-12-10T03:00:00.000Z", "message": {"content": "an old request"}}) + "\n")
         f.write(json.dumps({"type": "assistant", "timestamp": "2026-12-10T03:00:09.000Z", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}}) + "\n")
+    # tmux counts a window as written to when it is opened or put on screen, and the agent draws as
+    # it starts. None of that is work: looked at on the real clock from the moment it is opened, an old
+    # unfinished chat never reads working and never becomes the keeper's (ADR 0018).
     c._show(S, old)
+    k, seen_as = {}, set()
+    for _ in range(14):
+        w_old = next((w for w in c._windows(S) if w["conv"] == old), None)
+        if w_old:
+            c.keeper_step(S, w_old, k)
+            seen_as.add(c._live_activity(w_old["wid"])["activity"])
+        time.sleep(0.5)
+    check("an old unfinished chat reads idle from the moment it is opened, and the keeper does not take it for one it saw at work",
+          "working" not in seen_as and not k.get("saw") and len(record(old)) == 2, (seen_as, k))
     ready(old)
+    c.resume(S, cur)
+    time.sleep(6)
+    c.resume(S, old)
+    seen_as = {act(old) for _ in range(8) if not time.sleep(0.4)}
+    check("nor when it is put on screen again", seen_as == {"idle"} and len(os.listdir(kept)) == 1, (seen_as, os.listdir(kept)))
     k = {}
     check("an old unfinished chat that was only opened is left for the admin", looks(old, k, 6) == [""] * 6 and k.get("state") == "" and len(record(old)) == 2, (k, record(old)))
     k = {"saw": True, "tries": 4}
     did = looks(old, k, 6)
     check("after its tries are spent the keeper gives up, once, and says so", did == ["gave-up"] + [""] * 5 and len(record(old)) == 2, did)
+    # Everything says this chat is the keeper's and overdue. Its window wrote a moment ago (a key
+    # typed and rubbed out): it is not told to continue until its screen has been still for 30 seconds.
+    c._tmux("send-keys", "-t", win(old)["wid"], "x", "BSpace")
+    time.sleep(0.3)
+    k = {"saw": True}
+    wrote = looks(old, k, 6, ahead=20)
+    check("a chat whose window wrote a moment ago is not told to continue", wrote == [""] * 6 and len(record(old)) == 2, (wrote, record(old)))
+    still = looks(old, k, 5, ahead=40)
+    check("and is, once its screen has been still", still.count("continued") == 1 and until(lambda: any(c.KEEP_TEXT in x for x in record(old))), (still, record(old)[-2:]))
     c._show(S, cur)
     c.PRIMARY = "absent"
     c._ensure("u-guard")
@@ -280,11 +372,28 @@ try:
               n.get("ok") and call("/status").get("live_id") == n.get("id") and act(cur) == "working", (n, act(cur)))
         check("the service's own dispatcher delivers the held message to its chat, off screen",
               until(lambda: "held over http" in record(cur), 20) and "held over http" not in record(n["id"]), record(cur))
+        # The service types the message, then takes it off the list a moment later; wait for that, so the
+        # service is not stopped in between (which is the case dispatch_step's `sending` mark covers).
+        check("a delivered message is taken off the list", until(lambda: not c._q_load(S), 8), c._q_load(S))
         lst = {x["id"]: x for x in call("/conversations").get("conversations", [])}
         check("GET /conversations lists the chat running off screen", lst.get(cur, {}).get("running") and not lst[cur]["live"], lst.get(cur))
         r = call("/resume", {"id": cur})
         check("POST /resume shows it again with its record", r.get("ok") and any("held over http" in json.dumps(m) for m in call("/messages").get("messages", [])), r)
         check("POST /respond with nothing asked is refused", call("/respond", {"decision": "approve"}).get("error") == "no-prompt")
+        check("POST /notify takes word from the box's own watch, and refuses an empty one",
+              call("/notify", {"title": "Box: disk", "message": "90% full", "priority": "high"}).get("ok") is True
+              and call("/notify", {"message": "no title"}).get("ok") is False)
+        gone = "0000bbbb-0000-4000-8000-00000000000e"
+        with open(c._transcript(gone), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "timestamp": "2026-12-10T03:00:00.000Z", "message": {"content": "a chat to delete"}}) + "\n")
+            f.write(json.dumps({"type": "assistant", "timestamp": "2026-12-10T03:00:09.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}}) + "\n")
+        ids = lambda: [x["id"] for x in call("/conversations").get("conversations", [])]
+        had = gone in ids()
+        r = call("/delete", {"id": gone})
+        after = gone in ids()
+        r2 = call("/restore", {"id": gone})
+        check("POST /delete takes a chat out of the list and POST /restore puts it back",
+              had and r.get("ok") and not after and r2.get("ok") and gone in ids(), (had, r, after, r2))
     finally:
         srv.terminate()
         err = srv.stderr.read().decode(errors="replace")
@@ -299,6 +408,136 @@ try:
     check("the chats at work when the session went down are reopened, each in its own window",
           sorted(back) == sorted(convs) and until(lambda: set(convs) <= {w["conv"] for w in c._windows(S)}, 15)
           and all(c._KEEPER.get(x, {}).get("revive") for x in convs), (back, c._windows(S)))
+
+    # --- the same, when the open page asked first and the session is already back ----------------
+    # The page asks every few seconds. After a restart its first request starts the session again
+    # with one chat in it; the others must still come back, and the list of them must not be lost.
+    convs = [w["conv"] for w in c._windows(S)][:2]
+    for x in convs:
+        c._KEEPER.pop(x, None)
+    with open(c._open_note(S), "w", encoding="utf-8") as f:
+        json.dump({"working": convs}, f)
+    c._tmux("kill-session", "-t", S)
+    c._ensure(S)  # what any request from the page does
+    seen = {}
+    back = c.reconcile(seen)
+    check("with the page open, the chats at work still come back after a restart",
+          sorted(back.get(S, [])) == sorted(convs) and until(lambda: set(convs) <= {w["conv"] for w in c._windows(S)}, 15)
+          and all(c._KEEPER.get(x, {}).get("revive") for x in convs), (back, c._windows(S)))
+    n = len(c._windows(S))
+    check("a second look at the same session opens nothing more", c.reconcile(seen) == {} and len(c._windows(S)) == n, c._windows(S))
+
+    # --- out of usage on the console's model: the chat carries on with another (ADR 0014) --------
+    c.FALLBACK = "other-model"
+    lim = c.new_conversation(S)["id"]
+    ready(lim)
+    primary = c._window_model(win(lim)["wid"])
+    open(os.path.join(home, "out-of-usage"), "w").write(c.MODEL + "\n")
+    c.submit(S, "limit")
+    until(lambda: c.chat(S)["tail"].get("failed"))
+    k = {"saw": True}
+    did = [x for x in looks(lim, k, 1) if x]
+    check("a chat whose answer failed for lack of usage is started again on the other model",
+          primary == c.MODEL and did == ["fell-back"] and c.model_now() == "other-model"
+          and until(lambda: "model=other-model" in (c._pane(win(lim)["wid"]) or ""), 15), (primary, did, c.model_now(), c._pane(win(lim)["wid"])))
+    did = [x for x in looks(lim, k, 3) if x]
+    check("it is not started a second time while it is coming up", did == [] and c._window_model(win(lim)["wid"]) == "other-model", did)
+    did = [x for x in looks(lim, k, 8) if x]
+    check("and is asked to carry on there, once", did == ["continued"] and until(lambda: any(c.KEEP_TEXT in r for r in record(lim)))
+          and sum(c.KEEP_TEXT == r for r in record(lim)) == 1, (did, record(lim)[-3:]))
+    until(lambda: c.chat(S)["tail"]["open"] is False)
+    fresh = c.new_conversation(S)["id"]
+    ready(fresh)
+    check("a new chat starts on the other model while the override is in force", "model=other-model" in (c._pane(win(fresh)["wid"]) or ""), c._pane(win(fresh)["wid"]))
+    check("while the console's own model still does not answer, nothing changes", c.recover_step(now=time.time() + 3600) is None and c.model_now() == "other-model")
+    os.remove(os.path.join(home, "out-of-usage"))
+    said = c.recover_step(now=time.time() + 7200)
+    check("when it answers again the override goes, and a chat sitting finished is started again on it",
+          bool(said) and c.model_now() == c.MODEL and until(lambda: "model=" + c.MODEL in (c._pane(win(lim)["wid"]) or ""), 15), (said, c._pane(win(lim)["wid"])))
+    open(os.path.join(home, "out-of-usage"), "w").write(c.MODEL + "\nother-model\n")
+    c._FB.update(asked=0.0, told=False)
+    c._show(S, lim)
+    ready(lim)
+    c.submit(S, "limit")
+    until(lambda: c.chat(S)["tail"].get("failed"))
+    k = {"saw": True}
+    did = [x for x in looks(lim, k, 3) if x]
+    check("when the other model has no usage either, it says so once and changes nothing", did == ["usage-out"] and c.model_now() == c.MODEL, (did, c.model_now()))
+    os.remove(os.path.join(home, "out-of-usage"))
+    c.FALLBACK = ""
+    c._show(S, convs[0])
+
+    # --- deleting a chat (ADR 0013) ----------------------------------------------------------
+    def listed():
+        return {x["id"]: x for x in c.conversations(S)}
+
+    keep = c._current(S)["conv"]
+    ready(keep)
+    d = c.new_conversation(S)["id"]
+    ready(d)
+    c.submit(S, "keep me")
+    until(lambda: "echo keep me" in record(d))
+    c.submit(S, "work 30")
+    until(lambda: act(d) == "working")
+    c.queue_add(S, "held for the deleted chat", d)
+    pane = pid_of(d)
+    procs = [pane] + subprocess.run(["pgrep", "-P", pane], capture_output=True, text=True).stdout.split()
+    c.resume(S, keep)
+    check("the chat to delete is working off screen", act(d) == "working" and d in listed() and c.status(S)["live_id"] == keep, act(d))
+    r = c.delete_conversation(S, d)
+    check("deleting a working chat stops it: window closed, its launcher and agent gone",
+          r.get("ok") and r.get("was_live") is False and act(d) == "closed" and not any(os.path.exists("/proc/" + p) for p in procs[:2]), (r, act(d), procs))
+    check("it leaves the list, and the chat on screen stays on screen", d not in listed() and c.status(S)["live_id"] == keep, list(listed()))
+    kept = os.path.join(c.DELETED_DIR, d + ".jsonl")
+    time.sleep(1.5)
+    check("its record is moved aside, not destroyed, and nothing writes a new one",
+          os.path.exists(kept) and not os.path.exists(c._transcript(d)) and "keep me" in open(kept, encoding="utf-8").read())
+    check("the message held for it is not left to go to another chat", c.queue_list(S, d) == [] and c.queue_list(S) == [], c.queue_list(S, d))
+    check("a deleted chat cannot be opened", not c.resume(S, d).get("ok"))
+    r = c.restore_conversation(S, d)
+    check("Undo puts it back in the list with its record and its held message, not running",
+          r.get("ok") and d in listed() and not listed()[d]["running"] and "keep me" in record(d)
+          and [i["text"] for i in c.queue_list(S, d)] == ["held for the deleted chat"] and not os.path.exists(kept), (r, listed().get(d)))
+    check("a second Undo is refused", not c.restore_conversation(S, d).get("ok"))
+    for i in c.queue_list(S, d):
+        c.queue_remove(S, i["id"])
+    c.resume(S, d)
+    ready(d)
+    n_before = len(c._windows(S))
+    r = c.delete_conversation(S, d)
+    wins = c._windows(S)
+    check("deleting the chat on screen puts another running chat on screen",
+          r.get("ok") and r.get("was_live") is True and r.get("live_id") in {w["conv"] for w in wins} and r["live_id"] != d
+          and c.status(S)["live_id"] == r["live_id"] and c._sidecar(S) == r["live_id"] and len(wins) == n_before - 1, (r, wins))
+    last = c._current(S)
+    for w in c._windows(S):
+        if w["wid"] != last["wid"]:
+            c._tmux("kill-window", "-t", w["wid"])
+    until(lambda: len(c._windows(S)) == 1)
+    if not os.path.exists(c._transcript(last["conv"])):
+        c.submit(S, "a word")
+        until(lambda: record(last["conv"]))
+    r = c.delete_conversation(S, last["conv"])
+    wins = c._windows(S)
+    check("deleting the only chat leaves a new, empty one on screen",
+          r.get("ok") and len(wins) == 1 and wins[0]["conv"] not in ("", last["conv"]) and r.get("live_id") == wins[0]["conv"]
+          and not os.path.exists(c._transcript(wins[0]["conv"])) and ready(wins[0]["conv"]), (r, wins))
+    theirs = "0000cccc-0000-4000-8000-00000000000f"
+    with open(c._transcript(theirs), "w", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "user", "timestamp": "2026-12-10T03:00:00.000Z", "message": {"content": "someone else's"}}) + "\n")
+    with open(os.path.join(c.OWNERS_DIR, theirs), "w") as f:
+        f.write("u-other\n")
+    check("another admin's chat, a bad id and an unknown id are refused",
+          not c.delete_conversation(S, theirs).get("ok") and os.path.exists(c._transcript(theirs))
+          and not c.delete_conversation(S, "../../etc").get("ok") and not c.delete_conversation(S, "0" * 8 + "-dead").get("ok"))
+    month = time.time() - c.KEEP_DELETED - 60
+    os.utime(c._deleted_note(d), (month, month))
+    note_last = c._deleted_note(last["conv"])
+    gone = c.purge_deleted()
+    check("deleted chats are kept where the service may write (the kit's own folder is root's)", os.path.dirname(c.DELETED_DIR) == c.LIVE_DIR, c.DELETED_DIR)
+    check("what was deleted over 30 days ago is removed for good, and nothing newer",
+          gone == 1 and not os.path.exists(os.path.join(c.DELETED_DIR, d + ".jsonl")) and not os.path.exists(c._deleted_note(d))
+          and os.path.exists(note_last) and os.path.exists(os.path.join(c.DELETED_DIR, last["conv"] + ".jsonl")), (gone, os.listdir(c.DELETED_DIR)))
 finally:
     subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
     shutil.rmtree(home, ignore_errors=True)

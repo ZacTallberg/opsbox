@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The console's firewall rule on two scratch ports with a stand-in listener (docs/ADR/0010). Needs sudo.
+# The console's firewall rule on two scratch ports with a stand-in listener (ADR 0010). Needs sudo.
 #   tools/test_console_firewall.sh <console-firewall.sh>
 # Run twice on purpose: the second run, with nothing old to remove, once exited with an error and
 # failed the kit install.

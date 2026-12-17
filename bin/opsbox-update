@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Take improvements from the repository this box was installed from, and ship them the way the
+# console ships any change to itself: checked first, and put back if the result does not work.
+#   opsbox-update --check   say how far behind upstream this box is, and what the changes are; changes nothing
+#   opsbox-update           merge them into this box's own copy, run the checks, ship the app and the kit
+# Run as the agent account (from a chat: "update yourself from upstream" does exactly this), or with
+# sudo from your own. Changes this box made to its own copy are kept; where one of them and an
+# upstream change touch the same lines nothing is merged, the files are named, and it is the
+# console agent's to settle by reading both.
+set -euo pipefail
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env
+U="${OPSBOX_AGENT_USER:-opsagent}"
+if [ "$(id -un)" != "$U" ]; then exec sudo -u "$U" -H "$0" "$@"; fi
+mirror=/srv/git/opsbox.git
+[ -d "$mirror" ] || { echo "there is no $mirror: this box was not installed from the kit's repository" >&2; exit 1; }
+up="${OPSBOX_UPSTREAM:-$(git -C "$HOME/work/opsbox" remote get-url upstream 2>/dev/null || true)}"
+[ -n "$up" ] || { echo "no upstream is set: put OPSBOX_UPSTREAM=<repository address> in /etc/opsbox/opsbox.env" >&2; exit 1; }
+w="$HOME/work/.update/opsbox"
+rm -rf "${w:?}"; mkdir -p "$(dirname "$w")"
+git clone -q "$mirror" "$w"
+cd "$w"
+git remote add upstream "$up"
+git fetch -q upstream || { echo "could not reach $up" >&2; exit 1; }
+behind=$(git rev-list --count HEAD..upstream/main)
+own=$(git rev-list --count upstream/main..HEAD)
+if [ "$behind" = 0 ]; then echo "current: this box has everything in $up ($own changes of its own)"; rm -rf "${w:?}"; exit 0; fi
+echo "$behind changes upstream that this box does not have ($own changes of its own):"
+git log --format='  %h %s' HEAD..upstream/main | head -40
+if [ "${1:-}" = --check ]; then rm -rf "${w:?}"; exit 10; fi
+if ! git merge -q --no-edit upstream/main 2>/dev/null; then
+  echo "NOT MERGED: this box and upstream changed the same lines in:" >&2
+  git diff --name-only --diff-filter=U | sed 's/^/  /' >&2
+  git merge --abort 2>/dev/null || true
+  echo "nothing was changed. In a chat: 'merge upstream into opsbox, settling these files by reading both'." >&2
+  exit 1
+fi
+git push -q origin HEAD:main
+echo "==> merged; shipping the console app"
+tools/ship-console.sh app
+echo "==> shipping the kit"
+tools/ship-console.sh kit
+git -C "$HOME/work/opsbox" pull -q --ff-only 2>/dev/null || true
+echo "updated to $(git rev-parse --short=7 HEAD). A chat that was open keeps its old brief until a new one is started."
+cd /; rm -rf "${w:?}"

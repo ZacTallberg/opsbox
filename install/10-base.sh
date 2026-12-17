@@ -3,7 +3,7 @@
 # directory and the opsbox-* commands. Idempotent: run it again after changing a setting.
 #
 #   sudo install/10-base.sh --domain example.com [--operator NAME] [--agent-user NAME] [--model ID]
-#                           [--time-zone Area/City] [--lan-cidr 192.168.1.0/24] [--ssh-from CIDR]
+#                           [--time-zone Area/City] [--lan-cidr 192.168.0.0/24] [--ssh-from CIDR]
 #                           [--firewall ufw|none] [--skip-dokku]
 #
 # Options only matter on the first run (they seed /etc/opsbox/opsbox.env); afterwards edit that file.

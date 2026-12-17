@@ -59,7 +59,7 @@ plane never parses the model's output for state: it reads the conversation's own
 | Repositories | `/srv/git/<name>.git`; checkouts in `/home/<agent>/work/` |
 | App data | `/var/lib/dokku/data/storage/<app>/` → `/app/data` in the container |
 | Uploads to the agent, files from it | `/var/lib/dokku/data/storage/ops/media/uploads/`, `…/outbox/` |
-| Action log | `/var/log/opsbox/actions.jsonl` (append-only) |
+| Action log | `/var/log/opsbox/actions-<year>-<month>.jsonl` (append-only, one file a month, closed to other accounts) |
 | Shipped builds the canary watches | `/var/lib/opsbox/blessed/<app>` |
 
 ## What protects it

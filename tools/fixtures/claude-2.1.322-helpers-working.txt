@@ -1,0 +1,23 @@
+❯ Continue from where you stopped. (Sent by the console: the last step ended before the work was finished.)
+
+● The console sent "Continue from where you stopped." into this chat mid-fix, but nothing was half done, so I'm carrying on. I'm saving the current screen as a test fixture first.
+  · summary
+
+● Bash(tmux -L ops capture-pane -p -t u-zac:@6 > /tmp/agents-panel-raw.txt; wc -l /tmp/agents-panel-raw.txt; grep -n '' /tmp/agents-panel-raw.txt | tail -24 | cut -c1-…)
+  ⎿  Running…
+
+✽ Roosting… (7m 14s · ↓ 31.3k tokens · thought for 4s)
+  ⎿  Tip: Use /btw to ask a quick side question without interrupting Claude's current work
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · /tasks to see subagents · esc to interrupt · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Grepping ChatGPT Sites docs                                                                                                          6m 32s · ↓ 196.6k tokens
+  ◯ general-purpose  Checking the studio ADRs                                                                                                             3m 26s · ↓ 190.5k tokens
+  ◯ general-purpose  Counting tools in mcp_server.py                                                                                                      3m 10s · ↓ 122.7k tokens
+  ◯ general-purpose  Removing rounds.sqlite3 preview copy                                                                                                  2m 41s · ↓ 93.7k tokens
+  ◯ general-purpose  Sizing steep engine.js and forms                                                                                                      2m 28s · ↓ 39.9k tokens
+  ↓ 2 more

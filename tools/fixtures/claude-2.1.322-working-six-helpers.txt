@@ -1,0 +1,45 @@
+   ├ Sleep 75 agent 1
+   ├ Sleep 75 agent 2
+   ├ Sleep 75 agent 3
+   ├ Sleep 75 agent 4
+   ├ Sleep 75 agent 5
+   └ Sleep 75 agent 6
+
+● Bash(sleep 20)
+  ⎿  (No output)
+
+● Agent "Sleep 75 agent 1" is waiting on its own background work · 4s
+
+● Agent "Sleep 75 agent 2" is waiting on its own background work · 3s
+
+● Agent "Sleep 75 agent 3" is waiting on its own background work · 4s
+
+● Agent "Sleep 75 agent 4" is waiting on its own background work · 4s
+
+● Agent "Sleep 75 agent 5" is waiting on its own background work · 4s
+
+● Agent "Sleep 75 agent 6" is waiting on its own background work · 3s
+
+● Bash(sleep 20)
+  ⎿  (No output)
+
+  Bash(sleep 20)
+  ⎿  Running… (20s)
+     (ctrl+b ctrl+b (twice) to run in background)
+
+· Reticulating… (1m 10s · ↓ 882 tokens)
+  ⎿  Tip: Use /btw to ask a quick side question without interrupting Claude's current work
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 6 shells · esc to interrupt · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Sleep 75 agent 1                                                                                                                          4s · ↓ 11.1k tokens
+  ◯ general-purpose  Sleep 75 agent 2                                                                                                                          3s · ↓ 11.1k tokens
+  ◯ general-purpose  Sleep 75 agent 3                                                                                                                          4s · ↓ 11.2k tokens
+  ◯ general-purpose  Sleep 75 agent 4                                                                                                                          4s · ↓ 11.1k tokens
+  ◯ general-purpose  Sleep 75 agent 5                                                                                                                          4s · ↓ 11.1k tokens
+  ↓ 1 more
+

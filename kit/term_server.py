@@ -17,12 +17,10 @@ replay, no shared winsize, no at-rest scrollback log.
 Health: GET /healthz returns 200 iff the tmux session is alive (the watchdog probes this;
 a WebSocket port cannot be GET-health-checked, which is what broke the old watchdog).
 
-Env: TERM_PORT · TERM_CWD · TERM_CMD (launch wrapper run INSIDE tmux) · TERM_TMUX_SOCKET ·
-TERM_TMUX_SESSION (the primary session, which only keeps the tmux server alive) ·
-TERM_PRIMARY_CMD (what that primary session runs). Each signed-in admin gets their own session
-`u-<name>`, named by nginx's X-Console-User header, running TERM_CMD.
-
-Written against the `websockets` legacy server API as packaged in Ubuntu 24.04 (python3-websockets 10.4).
+Roles/env: TERM_PORT · TERM_CWD · TERM_CMD (launch wrapper run INSIDE
+tmux) · TERM_TMUX_SOCKET (def 'claude') · TERM_TMUX_SESSION ·
+TERM_PRIMARY_CMD (what the primary session runs; each admin's own session `u-<name>`,
+named by nginx's X-Console-User header, runs TERM_CMD).
 """
 import asyncio
 import fcntl
@@ -53,12 +51,12 @@ def _env(n, d):
 
 
 HOST = "127.0.0.1"
-PORT = int(_env("TERM_PORT", "7795"))
+PORT = int(_env("TERM_PORT", "7791"))
 CWD = _env("TERM_CWD", os.path.expanduser("~"))
 LAUNCH = _env("TERM_CMD", "claude")
-SOCK = _env("TERM_TMUX_SOCKET", "ops")
+SOCK = _env("TERM_TMUX_SOCKET", "claude")
 SESSION = _env("TERM_TMUX_SESSION", "ops")
-LIVE_DIR = os.path.join(_env("CONSOLE_STATE_DIR", os.path.expanduser("~/claude-control")), "live")
+LIVE_DIR = os.path.expanduser("~/claude-control/live")
 DEF_COLS, DEF_ROWS = 100, 30
 # The shared tmux window is a FIXED size (window-size manual), independent of any browser
 # client, so the CLI never wraps its "esc to interrupt" footer that the control plane reads.

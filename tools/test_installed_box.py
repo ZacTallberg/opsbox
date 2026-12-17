@@ -60,5 +60,5 @@ s, out = req("GET", "/studio/console/files/report.txt", raw=True); check("and it
 ws = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
 s, _ = req("GET", "/console-ws/?cols=80&rows=24", headers=ws, raw=True); check("the terminal socket upgrades for the operator", s == 101, s)
 s, _ = req("GET", "/console-ws/?cols=80&rows=24", headers=ws, cookies=False, raw=True); check("and is refused to a stranger", s == 403, s)
-check("the action log exists and has the bring-up line", "bring-up check" in subprocess.run(["sudo", "cat", "/var/log/opsbox/actions.jsonl"], capture_output=True, text=True).stdout)
+check("the action log exists and has the bring-up line", "bring-up check" in subprocess.run(["sudo", "sh", "-c", "cat /var/log/opsbox/actions-*.jsonl"], capture_output=True, text=True).stdout)
 raise SystemExit(1 if bad else 0)

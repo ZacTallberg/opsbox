@@ -8,7 +8,7 @@ with a shell and no console, can do it too.
     sudo opsbox-doctor            # every part, in plain words; --live also makes one real Claude request
     opsbox-canary status          # each shipped app: does the live page still serve the shipped build
     ship --log                    # recent ships, good and bad
-    sudo tail /var/log/opsbox/actions.jsonl      # what the agent has been doing
+    sudo tail /var/log/opsbox/actions-$(date -u +%Y-%m).jsonl      # what the agent has been doing
 
 ## The console will not load, or I am locked out
 
@@ -79,9 +79,13 @@ Ask it. The agent's brief (`kit/operator-CLAUDE.md.tmpl`) tells it how: work in 
 then `tools/ship-console.sh app` or `kit`. Both run the full checks first and put the previous version
 back on failure.
 
-**Taking improvements from upstream:** in the agent's checkout the repository you installed from is the
-`upstream` remote. "Fetch upstream for opsbox, tell me what changed, and merge it" is a fair request;
-your own changes stay yours, and the checks run before anything ships.
+**Taking improvements from upstream:** `opsbox-update --check` says how far behind the repository you
+installed from this box is, and lists the changes. `opsbox-update` merges them into the box's own copy,
+runs every check and ships the app and the kit; each ship puts the previous one back if it fails. In a
+chat, "update yourself from upstream" does the same. Changes you or your agent made are kept. Where one
+of them and an upstream change touch the same lines, nothing is merged and the files are named: ask
+the agent to settle them by reading both. The files in `KIT-SOURCE` are made upstream; the checks
+refuse an edited one until its line is taken out of `KIT-SOURCE` (it is then yours to keep merged).
 
 ## Backups and restoring
 

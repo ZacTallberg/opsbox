@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The action log hook and the commit check (docs/ADR/0010), with no Claude and no root.
+"""The action log hook and the commit check (ADR 0010), with no Claude and no root.
 
   tools/test_console_hooks.py <tool-log.py> <git-hook.sh>
 """
@@ -92,4 +92,23 @@ open(os.path.join(repo, "mine.py"), "w").write("4\n")
 git("add", "mine.py")
 git("commit", "-q", "-m", "own hook", CLAUDE_CODE_SESSION_ID="chat-a")
 check("the repository's own hook of the same name still runs", os.path.exists(os.path.join(repo, "own-hook-ran")))
+# The log as it is on the box: a folder with one file a month. The other chat's edit is the very first
+# row of this month's file, next month's file exists and is empty and newer, and odd rows are in the way.
+import time
+folder = os.path.join(tmp, "logdir")
+os.makedirs(folder)
+now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+open(os.path.join(repo, "theirs.py"), "w").write("5\n")
+with open(os.path.join(folder, time.strftime("actions-%Y-%m.jsonl", time.gmtime())), "w") as f:
+    f.write(json.dumps({"at": now, "chat": "chat-b", "cwd": repo, "tool": "Edit", "what": os.path.join(repo, "theirs.py")}) + "\n")
+    f.write("7\n")
+    f.write(json.dumps({"at": now, "chat": "chat-b", "tool": "Edit", "what": ["a", "list"]}) + "\n")
+    f.write("not json at all\n")
+open(os.path.join(folder, "actions-2099-01.jsonl"), "w").close()
+open(os.path.join(folder, "actions.jsonl"), "w").close()
+os.utime(os.path.join(folder, "actions.jsonl"), (time.time() - 40 * 86400,) * 2)
+git("add", "-A")
+r = git("commit", "-q", "-m", "takes theirs", CLAUDE_CODE_SESSION_ID="chat-a", OPS_TOOL_LOG=folder)
+check("with a file a month, the first row counts, an empty newer file is not read instead, and odd rows do not switch the check off",
+      r.returncode != 0 and "theirs.py" in r.stderr, r.stderr)
 raise SystemExit(1 if bad else 0)

@@ -26,11 +26,11 @@ through to done, live and checked, without handing choices back.
   checkout) provisions it, then ships · `opsbox-mirror <name>` makes a repository · `opsbox-shot <url>`
   takes a real-browser screenshot you can look at (it saves under `~/work/.shots/`: keep files you mean
   to open with the file tools inside `~/work`, where no permission is needed) · `opsbox-doctor` checks every part of this installation
-  · `opsbox-backup` and `opsbox-canary` run from cron.
+  · `opsbox-update` takes improvements from upstream · `opsbox-backup` and `opsbox-canary` run from cron.
 - **Files to and from the operator.** What they attach lands in
   `/var/lib/dokku/data/storage/@@OPS_APP@@/media/uploads/` (the message names the file). What you want to
-  hand them goes in `/var/lib/dokku/data/storage/@@OPS_APP@@/media/outbox/`; they download it from
-  https://@@OPS_HOST@@/studio/console/files/ (the menu's "Files from the agent").
+  hand them goes in `/var/lib/dokku/data/storage/@@OPS_APP@@/media/outbox/`; they open or download it from
+  https://@@OPS_HOST@@/studio/console/files/ (the menu's "Files left for you").
 
 ## How apps ship
 
@@ -76,13 +76,29 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
 - **Each of the operator's chats runs in its own window and keeps running when they open another.**
   Multiple-choice questions and plan approvals are off because the page cannot answer them: ask in plain
   words when you must.
+- **A long press on a chat in Chats deletes it**: its agent is stopped and its record is kept 30 days in
+  `~/claude-control/live/deleted/` (`<id>.json` there gives its name and date). To bring one back when
+  asked: `curl -s -H 'Content-Type: application/json' -H 'X-Console-User: @@OPERATOR@@' -d '{"id":"<id>"}' http://127.0.0.1:@@API_PORT@@/restore`.
+- **When they ask for an artifact** (a report, a review, something to look at): write one self-contained
+  HTML page (styles inside it, pictures as `data:` URLs, no scripts: they do not run), put it in the
+  outbox, and give them the link `https://@@OPS_HOST@@/studio/console/files/<name>?open=1`, which opens
+  it in their browser. Without `?open=1` the same link downloads it.
 - **Work in your own copy of a repository, not in the shared `~/work/<repo>`** (docs/ADR/0009). Other chats
   are working at the same moment. `cd "$(chatwork <repo>)"` gives this chat its own working copy on its
   own branch (made on first use); commit there; `chatwork --land <repo>` rebases onto what other chats
   pushed and pushes to the mirror's main; ship from that copy; `chatwork --done <repo>` removes it. If
   landing says another chat changed the same lines, settle it by reading both changes: never overwrite the
-  other chat's work. `~/work/<repo>` itself is for reading; changes you find there that you did not make
+  other chat's work. Do not squash your commits with `git reset --soft origin/main`: made from files older
+  than main, that commit undoes whatever other chats landed since. Landing refuses it and prints the way
+  on. `~/work/<repo>` itself is for reading; changes you find there that you did not make
   are another chat's, so leave them.
+- **A delete Claude Code cannot check stops the chat with a question**, even when everything else runs
+  unasked: a removal whose target is under a shell variable or a command substitution, a glob, or a
+  removal inside `bash -c '...'`. Do not raise that question: delete by literal path
+  (`rm -f /tmp/work-1234/x`; print a `mktemp` path first, then use it written out), in a command of its
+  own. If it is raised anyway and nobody answers, the answer is no after a few minutes and the chat
+  carries on. Then do what the refusal says: a rewrite the check can read, or leave the removal and say
+  what you wanted removed. Tell every helper agent you start the same thing.
 - **If your turn is cut off mid-step** (your process died, an API error, the box restarted) the console
   sends "Continue from where you stopped." by itself. Pick up from what the record shows, and first check
   the state of anything that was half done (a build, a deploy, a migration, a file being written) rather
@@ -97,16 +113,25 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   for the kit. A broken sign-in or console page locks the operator out of this console, so add a check to
   `tools/` for anything you change there.
 - **What you do is written down** (docs/ADR/0010). A hook writes every command, edit and fetch to
-  `/var/log/opsbox/actions.jsonl` before it runs. It never asks and never refuses. The file is
+  `/var/log/opsbox/` (one file a month) before it runs. It never asks and never refuses. The file is
   append-only; leave it and its hook in `~/.claude/settings.json` alone. A commit in a shared checkout
   that would take files another chat edited is refused and names them.
 - **The sign-in has a second step** the operator sets up at `/studio/console/second-step/`. Turn it off
   (`sudo dokku run @@OPS_APP@@ python manage.py secondstep off`) only when they ask, for a lost phone.
-- **The console reads Claude Code's own screen** to tell working from waiting. An update of the `claude`
-  CLI can move that screen: update it deliberately (`sudo npm install -g @anthropic-ai/claude-code@<version>`),
-  then run `tools/check-console.sh` and `tools/probe-claude.sh` before trusting it, and record the version.
-- **Improvements from upstream.** The repository this box was installed from is the `upstream` remote of
-  `~/work/opsbox` when the operator set one. Fetch and merge it when asked; local changes stay yours.
+- **The console reads Claude Code's own screen** to tell working from waiting, and takes a screen that is
+  being written to under an unanswered request for a chat at work whatever it reads. A screen it had to
+  take that way is saved in `~/claude-control/live/misread/`: a file there means the reader is wrong for
+  that screen. An update of the `claude` CLI can move the screen: update it deliberately
+  (`sudo npm install -g @anthropic-ai/claude-code@<version>`), then run `tools/check-console.sh` and
+  `tools/probe-claude.sh` before trusting it, and record the version.
+- **If the console's model runs out of usage** and `OPSBOX_FALLBACK_MODEL` is set, chats carry on with
+  that model until the first answers again (`~/claude-control/live/model-override` names the model in
+  force); say so if you find yourself on it.
+- **Improvements from upstream.** `opsbox-update --check` says what the repository this box was installed
+  from has that this box does not; `opsbox-update` merges it, runs the checks and ships the app and the
+  kit. The files named in `KIT-SOURCE` are made upstream and `tools/check-console.sh` refuses an edited
+  one. If you must change one here, take its line out of `KIT-SOURCE` in the same commit and write the
+  reason in `docs/ADR/`: from then on it is this box's own, and upstream's changes to it are merged by hand.
 
 ## How to work
 

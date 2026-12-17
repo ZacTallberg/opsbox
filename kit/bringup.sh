@@ -28,6 +28,8 @@ OPERATOR="${OPSBOX_OPERATOR:-operator}"
 MODEL="${OPSBOX_MODEL:-claude-fable-5-2}"
 EFFORT="${OPSBOX_EFFORT:-high}"
 FLAGS="${OPS_CLAUDE_FLAGS:-${OPSBOX_CLAUDE_FLAGS:---permission-mode auto}}"
+FALLBACK="${OPSBOX_FALLBACK_MODEL:-}"
+ASK_WAIT="${OPSBOX_ASK_WAIT:-180}"
 TERM_PORT="${OPSBOX_TERM_PORT:-7795}"
 API_PORT="${OPSBOX_API_PORT:-7796}"
 MAX_LIVE="${OPSBOX_MAX_LIVE:-8}"
@@ -77,7 +79,7 @@ install -d -o "$U" -g "$U" -m 755 "$CTRL/live" "$CTRL/owners"
 # unit on daemon-reload, so they can be corrected without ending anyone's conversation.
 backbone_sig() { { cat "$CTRL/tmux-backbone.sh" || true; grep -vE '^(#|Memory[A-Za-z]*=|OOMPolicy=|$)' /etc/systemd/system/opsbox-tmux.service || true; } 2>/dev/null | sha256sum; }
 BACKBONE_BEFORE=$(backbone_sig)
-for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
 touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
 # What every chat ships with and works in: `ship <app>` and `chatwork <repo>` (see each file's head).
 install -o root -g root -m 755 ship.sh /usr/local/bin/ship
@@ -93,17 +95,17 @@ fi
 
 echo "==> the action log: the agent adds to it and cannot rewrite it"
 LOGDIR=/var/log/opsbox
-ALOG=$LOGDIR/actions.jsonl
-install -d -o root -g root -m 755 "$LOGDIR"
-[ -e "$ALOG" ] || : > "$ALOG"
-chattr -a "$ALOG" 2>/dev/null || true
-chown root:"$U" "$ALOG" && chmod 664 "$ALOG"
-if chattr +a "$ALOG" 2>/dev/null && lsattr "$ALOG" | cut -d' ' -f1 | grep -q a; then
+# One file a month, made ahead of time by log-files.sh (the agent cannot make an append-only file).
+# The log holds every command as typed: the agent and root read it, no other account on the box does.
+ALOG=$LOGDIR/actions-$(date -u +%Y-%m).jsonl
+if bash log-files.sh "$U" "$LOGDIR" 2>/dev/null && lsattr "$ALOG" | cut -d' ' -f1 | grep -q a; then
   APPEND_ONLY=1
 else
   # Some filesystems (and some containers) have no append-only flag. The log is still written;
   # only the copy off the box then stands between the agent and a rewritten record.
   APPEND_ONLY=0; echo "   WARN: this filesystem has no append-only flag: the log on the box can be rewritten by the agent"
+  install -d -o root -g "$U" -m 750 "$LOGDIR"
+  for f in "$LOGDIR/actions.jsonl" "$ALOG"; do [ -e "$f" ] || : > "$f"; chown root:"$U" "$f"; chmod 660 "$f"; done
 fi
 # The copy off the box: --append only ever adds what is new, so the copy is never shortened by
 # what is on the box. Off until OPSBOX_ACTION_LOG_COPY names a folder on another disk or a share.
@@ -113,6 +115,7 @@ Description=Operator console: copy the agent's action log off the box
 
 [Service]
 Type=oneshot
+ExecStartPre=-/bin/bash $CTRL/log-files.sh $U $LOGDIR
 ExecStart=/bin/bash -c '. $CONF; d="\$\${OPSBOX_ACTION_LOG_COPY:-}"; [ -n "\$\$d" ] || exit 0; [ "\$\$(stat -c %%d "\$\$(dirname "\$\$d")" 2>/dev/null)" != "\$\$(stat -c %%d /)" ] || exit 0; install -d -m 700 "\$\$d" && rsync -a --append --chmod=D700,F600 $LOGDIR/ "\$\$d/"'
 UNIT
 cat > /etc/systemd/system/opsbox-log-offbox.timer <<UNIT
@@ -127,6 +130,22 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 UNIT
 
+echo "==> a package upgrade must not restart the backbone"
+# After an upgrade, needrestart restarts any service whose processes still hold an old library. The
+# chats run inside the backbone's unit, so an upgrade of anything one of them had loaded would restart
+# it and end every conversation. It is never restarted for that; the next conversation picks the new
+# library up by itself.
+if [ -d /etc/needrestart/conf.d ]; then
+  cat > /etc/needrestart/conf.d/50-opsbox-backbone.conf <<'NR'
+# Written by opsbox's bring-up. The tmux backbone holds every live conversation: restarting it ends them all.
+$nrconf{override_rc}{qr(^opsbox-tmux\.service$)} = 0;
+NR
+  perl -e 'our %nrconf = (override_rc => {}); do "/etc/needrestart/conf.d/50-opsbox-backbone.conf"; die $@ if $@;
+           my ($k) = keys %{$nrconf{override_rc}}; exit(("opsbox-tmux.service" =~ /$k/ && $nrconf{override_rc}{$k} == 0 && "opsbox-api.service" !~ /$k/) ? 0 : 1)' \
+    || { echo "FATAL: needrestart would still restart the backbone" >&2; exit 1; }
+  echo "   needrestart leaves the backbone alone"
+fi
+
 echo "==> agent settings and brief"
 install -d -o "$U" -g "$U" -m 700 "$H/.claude"
 [ -s "$H/.claude/settings.json" ] || { printf '{\n  "tui": "default"\n}\n' > "$H/.claude/settings.json"; chown "$U:$U" "$H/.claude/settings.json"; }
@@ -138,7 +157,13 @@ hook = sys.argv[1]
 p = os.path.expanduser("~/.claude/settings.json")
 try:
     d = json.load(open(p))
-except (OSError, ValueError):
+except OSError:
+    d = {}
+except ValueError:
+    # Settings that do not parse are kept beside the new file, not silently thrown away.
+    import shutil, time
+    shutil.copy2(p, p + ".unreadable-%d" % time.time())
+    print("   WARN: ~/.claude/settings.json did not parse; it was kept beside the new one")
     d = {}
 pre = [g for g in d.setdefault("hooks", {}).get("PreToolUse", [])
        if not any(h.get("command", "").endswith("tool-log.py") for h in g.get("hooks", []))]
@@ -190,7 +215,7 @@ sudo -u "$U" -H git config --global "includeIf.gitdir:$WORK/.path" "$CTRL/gitcon
 # which the brief imports and which is written once and never overwritten.
 sed -e "s|@@DOMAIN@@|$OPSBOX_DOMAIN|g" -e "s|@@OPS_HOST@@|$HOST|g" -e "s|@@OPS_APP@@|$APP|g" \
     -e "s|@@AGENT_USER@@|$U|g" -e "s|@@OPERATOR@@|$OPERATOR|g" -e "s|@@HOSTNAME@@|$(hostname)|g" \
-    -e "s|@@MODEL@@|$MODEL|g" operator-CLAUDE.md.tmpl > "$WORK/CLAUDE.md.new"
+    -e "s|@@MODEL@@|$MODEL|g" -e "s|@@API_PORT@@|$API_PORT|g" operator-CLAUDE.md.tmpl > "$WORK/CLAUDE.md.new"
 if grep -q '@@[A-Z_]*@@' "$WORK/CLAUDE.md.new"; then echo "FATAL: the brief has an unfilled placeholder" >&2; rm -f "$WORK/CLAUDE.md.new"; exit 1; fi
 install -o "$U" -g "$U" -m 644 "$WORK/CLAUDE.md.new" "$WORK/CLAUDE.md" && rm -f "$WORK/CLAUDE.md.new"
 [ -e "$WORK/BOX.md" ] || install -o "$U" -g "$U" -m 644 BOX.md.starter "$WORK/BOX.md"
@@ -199,6 +224,9 @@ grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' /etc/opsbox/claude.env \
   || echo "   WARN: no token in /etc/opsbox/claude.env yet (install/30-agent.sh token; docs/HUMAN-STEPS.md step 3)"
 
 echo "==> systemd units"
+# Folders outside the work folder that the agent reads and writes as a matter of course (the
+# operator's uploads, the outbox): named to Claude Code so its file tools need no permission for them.
+FLAGS="$FLAGS --add-dir $STORAGE/media/uploads --add-dir $STORAGE/media/outbox"
 pin=""
 if [ "${OPSBOX_PIN_MODELS:-1}" = 1 ]; then
   pin="Environment=ANTHROPIC_SMALL_FAST_MODEL=$MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL=$MODEL
@@ -217,7 +245,6 @@ EnvironmentFile=-/etc/opsbox/claude.env
 Environment=TERM_CMD=$CTRL/claude-launch.sh
 Environment=CLAUDE_BIN=$CLAUDE_BIN
 Environment=CC_MODEL=$MODEL CC_EFFORT=$EFFORT
-Environment=\"CC_ADD_DIRS=$STORAGE/media/uploads $STORAGE/media/outbox\"
 $pin
 Environment=\"CC_CLAUDE_FLAGS=$FLAGS\"
 Restart=always
@@ -246,7 +273,9 @@ UNIT
 cat > /etc/systemd/system/opsbox-termd.service <<UNIT
 [Unit]
 Description=Operator console: browser <-> tmux bridge
-After=network-online.target opsbox-tmux.service
+After=network-online.target opsbox-tmux.service opsbox-firewall.service
+# No rule, no port: if the firewall unit fails, this does not start.
+Requires=opsbox-firewall.service
 
 [Service]
 Type=simple
@@ -260,17 +289,58 @@ UNIT
 cat > /etc/systemd/system/opsbox-api.service <<UNIT
 [Unit]
 Description=Operator console: control plane
-After=network-online.target opsbox-tmux.service
+After=network-online.target opsbox-tmux.service opsbox-firewall.service
+Requires=opsbox-firewall.service
 
 [Service]
 Type=simple
 $common
 Environment=API_PORT=$API_PORT
 Environment=HEALTH_HOST=$HOST APP_SLUG=$APP CONSOLE_MAX_LIVE=$MAX_LIVE
+# When the console's model runs out of usage, chats carry on with this one until it is back
+# (OPSBOX_FALLBACK_MODEL; empty leaves them waiting). Set on this service only: the tmux unit is not
+# touched, so no conversation ends when it changes.
+Environment=CONSOLE_FALLBACK_MODEL=$FALLBACK
+# A question nobody answers: after this many seconds the console answers no, as Claude Code does
+# for the chat's own agent, and the chat carries on.
+Environment=CONSOLE_ASK_WAIT=$ASK_WAIT
+# The box's alert channel, if one is set up, for the word that a chat needs its owner.
+Environment=CONSOLE_NTFY_ENV=/etc/opsbox/ntfy.env CONSOLE_NTFY_MIN=high
 ExecStart=/usr/bin/python3 $CTRL/console_api.py
 
 [Install]
 WantedBy=multi-user.target
+UNIT
+
+# nginx is the one door to every site here and its packaged unit does not start it again when it dies.
+install -d /etc/systemd/system/nginx.service.d
+cat > /etc/systemd/system/nginx.service.d/opsbox-restart.conf <<UNIT
+[Service]
+Restart=on-failure
+RestartSec=2
+UNIT
+
+# Every app's data folder is closed to accounts with no business in it, now and once a day (a new
+# app's folder is born open): storage-gate.sh.
+cat > /etc/systemd/system/opsbox-storage-gate.service <<UNIT
+[Unit]
+Description=Operator console: app data folders are closed to other accounts
+
+[Service]
+Type=oneshot
+Environment="STORAGE_KEEP=$U dokku"
+ExecStart=/bin/bash $CTRL/storage-gate.sh
+UNIT
+cat > /etc/systemd/system/opsbox-storage-gate.timer <<UNIT
+[Unit]
+Description=Operator console: close new app data folders to other accounts, daily
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1d
+
+[Install]
+WantedBy=timers.target
 UNIT
 
 # The console ports listen on loopback with no login of their own; nginx reaches them only after the
@@ -280,11 +350,13 @@ cat > /etc/systemd/system/opsbox-firewall.service <<UNIT
 [Unit]
 Description=Operator console: only nginx and the agent reach its ports
 After=network-online.target
+# In place before the ports open, at boot as well.
+Before=opsbox-termd.service opsbox-api.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
+ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOX /bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
 
 [Install]
 WantedBy=multi-user.target
@@ -293,6 +365,7 @@ systemctl daemon-reload
 systemctl enable -q --now opsbox-firewall.service
 systemctl restart opsbox-firewall.service
 systemctl enable -q --now opsbox-log-offbox.timer
+systemctl enable -q --now opsbox-storage-gate.timer
 systemctl enable -q opsbox-tmux.service opsbox-termd.service opsbox-api.service
 if [ "$(backbone_sig)" != "$BACKBONE_BEFORE" ] \
    || ! systemctl is-active -q opsbox-tmux.service; then
@@ -358,9 +431,16 @@ else
 fi
 
 echo "==> checks"
-curl -s -o /dev/null -w "   termd /healthz: %{http_code}\n" "http://127.0.0.1:$TERM_PORT/healthz" || true
-# nginx must still get through, or the page loses the console; if it does not, the rule is taken
-# out again so the operator is not locked out, and the install fails loudly.
+# The bridge was restarted a moment ago: wait until it answers root before judging the rule by it.
+up=0
+for _ in $(seq 1 20); do
+  if curl -s -m 2 -o /dev/null "http://127.0.0.1:$TERM_PORT/healthz"; then up=1; break; fi
+  sleep 1
+done
+[ "$up" = 1 ] || { echo "FATAL: the bridge on port $TERM_PORT is not answering (journalctl -u opsbox-termd); the firewall rule is left in place" >&2; exit 1; }
+# nginx must still get through, or the page loses the console. Only when the bridge answers root
+# and not nginx's account is the rule at fault: then it is taken out again so the operator is not
+# locked out, and the install fails loudly.
 if id www-data >/dev/null 2>&1 && ! sudo -u www-data curl -s -m 3 -o /dev/null "http://127.0.0.1:$TERM_PORT/healthz"; then
   iptables -D OUTPUT -o lo -p tcp -m multiport --dports "$TERM_PORT:$API_PORT" -j OPSBOX || true
   echo "FATAL: nginx's account could not reach the console with the new rule; the rule was removed" >&2; exit 1
@@ -383,8 +463,22 @@ if [ "$APPEND_ONLY" = 1 ]; then
   echo "   the agent can add to the action log and cannot empty it"
 fi
 sudo -u "$U" sudo -n true && echo "   $U has passwordless sudo"
+STORAGE_KEEP="$U dokku" bash "$CTRL/storage-gate.sh" | sed 's/^/   /'
+bash "$CTRL/storage-gate.sh" --check || { echo "FATAL: an app's data folder is still open to every account" >&2; exit 1; }
+for a in nobody www-data; do
+  id "$a" >/dev/null 2>&1 || continue
+  for f in "$ALOG" "$STORAGE/db.sqlite3"; do
+    [ -e "$f" ] || continue
+    if sudo -u "$a" test -r "$f"; then echo "FATAL: the $a account can read $f" >&2; exit 1; fi
+  done
+done
+sudo -u "$U" test -r "$ALOG" && sudo -u "$U" test -r "$STORAGE/media/uploads" \
+  || { echo "FATAL: the agent lost its own reach into the log or the uploads" >&2; exit 1; }
+echo "   other accounts cannot read the action log or this app's database; the agent still can"
 if dokku apps:exists "$APP" >/dev/null 2>&1; then
-  curl -s -o /dev/null -w "   /console-api/status without a session: %{http_code} (want 403)\n" -H "Host: $HOST" -H "X-Forwarded-Proto: https" http://127.0.0.1/console-api/status || true
+  code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 -H "Host: $HOST" -H "X-Forwarded-Proto: https" http://127.0.0.1/console-api/status || true)
+  echo "   /console-api/status without a session: $code (want 403)"
+  [ "$code" = 403 ] || { echo "FATAL: the console's control service answered $code to a request with no sign-in" >&2; exit 1; }
 fi
 echo "   agent SSH public key (authorize it on other hosts and on your git host as needed):"
 echo "   $(cat "$H/.ssh/id_ed25519.pub")"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Control plane for the operator console.
+"""Control plane for a console: the operator's, or a site studio's (the same file serves each; what
+differs between them is set in the service's environment by that console's bring-up).
 
 Runs on the host as the agent account, beside the tmux backbone and the termd bridge. Django (in a
 container) cannot see the host's tmux or ~/.claude, so this small service exposes what the
@@ -9,7 +10,7 @@ gated by the same Django session as everything else, and names the admin in X-Co
 Every endpoint below acts on that admin's own session `u-<name>`.
 
 Each chat runs in its own tmux window of that session and keeps running when the admin looks at
-another one (docs/ADR/0006). The window on screen is the session's active window; opening a chat selects
+another one (ADR 0006). The window on screen is the session's active window; opening a chat selects
 its window, or starts one for it, and never stops the chat that was on screen.
 
 Endpoints (all JSON):
@@ -33,7 +34,9 @@ Endpoints (all JSON):
 A site studio that publishes one site also has, switched on by CONSOLE_FEATURES (comma separated):
   versions   GET /deploys /versions /undo-status, POST /undo {n} (runs CONSOLE_UNDO_CMD <n>)
   preview    GET /preview, the live homepage in a framable copy
-The operator console has neither: it publishes no single site, so there is nothing to preview or undo.
+The operator's console has neither: it publishes no single site, so there is nothing to preview or undo.
+Other settings a console's bring-up may give: CONSOLE_NTFY_ENV (where ntfy is configured, if it is),
+CONSOLE_CHANGES_LOG (content changes to list with the commits), CONSOLE_MAX_LIVE, CONSOLE_NAMES.
 """
 import datetime
 import http.server
@@ -41,6 +44,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import threading
 import time
@@ -48,8 +52,8 @@ import uuid
 from urllib.parse import urlparse, parse_qs
 
 HOME = os.path.expanduser("~")
-SOCK = os.environ.get("TERM_TMUX_SOCKET", "ops")
-CWD = os.environ.get("TERM_CWD", os.path.join(HOME, "work"))
+SOCK = os.environ.get("TERM_TMUX_SOCKET", "claude")
+CWD = os.environ.get("TERM_CWD", os.path.join(HOME, "site"))
 LAUNCH = os.environ.get("TERM_CMD", os.path.join(HOME, "claude-control", "claude-launch.sh"))
 STATE_DIR = os.environ.get("CONSOLE_STATE_DIR") or os.path.join(HOME, "claude-control")
 LIVE_DIR = os.path.join(STATE_DIR, "live")
@@ -60,10 +64,52 @@ OWNERS_DIR = os.path.join(STATE_DIR, "owners")
 MAX_LIVE = int(os.environ.get("CONSOLE_MAX_LIVE", "8"))
 USER_RE = re.compile(r"^[a-z0-9]{1,16}$")
 PRIMARY = os.environ.get("TERM_TMUX_SESSION", "")  # the backbone's own session; "" outside the units
-PORT = int(os.environ.get("API_PORT", "7796"))
+PORT = int(os.environ.get("API_PORT", "7792"))
 HEALTH_HOST = os.environ.get("HEALTH_HOST", "localhost")
-APP = os.environ.get("APP_SLUG", "ops")
+APP = os.environ.get("APP_SLUG", "app")
 FEATURES = {f.strip() for f in os.environ.get("CONSOLE_FEATURES", "").split(",") if f.strip()}
+# What only one console does lives with that console, not here: CONSOLE_SITE_MODULE names a Python
+# file of its own (root-owned, installed by its bring-up). It may define any of
+#   status_extra(api, s, w, pane, out)   add to what /status answers for the chat on screen
+#   tick(api, s, w)                      called for every chat's window about twice a second
+#   sent(api, target, text)              called after a message has been typed into a chat
+# `api` gives it everything in this file by name. Whatever goes wrong in it stays in it.
+SITE_MODULE = os.environ.get("CONSOLE_SITE_MODULE", "")
+_SITE = {"mod": None, "tried": False}
+
+
+class _Api:
+    def __getattr__(self, name):
+        return globals()[name]
+
+
+def _site(hook, *args):
+    if not _SITE["tried"]:
+        _SITE["tried"] = True
+        if SITE_MODULE:
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("console_site", SITE_MODULE)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _SITE["mod"] = mod
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+    fn = getattr(_SITE["mod"], hook, None)
+    if fn is None:
+        return None
+    try:
+        return fn(_Api(), *args)
+    except Exception:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+# A site whose agent also changes content through a verb of its own, not only by commits, lists those
+# changes with the commits: CONSOLE_CHANGES_LOG=<kind>:<path of a .jsonl of {at, summary} rows>.
+CHANGES_KIND, _, CHANGES_LOG = os.environ.get("CONSOLE_CHANGES_LOG", "").partition(":")
 UNDO_CMD = shlex.split(os.environ.get("CONSOLE_UNDO_CMD", ""))
 
 _PROJ = os.path.join(HOME, ".claude", "projects",
@@ -75,21 +121,60 @@ _PROJ = os.path.join(HOME, ".claude", "projects",
 # are not state. "esc to interrupt" counts only in the status area at the foot of the screen; an
 # approval question counts only as the dialog Claude Code draws in place of its input box.
 _RUN = re.compile(r"esc to interrupt|interrupt to (stop|halt)", re.I)
-# Claude Code's own error lines, anchored at the start of a line (after the result marker), so a turn
-# that merely talks about rate limits or API errors is not mistaken for one that failed.
-_ERR = re.compile(r"^\s*(?:⎿\s*)?(?:API Error\b|Claude (?:AI )?usage limit reached|Credit balance is too low|"
+# Claude Code's own error lines: at the left edge, or straight after its result marker. The agent's
+# own words are always indented, so an answer that talks about rate limits or API errors, or has a
+# line that starts with those words, is not taken for a failed turn. (The first line of a command's
+# output sits after the same marker, so output that begins with these words still reads as an
+# error on screen; whether a turn failed is decided from the record, not from here.)
+_ERR = re.compile(r"^(?:[ \t]*⎿[ \t]*)?(?:API Error\b|You'?re out of usage credits|Claude (?:AI )?usage limit reached|Credit balance is too low|"
                   r"Invalid API key|Please run /login|OAuth token (?:has )?expired)", re.I | re.M)
 _DIALOG_HINT = re.compile(r"Esc to cancel|Enter to confirm|Tab to amend", re.I)
 _DIALOG_YES = re.compile(r"^\s*❯\s*1\.\s*Yes\b")
 # "Allow this read outside the working directories?" is what auto mode asks the first time a file
-# tool reaches outside the work folder (captured in tools/fixtures/claude-2.1.322-read-outside.txt).
+# tool reaches outside the work folder (tools/fixtures/claude-2.1.322-read-outside.txt).
 _DIALOG_ASK = re.compile(r"^\s*(Do you want[^?]*\?|Would you like[^?]*\?|Allow this [^?]*\?|.*requires confirmation.*)\s*$", re.I)
 _CHROME = re.compile(r"bypass permissions|shift\+tab|for shortcuts|auto-?accept|"
                      r"^\?|^/|esc to (cycle|undo)|tokens used|ctrl\+", re.I)
 
 
+# Under its mode line Claude Code can draw more: while helper agents run, a list of them ("● main",
+# a row for each, "↓ 2 more"). On 2026-12-17 that list, seven rows high, pushed the input box out of
+# the last eight lines this file looked at, and a chat at work with helpers read as idle (ADR 0017).
+# So nothing here is found by its distance from the foot of the screen: the input box is found by
+# its shape, the status is the block straight under it, and the helpers' list is not the foot.
+_PANEL_ROW = re.compile(r"^\s{2,}[●◯○◉◌↑↓]\s")
+
+
 def _foot(text, n):
-    return [l for l in (text or "").splitlines() if l.strip()][-n:]
+    lines = [l for l in (text or "").splitlines() if l.strip()]
+    end = len(lines)
+    while end and _PANEL_ROW.match(lines[end - 1]):
+        end -= 1
+    return lines[:end][-n:]
+
+
+def _box(text):
+    """Claude Code's input box: (the lines above it, the lines typed in it, the mode lines under
+    it), or None when no input box is on screen (a dialog stands in its place).
+
+    The box is the last two rules at the left edge with the prompt between them; nothing the agent
+    prints starts at the left edge. Its mode lines are the block straight under it. Whatever is
+    drawn after the next blank line, of any height, is not status."""
+    lines = (text or "").splitlines()
+    rules = [i for i, l in enumerate(lines) if l.startswith("────────")]
+    if len(rules) < 2:
+        return None
+    top, bottom = rules[-2], rules[-1]
+    inside = lines[top + 1:bottom]
+    if not inside or not inside[0].lstrip().startswith("❯"):
+        return None
+    under = []
+    for l in lines[bottom + 1:]:
+        if l.strip():
+            under.append(l)
+        elif under:
+            break
+    return lines[:top], inside, under
 
 
 def _dialog(text):
@@ -109,11 +194,43 @@ def _dialog(text):
 def _status_area(text):
     """The lines under Claude Code's input box: its mode line and key hints. With no input box on
     screen (it is replaced while a dialog is up), the last lines stand in."""
+    box = _box(text)
+    if box:
+        return box[2]
     foot = _foot(text, 8)
     for i in range(len(foot) - 1, -1, -1):
         if foot[i].lstrip().startswith("────"):
             return foot[i + 1:]
     return foot[-3:]
+
+
+_SHELLS = re.compile(r"(?:^|·)\s*(\d+)\s+shells?\b")
+_MORE = re.compile(r"^\s*[↑↓]\s*(\d+)\s+more\b")
+
+
+def _helpers(text):
+    """What is still running beside the chat's own turn, as Claude Code lists it around its mode
+    line: {agents: helper agents at work, shells: commands left running in the background}. With
+    the chat's own turn over these are why it is not finished, and nothing else on screen says so."""
+    box = _box(text)
+    if not box:
+        return {"agents": 0, "shells": 0}
+    agents = 0
+    for l in (text or "").splitlines()[len(box[0]) + len(box[1]) + 2:]:
+        more = _MORE.match(l)
+        if more:
+            agents += int(more.group(1))
+        elif _PANEL_ROW.match(l) and l.split()[1:2] != ["main"] and l.split()[0] not in ("↑", "↓"):
+            agents += 1
+    sh = _SHELLS.search(box[2][0]) if box[2] else None
+    return {"agents": agents, "shells": int(sh.group(1)) if sh else 0}
+
+
+def _spinner_zone(text):
+    """Where Claude Code draws its spinner: the four lines above the input box, no further. A
+    spinner line higher up is an old one left on screen."""
+    box = _box(text)
+    return [l for l in box[0] if l.strip()][-4:] if box else _foot(text, 8)
 
 
 def _classify(text):
@@ -122,7 +239,7 @@ def _classify(text):
     # The spinner line starts at the left edge; the agent's own text is indented, so a line of
     # output that looks like a spinner is not one.
     if any(_RUN.search(l) for l in _status_area(text)) or \
-            any(_SPIN.match(l) and "(" in l for l in _foot(text, 8)):
+            any(_SPIN.match(l) and "(" in l for l in _spinner_zone(text)):
         return "working"
     if _ERR.search(_since_last_prompt(text or "")):
         return "error"
@@ -134,7 +251,7 @@ def _tmux(*args, timeout=8):
                           capture_output=True, text=True, timeout=timeout)
 
 
-# --- one tmux session per admin --------------------------------------------------------
+# --- one studio session per admin -----------------------------------------
 # Every request names its admin in X-Console-User, set by nginx from Django's auth answer (a value
 # sent by the browser is overwritten). Each admin has a tmux session `u-<name>` with its own
 # conversation, queue and markers; nothing one admin does reaches another admin's session.
@@ -160,6 +277,7 @@ def _ensure(s):
         return
     _tmux("new-session", "-d", "-s", s, "-c", CWD, "-x", "180", "-y", "45", LAUNCH, timeout=10)
     _fix_size(s)
+    _touch(_tmux("display-message", "-p", "-t", s + ":", "#{window_id}", timeout=6).stdout.strip(), 30)
 
 
 def _fix_size(target):
@@ -168,7 +286,7 @@ def _fix_size(target):
     _tmux("resize-window", "-t", target, "-x", "180", "-y", "45")
 
 
-# --- one window per chat (docs/ADR/0006) -----------------------------------------------------
+# --- one window per chat (ADR 0006) -----------------------------------------------------
 # A chat's window carries its conversation id in the tmux window option @conv, set by the launcher
 # when it starts Claude and by this service when it opens the window. The session's active window
 # is the chat on screen. `live/<session>.id` records that chat so a new session (after a restart of
@@ -225,7 +343,7 @@ def _live_key(s):
 
 def _owner(sid):
     """The session that started a conversation; "" (or a non-admin session name) for
-    one with no owner on record, which every admin can see and resume."""
+    conversations with no owner on record, which every admin can still see and resume."""
     try:
         with open(os.path.join(OWNERS_DIR, sid)) as f:
             return f.read().strip()
@@ -274,7 +392,8 @@ def _progress(text):
 
 
 def _last_line(text):
-    lines = [l.rstrip() for l in text.splitlines()]
+    box = _box(text)
+    lines = [l.rstrip() for l in (box[0] if box else text.splitlines())]
     for l in reversed(lines):
         t = l.strip()
         if t[:1] in ("✻", "●", "⏺", "✶", "✢", "✽", "✳", "·"):
@@ -298,11 +417,110 @@ def _pane(s, lines=0):
     return r.stdout
 
 
-def _live_activity(s):
-    pane = _pane(s)
+# --- a second opinion on "idle" ----------------------------------------------------------
+# Reading the screen is reading somebody else's drawing, and the drawing changes: a new Claude Code,
+# a list nobody had seen (ADR 0017). So "idle" from the screen is checked against two things that
+# do not depend on how the screen is laid out (ADR 0018). tmux knows when a window last wrote
+# anything, and Claude Code redraws its spinner and timer every second for as long as a turn runs;
+# a finished or cut off chat writes nothing. And the chat's record knows whether its last request
+# has a finished answer. A window seen being written to, look after look, for MOVING_FOR seconds,
+# under a request with no finished answer, is a chat at work whatever its screen seems to say: it
+# reads as working, nothing is typed into it, and once that has lasted the screen that was misread
+# is kept in live/misread/ to make a fixture from.
+# One write is not work. tmux also counts a window as written to when it is put on screen or
+# opened, and Claude Code draws for some seconds when it starts: what this service did to a window
+# itself (_touch) is not counted, and a single write, or a few seconds of them, never is.
+MOVING = 4       # seconds since a window last wrote, within which it is still being written to
+MOVING_FOR = 8   # seconds it must have been written to, look after look, to be a chat at work
+MISREAD_FOR = 20  # and for this long before its screen is kept as one the reader got wrong
+_WRITES = {}     # window id -> {first, last: when it wrote, as tmux tells it; seen: when last looked at}
+_TOUCHED = {}    # window id -> until when what tmux says of it is this service's own doing
+_MISREAD = {}
+_NO_HELPERS = {"agents": 0, "shells": 0}
+
+
+def _touch(wid, secs=1.5):
+    """This service has just put a window on screen (or, with more seconds, started an agent in
+    it): what tmux reports of it until then is not the agent at work."""
+    if wid:
+        _TOUCHED[wid] = time.time() + secs
+        _WRITES.pop(wid, None)
+
+
+def _writing(target):
+    """(for how many seconds this chat's window has been seen being written to without a break,
+    seconds since it last wrote, its conversation id)."""
+    r = _tmux("display-message", "-p", "-t", target, "#{window_id}\t#{window_activity}\t#{@conv}", timeout=6)
+    wid, at, conv = (r.stdout.rstrip("\n").split("\t") + ["", "", ""])[:3]
+    if r.returncode != 0 or not at.isdigit():
+        return 0.0, 1e9, conv
+    at, now = int(at), time.time()
+    quiet = now - at
+    if quiet > MOVING or at <= _TOUCHED.get(wid, 0):
+        _WRITES.pop(wid, None)
+        return 0.0, quiet, conv
+    w = _WRITES.get(wid)
+    if not w or now - w["seen"] > 30:
+        if len(_WRITES) > 64:
+            _WRITES.clear()
+        w = _WRITES[wid] = {"first": at, "last": at, "seen": now}
+    w["last"], w["seen"] = max(w["last"], at), now
+    return float(w["last"] - w["first"]), quiet, conv
+
+
+def _open_tail(conv):
+    """Whether a chat's record ends on a request still being answered: no finished answer, not
+    stopped by the admin, and not ended by an error (that turn is over, and the keeper's to retry)."""
+    path = _transcript(conv)
+    if not path:
+        return False
+    with _READ_LOCK:
+        r = _reader(path)
+        return bool(r and r["tail"]["open"] and not r["tail"]["stopped"] and not r["tail"].get("failed"))
+
+
+def _note_misread(conv, pane):
+    """Keep a screen that read as idle while its chat worked (one per chat per ten minutes, the
+    newest twenty), so the reading can be fixed from the real thing."""
+    now = time.time()
+    if now - _MISREAD.get(conv, 0) < 600:
+        return
+    _MISREAD[conv] = now
+    try:
+        where = os.path.join(LIVE_DIR, "misread")
+        os.makedirs(where, exist_ok=True)
+        with open(os.path.join(where, time.strftime("%Y%m%dT%H%M%S") + "-" + (conv or "none")[:8] + ".txt"), "w", encoding="utf-8") as f:
+            f.write(pane)
+        for old in sorted(os.listdir(where))[:-20]:
+            os.remove(os.path.join(where, old))
+        _keeper_log("", conv, "screen read as idle while the chat worked; kept in live/misread/")
+    except OSError:
+        pass
+
+
+def _read(target, pane):
+    """What one chat is doing, from its screen and the second opinion above: {activity, doing,
+    helpers}, and `by: "writes"` when it is the second opinion that says it is working. `target` is
+    its window (or a session, for the chat on screen)."""
     if pane is None:
-        return {"activity": "offline", "doing": ""}
-    return {"activity": _classify(pane), "doing": _last_line(pane)}
+        return {"activity": "offline", "doing": "", "helpers": dict(_NO_HELPERS)}
+    out = {"activity": _classify(pane), "doing": _last_line(pane), "helpers": _helpers(pane)}
+    if out["activity"] in ("idle", "error"):
+        span, _, conv = _writing(target)
+        if span >= MOVING_FOR and _open_tail(conv):
+            out.update(activity="working", by="writes")
+            if span >= MISREAD_FOR:
+                _note_misread(conv, pane)
+    return out
+
+
+def _live_activity(s):
+    return _read(s, _pane(s))
+
+
+def _agents(la):
+    """How many helper agents a chat has at work, from what _read answered for it."""
+    return (la.get("helpers") or {}).get("agents", 0)
 
 
 # --- reading conversations from the .jsonl transcripts --------------------------------
@@ -391,6 +609,7 @@ def _digest(path, mtime):
                 d["answer"] = " ".join(b["text"] for b in m["blocks"] if b["kind"] == "text") or d["answer"]
         if seen:
             d["open"] = st["tail"]["open"]
+            d["at"] = st["tail"]["at"]
     _DIGEST[path] = (mtime, d)
     return d
 
@@ -444,7 +663,7 @@ def _name_it(d):
     try:
         r = subprocess.run(
             [os.environ.get("CLAUDE_BIN", "claude"), "-p", words, "--system-prompt", _TITLE_ASK,
-             "--model", os.environ.get("CC_MODEL", "fable"), "--effort", "low", "--tools", "",
+             "--model", os.environ.get("CC_MODEL", "claude-fable-5-2"), "--effort", "low", "--tools", "",
              "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"],
             cwd=where, capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -541,13 +760,14 @@ def conversations(s):
         act = running.get(sid)
         # A record that ends on a request with no finished answer, and no agent on it: cut off.
         unfinished = ((not act or act["activity"] in ("idle", "error")) and _digest(path, mtime)["open"] is True
-                      and not _dismissed(sid, path))
+                      and not _dismissed(sid, _digest(path, mtime).get("at")))
         out.append({
             "id": sid,
             "title": _title(sid) or title,
             "unfinished": unfinished,
             "preview": (act["doing"] if act and act["activity"] == "working" and act["doing"] else preview)[:120],
             "activity": act["activity"] if act else "idle",
+            "helpers": _agents(act) if act else 0,
             "live": sid == live,
             "running": bool(act),
             "updated": int(mtime),
@@ -573,7 +793,20 @@ def deploys():
             out.append({"at": int(ct), "summary": summary})
         except ValueError:
             continue
-    return out
+    if not CHANGES_LOG:
+        return out
+    try:
+        with open(CHANGES_LOG, encoding="utf-8") as f:
+            for line in f.readlines()[-30:]:
+                try:
+                    o = json.loads(line)
+                    out.append({"at": int(o.get("at", 0)), "summary": o.get("summary", ""), "kind": CHANGES_KIND})
+                except (ValueError, TypeError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    out.sort(key=lambda o: -o["at"])
+    return out[:30]
 
 
 # --- version history + one-tap rollback, over the deploy ledger -----------------------
@@ -694,14 +927,15 @@ def preview():
 
 
 # --- tell the owner when they're needed, so they needn't keep the console open -----------
-NTFY_ENV = os.environ.get("NTFY_ENV", "/etc/opsbox/ntfy.env")
+NTFY_ENV = os.environ.get("CONSOLE_NTFY_ENV", "")
+NTFY_MIN = os.environ.get("CONSOLE_NTFY_MIN", "")
 CONSOLE_URL = f"https://{HEALTH_HOST}/studio/console/"
 
 
 def _ntfy_cfg():
     d = {}
     try:
-        for line in open(NTFY_ENV):
+        for line in open(NTFY_ENV) if NTFY_ENV else ():
             if "=" in line and not line.strip().startswith("#"):
                 k, v = line.split("=", 1)
                 d[k.strip()] = v.strip()
@@ -711,17 +945,20 @@ def _ntfy_cfg():
 
 
 def _notify_owner(title, message, priority="default", tags=""):
+    """Say it on the ntfy channel named in CONSOLE_NTFY_ENV: NTFY_URL with NTFY_TOPIC, or NTFY_URL
+    alone when it is the topic's whole address. With CONSOLE_NTFY_MIN=high only what needs the
+    owner goes there; the rest is for Web Push."""
     c = _ntfy_cfg()
-    url = c.get("NTFY_URL", "").rstrip("/")
-    topic = c.get("NTFY_TOPIC", "")
-    token = c.get("NTFY_TOKEN", "")
-    if not (url and topic):
+    url = c.get("NTFY_URL", "").strip("'\"").rstrip("/")
+    topic = c.get("NTFY_TOPIC", "").strip("'\"")
+    token = c.get("NTFY_TOKEN", "").strip("'\"")
+    if not url or (NTFY_MIN == "high" and priority not in ("high", "urgent")):
         return
     try:
         import urllib.request
         req = urllib.request.Request(
-            url + "/" + topic, data=message.encode("utf-8"),
-            headers={"Title": title, "Priority": priority, "Tags": tags, "Click": CONSOLE_URL})
+            url + ("/" + topic if topic else ""), data=message.encode("utf-8"),
+            headers={"Title": title.encode("ascii", "replace").decode(), "Priority": priority, "Tags": tags, "Click": CONSOLE_URL})
         if token:
             req.add_header("Authorization", "Bearer " + token)
         urllib.request.urlopen(req, timeout=8)
@@ -806,10 +1043,12 @@ def _watching(s):
     return time.time() - _SEEN.get(s, 0) < 12
 
 
-def notify(s, title, message, conv="", urgency="normal", priority="default", tags=""):
+def notify(s, title, message, conv="", urgency="normal", priority="default", tags="", relay=True):
     """Tell the admin something happened in a chat: on their phone or browser by Web Push, and by
-    ntfy where that is set up. `conv` lets a tap on the notification open that chat."""
-    _notify_owner(title, message, priority, tags)
+    ntfy where that is set up (`relay` is off for word that already went there by its own road).
+    `conv` lets a tap on the notification open that chat."""
+    if relay:
+        _notify_owner(title, message, priority, tags)
     if not webpush:
         return
     gone = []
@@ -831,28 +1070,45 @@ IDLE_STABLE = 2  # polls of continuous idle after working before we call a turn 
 
 
 def notifier_step(st, act):
-    """Pure transition. `st` is {saw_working, notified, idle_streak}; returns (st, note) where
-    note is (title, message, priority, tags) or None. Fires once on the edge out of 'working',
-    and only after a short stable spell, so console back-and-forth and pauses between steps
-    don't ping. Kept pure so the transition can be proven without the live session."""
+    """Pure transition. `st` is {saw_working, notified, idle_streak, asked}; returns (st, note)
+    where note is (title, message, priority, tags) or None. A question is announced when it
+    appears, whatever came before it: a helper agent can ask long after the chat's own turn ended.
+    The rest fire once on the edge out of 'working', and only after a short stable spell, so
+    console back-and-forth and pauses between steps don't ping. Kept pure so the transition can be
+    proven without the live session."""
+    if act == "needs-you":
+        if st.get("asked"):
+            return st, None
+        st.update(asked=True, notified=True, idle_streak=0)
+        return st, ("Needs you", "It is waiting for an answer.", "high", "raising_hand")
+    st["asked"] = False
     if act == "working":
         st.update(saw_working=True, notified=False, idle_streak=0)
         return st, None
     if not st["saw_working"] or st["notified"]:
         st["idle_streak"] = st["idle_streak"] + 1 if act == "idle" else 0
         return st, None
-    if act == "needs-you":
-        st["notified"] = True
-        return st, ("Needs you", "It is waiting for an answer.", "high", "raising_hand")
     if act == "error":
         st.update(notified=True, saw_working=False)
-        return st, ("Stuck", "It hit an error. The console will try it again.", "high", "warning")
+        return st, ("Stuck", "It hit an error. The console will try it again.", "default", "warning")
     if act == "idle":
         st["idle_streak"] += 1
         if st["idle_streak"] >= IDLE_STABLE:
             st.update(notified=True, saw_working=False)
             return st, ("Done", "It finished and is waiting for you.", "default", "white_check_mark")
     return st, None
+
+
+def _ask_words(a):
+    """A question in one line, for a notification."""
+    if not a:
+        return "It is waiting for an answer."
+    who = f"Its {a['who']} helper" if a["who"] else "It"
+    said = f"{who} wants your OK" + (f": {a['why'] or a['what']}" if a["why"] or a["what"] else "") + "."
+    if not a["approve"]:
+        return f"{who} is asking a question. Answer it in the terminal view."
+    wait = a["limit"] if a["limit"] is not None else ASK_WAIT
+    return said + (f" The answer becomes no in {max(1, round(wait / 60))} min and the chat carries on." if wait else "")
 
 
 def latest_reply(s):
@@ -1001,7 +1257,7 @@ def _feed(st, o):
         txt = _clean_user(raw)
         if txt:
             out.append({"role": "user", "text": txt, "at": _at(o)})
-            tail["open"], tail["stopped"] = True, False
+            tail["open"], tail["stopped"], tail["failed"] = True, False, False
             st["asked"] = True
     elif t == "assistant" and isinstance(c, list):
         failed = bool(o.get("isApiErrorMessage"))
@@ -1022,6 +1278,7 @@ def _feed(st, o):
         # A request that died on an API error has an error row for an answer: still unfinished.
         ended = m.get("stop_reason") not in (None, "tool_use", "pause_turn") and not failed
         tail["failed"] = failed
+        tail["why"] = " ".join(b["text"] for b in blocks if b["kind"] == "text")[:200] if failed else ""
         if blocks:
             out.append({"role": "assistant", "blocks": blocks, "at": _at(o), **({"end": True} if ended else {})})
         if ended:
@@ -1103,7 +1360,7 @@ def chat(s, limit=160, have=""):
         msgs = [] if st is None or stamp == have else list(st["out"][-limit:])
         tail = dict(st["tail"]) if st else {"open": False, "stopped": False, "at": 0}
     tail["age"] = max(0, int(time.time()) - tail["at"]) if tail["at"] else 0
-    if tail["open"] and path and _dismissed(conv, path):
+    if tail["open"] and path and _dismissed(conv, tail["at"]):
         tail["dismissed"] = True
     if have and stamp == have:
         return {"id": conv, "stamp": stamp, "same": True, "tail": tail}
@@ -1126,22 +1383,27 @@ def _dismissed_all():
         return {}
 
 
-def _dismissed(conv, path):
-    size = _dismissed_all().get(conv)
-    try:
-        return size is not None and os.path.getsize(path) == size
-    except OSError:
-        return False
+def _dismissed(conv, at):
+    """Whether the admin said to leave this chat as it was when its last message was written at `at`.
+    Told by the time of the last message, not the size of the record: Claude Code adds rows that are
+    not messages (its mode, its cost) when a chat is merely opened, and those must not undo it."""
+    was = _dismissed_all().get(conv)
+    return isinstance(was, dict) and bool(at) and was.get("at") == at
 
 
 def dismiss(s, conv):
     path = _transcript(conv)
-    owner = _owner(conv)
-    if not path or not os.path.exists(path) or (owner.startswith("u-") and owner != s):
+    if not path or not os.path.exists(path):
         return {"ok": False, "error": "no such conversation"}
+    owner = _owner(conv)
+    if owner.startswith("u-") and owner != s:
+        return {"ok": False, "error": "no such conversation"}
+    with _READ_LOCK:
+        r = _reader(path)
+        at = r["tail"]["at"] if r else 0
     with _DISMISS_LOCK:
         d = _dismissed_all()
-        d[conv] = os.path.getsize(path)
+        d[conv] = {"at": at}
         tmp = DISMISSED + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f)
@@ -1162,7 +1424,8 @@ def _pulse(s):
     cur = _current(s)
     conv = (cur["conv"] if cur else "") or _sidecar(s)
     pane = _pane(cur["wid"] if cur else s)
-    v = _stamp(conv) + "|" + (_classify(pane) if pane is not None else "offline")
+    la = _read(cur["wid"] if cur else s, pane)
+    v = _stamp(conv) + "|" + la["activity"] + ("+%d" % _agents(la) if _agents(la) else "")
     _PULSE[s] = (time.time(), v)
     return v
 
@@ -1188,9 +1451,18 @@ def notifier_loop():
             try:
                 for w in _windows(s):
                     st = states.setdefault((s, w["wid"]), {"saw_working": False, "notified": False, "idle_streak": 0})
-                    st, note = notifier_step(st, _live_activity(w["wid"]).get("activity", "offline"))
+                    pane = _pane(w["wid"])
+                    act = _read(w["wid"], pane).get("activity", "offline")
+                    st, note = notifier_step(st, act)
+                    said_no = ask_step(s, w, act, pane)
+                    if said_no:
+                        notify(s, f"Answered no for you: {_chat_name(w['conv'])}",
+                               "Nobody answered" + (f" its {said_no['who']} helper" if said_no["who"] else "") + " in time"
+                               + (f": {said_no['why']}" if said_no["why"] else "") + ". The chat carries on without it.", w["conv"])
                     if note:
                         title, message, priority, tags = note
+                        if title == "Needs you":
+                            message = _ask_words(_ask(pane))
                         if title == "Done":
                             with _READ_LOCK:
                                 r = _reader(_transcript(w["conv"]))
@@ -1202,7 +1474,7 @@ def notifier_loop():
                         if w["active"] and _watching(s):
                             continue  # they are looking at it
                         notify(s, f"{title}: {_chat_name(w['conv'])}", message, w["conv"],
-                               "high" if priority == "high" else "normal", priority, tags)
+                               "high" if priority == "high" or title == "Stuck" else "normal", priority, tags)
             except Exception:  # noqa: BLE001
                 pass
         time.sleep(12)
@@ -1233,17 +1505,16 @@ def send_text(s, text):
         if probe not in _in_box(_pane(s)):
             break
         _tmux("send-keys", "-t", s, "Enter")
+    _site("sent", s, text)
     return {"ok": True}
 
 
 def _in_box(pane):
-    """What is typed in Claude Code's input box: the lines between the last two rules on screen,
-    when the box is what the screen ends with (only its mode line under it) and no dialog is up."""
-    lines = [l for l in (pane or "").splitlines() if l.strip()]
-    rules = [i for i, l in enumerate(lines) if l.lstrip().startswith("────")]
-    if len(rules) < 2 or len(lines) - rules[-1] > 4 or _dialog(pane):
+    """What is typed in Claude Code's input box, when the box is on screen and no dialog is up."""
+    box = _box(pane)
+    if not box or _dialog(pane):
         return ""
-    return " ".join(" ".join(lines[rules[-2] + 1:rules[-1]]).replace("❯", " ").split())
+    return " ".join(" ".join(box[1]).replace("❯", " ").split())
 
 
 # --- the send queue -------------------------------------------------------------------
@@ -1343,8 +1614,43 @@ def _q_take(s, qid):
         return hit
 
 
+def _q_mark(s, qid):
+    """Note on a held message that it is being typed into its chat now. False when it is no longer
+    on the list (the admin removed it, or sent it now, a moment ago): then it must not be typed."""
+    with _QLOCK:
+        items = _q_load(s)
+        hit = [i for i in items if i["id"] == qid]
+        for i in hit:
+            i["sending"] = time.time()
+        if hit:
+            _q_save(s, items)
+        return bool(hit)
+
+
+def _in_record(conv, text, since):
+    """Whether a chat's record holds this message, typed at or after `since`."""
+    path = _transcript(conv)
+    if not path:
+        return False
+    with _READ_LOCK:
+        st = _reader(path)
+        kept = list(st["out"]) if st else []
+    want = " ".join((text or "").split())
+    # Every message kept, newest first, back to `since`: the turn the message started may have taken
+    # any number of steps before this is asked.
+    for m in reversed(kept):
+        if m.get("at", 0) and m["at"] < since:
+            break
+        if m.get("role") == "user" and m.get("at", 0) >= since and " ".join((m.get("text") or "").split()) == want:
+            return True
+    return False
+
+
 def queue_remove(s, qid):
     return {"ok": bool(_q_take(s, qid)), "queue": queue_list(s)}
+
+
+_YES = re.compile(r"^(?:ok(?:ay)?|k|yes|yep|yeah|y|sure|approved?|allow(?:ed)?|go(?: ahead)?|do it|proceed|confirm(?:ed)?)[.! ]*$", re.I)
 
 
 def submit(s, text, now=False):
@@ -1360,6 +1666,11 @@ def submit(s, text, now=False):
     act = _live_activity(target).get("activity")
     with _QLOCK:
         waiting = len(_for(_q_load(s), conv))
+    if act == "needs-you" and _YES.match(text) and time.time() - _ASKING.get(target, time.time()) >= 3:
+        # A plain yes typed under a yes/no question that has been on the page is the answer to it.
+        a = _ask(_pane(target))
+        if a and a["approve"] and respond(target, "approve").get("ok"):
+            return {"ok": True, "state": "answered", "queue": queue_list(s, conv)}
     if now or (act in ("idle", "error") and not waiting):
         r = send_text(target, text)
         if r.get("ok"):
@@ -1367,6 +1678,8 @@ def submit(s, text, now=False):
     r = queue_add(s, text, conv)
     if r.get("ok"):
         r["state"] = "queued"
+        if act == "needs-you":
+            r["held"] = "question"  # it cannot be typed into a question: the page says what it waits for
     return r
 
 
@@ -1405,6 +1718,13 @@ def dispatch_step(s, w, st):
     if st["idle_streak"] < 2:
         return
     head = mine[0]
+    if head.get("sending") and _in_record(w["conv"], head["text"], head["sending"] - 2):
+        # Typed into the chat just before this service was stopped (a kit install, a crash), and so
+        # never taken off the list. It is in the chat's record: sending it again would say it twice.
+        _q_take(s, head["id"])
+        return
+    if not _q_mark(s, head["id"]):
+        return
     if send_text(w["wid"], head["text"]).get("ok"):
         _q_take(s, head["id"])
         st["waiting_since"] = time.time()
@@ -1419,6 +1739,7 @@ def dispatcher_loop():
         for s in _admin_sessions():
             try:
                 for w in _windows(s):
+                    _site("tick", s, w)
                     dispatch_step(s, w, states.setdefault((s, w["wid"]), {"idle_streak": 0, "waiting_since": 0.0}))
                 if n % 100 == 0:
                     _tidy(s)
@@ -1481,17 +1802,77 @@ def respond(s, decision):
     return {"ok": False, "error": "still-asking"}
 
 
-_PERM_CMD = re.compile(r"(?:Bash|Edit|Write|MultiEdit|Read)\(([^\n)]+)\)")
+_ASK_LIMIT = re.compile(r"automatically block this request in (\d+):(\d\d)")
+_ASK_FROM = re.compile(r"·\s*from (?:the |an? )?(.+?)(?: agent)?\s*$")
 
 
-def _permission_prompt(pane):
-    """What the dialog on screen is asking, for the page's card; None when there is no dialog."""
+def _ask(pane):
+    """The question on screen, read from the dialog itself: {approve, who, what, command, why,
+    limit}. `who` names the helper agent that is asking (empty for the chat's own agent), `what`
+    is Claude Code's one-line description, `command` what would run, `why` the reason Claude Code
+    gives for asking, `limit` the seconds left before Claude Code says no by itself (None when it
+    would wait for ever). None when there is no dialog."""
     d = _dialog(pane)
     if not d:
         return None
-    cmds = _PERM_CMD.findall("\n".join(_foot(pane, 30)))
-    return {"command": (cmds[-1] if cmds else "")[:200], "approve": d["approve"],
-            "reason": "needs your ok" if d["approve"] else "is asking a question: answer it in the terminal view"}
+    lines = (pane or "").splitlines()
+    top = max([i for i, l in enumerate(lines) if l.startswith("────────")], default=-1)
+    body = [l for l in lines[top + 1:] if l.strip()]
+    clean = lambda l: re.sub(r"^\s*│ ?", "", l).rstrip() if l.lstrip().startswith("│") else l.strip()  # noqa: E731
+    rules = [i for i, l in enumerate(body) if l.lstrip().startswith("╌╌╌╌")]
+    ask = next((i for i in range(len(body) - 1, -1, -1) if _DIALOG_ASK.match(body[i])), len(body))
+    head = body[:rules[0]] if rules else body[:ask]
+    who = _ASK_FROM.search(head[0]) if head else None
+    what = [clean(l) for l in head[1:] if not clean(l).startswith("Tip:")]
+    command = [clean(l) for l in body[rules[0] + 1:rules[1]]] if len(rules) > 1 else []
+    after = body[rules[-1] + 1:ask] if rules else []
+    limit = next((m for m in (_ASK_LIMIT.search(l) for l in after) if m), None)
+    why = [clean(l) for l in after if not _ASK_LIMIT.search(l)]
+    return {"approve": d["approve"], "who": who.group(1).strip() if who else "",
+            "what": " ".join(what)[:300], "command": "\n".join(command)[:1500], "why": " ".join(why)[:300],
+            "limit": int(limit.group(1)) * 60 + int(limit.group(2)) if limit else None}
+
+
+def _permission_prompt(pane, wid=""):
+    """What the dialog on screen is asking, for the page's card; None when there is no dialog.
+    `wait` is how many seconds are left before the answer becomes no without anyone giving it:
+    Claude Code's own limit where it shows one, this console's (CONSOLE_ASK_WAIT) where it does not."""
+    a = _ask(pane)
+    if not a:
+        return None
+    a["reason"] = a["why"] or ("needs your ok" if a["approve"] else "is asking a question: answer it in the terminal view")
+    since = _ASKING.get(wid)
+    a["wait"] = a["limit"] if a["limit"] is not None else \
+        max(0, int(since + ASK_WAIT - time.time())) if ASK_WAIT and a["approve"] and since else None
+    return a
+
+
+# A question nobody answers. Claude Code gives its own agent two minutes and then says no, "to avoid
+# holding up an unattended session". It gives a helper agent's question no limit at all: the helper,
+# and the chat waiting on it, stand still until someone answers. With CONSOLE_ASK_WAIT set, this
+# console says no to such a question after that many seconds, the same answer Claude Code would
+# have given, and the chat carries on. It never says yes: only a person does.
+ASK_WAIT = int(os.environ.get("CONSOLE_ASK_WAIT") or 0)
+_ASKING = {}  # window id -> when its question was first seen
+
+
+def ask_step(s, w, act, pane, now=None):
+    """One look at one chat for a question past its time. Returns the question it declined, or None."""
+    now = time.time() if now is None else now
+    wid = w["wid"]
+    if act != "needs-you":
+        _ASKING.pop(wid, None)
+        return None
+    since = _ASKING.setdefault(wid, now)
+    a = _ask(pane)
+    if not (ASK_WAIT and a and a["approve"] and a["limit"] is None and now - since >= ASK_WAIT):
+        return None
+    if not respond(wid, "deny").get("ok"):
+        return None
+    _ASKING.pop(wid, None)
+    _keeper_log(s, w["conv"], f"said no to a question unanswered for {int(now - since)}s"
+                + (f" (from the {a['who']} agent)" if a["who"] else "") + (f": {a['why']}" if a["why"] else ""))
+    return a
 
 
 def _open(s, sid, background=False):
@@ -1507,6 +1888,7 @@ def _open(s, sid, background=False):
         return ""
     _tmux("set-option", "-w", "-t", wid, "@conv", sid)
     _fix_size(wid)
+    _touch(wid, 30)
     return wid
 
 
@@ -1527,6 +1909,7 @@ def _show(s, sid):
     prev = _current(s, wins)
     hit = next((w for w in wins if w["conv"] == sid), None)
     if hit:
+        _touch(hit["wid"])
         _tmux("select-window", "-t", hit["wid"])
     elif not _open(s, sid):
         return False
@@ -1567,7 +1950,8 @@ def _tidy(s):
     for w in wins:
         if w["active"] or not w["conv"] or w["conv"] in held or _KEEPER.get(w["conv"], {}).get("state") == "will":
             continue
-        if _live_activity(w["wid"]).get("activity") not in ("idle", "error") or _has_jobs(w["wid"]):
+        la = _live_activity(w["wid"])
+        if la.get("activity") not in ("idle", "error") or _agents(la) or _has_jobs(w["wid"]):
             continue
         try:
             at = os.path.getmtime(_transcript(w["conv"]))
@@ -1587,6 +1971,7 @@ def _tidy(s):
 # the admin stopped, one showing a dialog, or an old unfinished chat the admin has merely opened.
 KEEP_TEXT = "Continue from where you stopped. (Sent by the console: the last step ended before the work was finished.)"
 KEEP_WAITS = (60, 300, 1200)
+KEEP_STILL = 30  # seconds a chat's screen must have been still before it is told to continue
 KEEP_WAITS_FAILED = (120, 600, 1800) + (3600,) * 9  # an API error or a usage limit: keep trying for hours
 _NO_SIGN_IN = re.compile(r"Invalid API key|Please run /login|OAuth token (?:has )?expired|Credit balance is too low", re.I)
 _KEEPER = {}
@@ -1596,9 +1981,14 @@ def keeper_step(s, w, k, now=None):
     """One look at one chat. Returns what was done: "" (nothing), "continued", "gave-up", or
     "sign-in" (the agent cannot run at all; asking again would not help)."""
     now = now or time.time()
-    act = _live_activity(w["wid"]).get("activity")
+    la = _live_activity(w["wid"])
+    act = la.get("activity")
     if act == "working":
-        k.update(saw=True, idle=0)
+        # Seen at work on its own screen's word, a chat is the keeper's to pick up if it is then cut
+        # off. The second opinion alone does not make it so: it only says "not now".
+        k["idle"] = 0
+        if la.get("by") != "writes":
+            k["saw"] = True
         return ""
     if act not in ("idle", "error"):
         k["idle"] = 0
@@ -1607,7 +1997,7 @@ def keeper_step(s, w, k, now=None):
     with _READ_LOCK:
         r = _reader(_transcript(w["conv"]))
         tail = dict(r["tail"]) if r else None
-    if not tail or not tail["open"] or tail["stopped"] or _dismissed(w["conv"], _transcript(w["conv"])):
+    if not tail or not tail["open"] or tail["stopped"] or _dismissed(w["conv"], tail["at"]):
         # Finished, stopped by the admin, or a cut off chat the admin said to leave: not the keeper's.
         k.update(tries=0, next=0, state="", saw=False, revive=False, cut=0)
         return ""
@@ -1625,14 +2015,25 @@ def keeper_step(s, w, k, now=None):
     if failed and _NO_SIGN_IN.search(_since_last_prompt(_pane(w["wid"]) or "")):
         told, k["state"] = k.get("state") == "sign-in", "sign-in"
         return "" if told else "sign-in"
+    if failed and _USAGE.search((tail.get("why") or "") + "\n" + _since_last_prompt(_pane(w["wid"]) or "")):
+        did = _fall_back(w, k, now)
+        if did:
+            return did
     waits = KEEP_WAITS_FAILED if failed else KEEP_WAITS
     tries = k.get("tries", 0)
     if tries > len(waits):
         told, k["state"] = k.get("state") == "gave-up", "gave-up"
         return "" if told else "gave-up"
     k["state"] = "will"
-    k["due"] = max(k.get("next", 0), tail["at"] + 45)
+    # A second witness beside the screen: a chat whose helper agents are still writing their own
+    # records is at work, whatever its screen was read as.
+    k["due"] = max(k.get("next", 0), max(tail["at"], _helpers_wrote(w["conv"])) + 45)
     if k["idle"] < 4 or now < k["due"]:
+        return ""
+    if _writing(w["wid"])[1] + (now - time.time()) < KEEP_STILL:
+        # A third witness: its screen wrote something a moment ago. A chat that stopped writes
+        # nothing; this one is doing something, however its screen and its record read.
+        k["idle"] = 0
         return ""
     if not send_text(w["wid"], KEEP_TEXT).get("ok"):
         return ""
@@ -1640,8 +2041,178 @@ def keeper_step(s, w, k, now=None):
     return "continued"
 
 
+def _helpers_wrote(conv):
+    """When any helper agent of this chat last wrote to its record (0 with none)."""
+    newest = 0.0
+    try:
+        with os.scandir(os.path.join(_PROJ, conv, "subagents")) as it:
+            for e in it:
+                if e.name.endswith(".jsonl"):
+                    newest = max(newest, e.stat().st_mtime)
+    except OSError:
+        pass
+    return newest
+
+
 def _open_note(s):
     return os.path.join(LIVE_DIR, f"{s}.open.json")
+
+
+# --- when the model's usage runs out: carry on with another ----------------------------------
+# On 2026-12-17 the account ran out of usage on the console's model at 03:39. Every chat stopped,
+# each "Continue" was refused, and nothing moved for two hours though another model still answered.
+# The operator's order for that case: swap to the other model and keep working. So: when a chat's
+# answer fails for lack of usage, one small real request asks whether CONSOLE_FALLBACK_MODEL
+# answers. If it does, its name is written to live/model-override, which the launcher reads each
+# time it starts an agent; the chat is started again in its own window on that model and carried
+# on. Every 30 minutes the console's own model is asked again; when it answers the override goes
+# and chats sitting finished are started again on it. With no fallback set, nothing here acts.
+MODEL = os.environ.get("CC_MODEL", "claude-fable-5-2")
+FALLBACK = os.environ.get("CONSOLE_FALLBACK_MODEL", "")
+OVERRIDE = os.path.join(LIVE_DIR, "model-override")
+_USAGE = re.compile(r"out of usage|usage limit reached|usage credits", re.I)
+_PINS = ("ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+         "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL")
+_FB = {"asked": 0.0, "told": False, "recheck": 0.0}
+
+
+def _short(model):
+    """claude-fable-5-2 -> Fable, for words the operator reads."""
+    m = re.match(r"(?:claude-)?([a-z]+)", model or "")
+    return m.group(1).capitalize() if m else (model or "the model")
+
+
+def model_now():
+    """The model new agents start on: the override while one is in force, else the console's own."""
+    try:
+        with open(OVERRIDE, encoding="utf-8") as f:
+            m = re.sub(r"[^A-Za-z0-9._-]", "", f.read(80))
+    except OSError:
+        m = ""
+    return m or MODEL
+
+
+def _answers(model):
+    """One small real request: does this model answer right now?"""
+    where = os.path.join(LIVE_DIR, "naming")
+    os.makedirs(where, exist_ok=True)
+    try:
+        r = subprocess.run(
+            [os.environ.get("CLAUDE_BIN", "claude"), "-p", "Reply with the single word READY.", "--model", model,
+             "--effort", "low", "--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"],
+            cwd=where, env=dict(os.environ, **{p: model for p in _PINS}), capture_output=True, text=True, timeout=90,
+            stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and "READY" in (r.stdout or "")
+
+
+def _window_model(wid):
+    """The model the agent in this window was started on (the launcher writes it on the window)."""
+    return _tmux("display-message", "-p", "-t", wid, "#{@model}", timeout=6).stdout.strip() or MODEL
+
+
+def _restart_chat(w):
+    """Start a chat's agent again in its own window, on the model now in force. Its conversation is
+    resumed, not lost. Only ever called for a chat that is not at work."""
+    env = ["-e", "CC_SESSION_ID=" + w["conv"]]
+    if os.environ.get("CONSOLE_STATE_DIR"):
+        env += ["-e", "CONSOLE_STATE_DIR=" + STATE_DIR]
+    if _tmux("respawn-window", "-k", "-t", w["wid"], *env, LAUNCH, timeout=10).returncode != 0:
+        return False
+    _tmux("set-option", "-w", "-t", w["wid"], "@model", model_now())
+    _fix_size(w["wid"])
+    _touch(w["wid"], 30)
+    return True
+
+
+def _fall_back(w, k, now):
+    """A chat's answer failed for lack of usage. Returns what was done, "" for nothing."""
+    if now - k.get("moved", 0) < 90:
+        return ""  # it has only just been started again
+    cur = model_now()
+    if _window_model(w["wid"]) != cur:
+        # Another model is already in force and this chat is still on the one that ran out.
+        if not _restart_chat(w):
+            return ""
+        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
+        return "moved"
+    if cur != MODEL or not FALLBACK or FALLBACK == MODEL:
+        return ""  # already on the other model (or there is none): the usual retries
+    if now - _FB["asked"] < 600:
+        return ""
+    _FB["asked"] = now
+    if not _answers(FALLBACK):
+        told, _FB["told"] = _FB["told"], True
+        return "" if told else "usage-out"
+    tmp = OVERRIDE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(FALLBACK + "\n")
+    os.replace(tmp, OVERRIDE)
+    _FB.update(told=False, recheck=now)
+    if _restart_chat(w):
+        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
+    return "fell-back"
+
+
+def recover_step(now=None):
+    """While the override is in force, ask the console's own model every 30 minutes. When it
+    answers: the override goes, and chats that sit finished on the other model are started again
+    (never one at work, asking, cut off, or with a command of its own still running). Returns the
+    notification to send, or None."""
+    now = now or time.time()
+    if model_now() == MODEL or now - _FB["recheck"] < 1800:
+        return None
+    _FB["recheck"] = now
+    if not _answers(MODEL):
+        return None
+    try:
+        os.remove(OVERRIDE)
+    except OSError:
+        pass
+    _FB.update(told=False, asked=0.0)
+    for s in _admin_sessions():
+        for w in _windows(s):
+            if not w["conv"] or _window_model(w["wid"]) == MODEL:
+                continue
+            with _READ_LOCK:
+                r = _reader(_transcript(w["conv"]))
+                still_open = bool(r and r["tail"]["open"])
+            la = _live_activity(w["wid"])
+            if la.get("activity") == "idle" and not _agents(la) and not still_open and not _has_jobs(w["wid"]):
+                _restart_chat(w)
+    return (f"{_short(MODEL)} is back", "New chats use it again; a chat still at work moves when it finishes.", "")
+
+
+def _session_born(s):
+    """When this admin's tmux session was created ("" when there is none): a new value means the
+    tmux server, or the box, has restarted since the last look."""
+    r = _tmux("display-message", "-p", "-t", s + ":", "#{session_created}", timeout=6)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def reconcile(seen):
+    """Bring back the chats that were at work, for every admin whose session is not the one last
+    seen. The session may be gone (nothing has asked for it yet) or already back: the open page asks
+    every few seconds, and the first request after a restart starts the session again with one
+    chat in it. Until 2026-12-17 only a session that was gone counted, so with the page open the
+    other chats stayed closed and the list of them was then written over as empty. Returns
+    {session: chats brought back}."""
+    out = {}
+    for name in os.listdir(LIVE_DIR):
+        s = name[:-len(".open.json")]
+        if not (name.endswith(".open.json") and s.startswith("u-") and USER_RE.match(s[2:])):
+            continue
+        born = _session_born(s)
+        if born and seen.get(s) == born:
+            continue
+        back = revive(s)
+        born = _session_born(s)
+        if born:
+            seen[s] = born  # with no session yet (the tmux server is still coming up) the next look tries again
+        if back:
+            out[s] = back
+    return out
 
 
 def revive(s):
@@ -1667,17 +2238,16 @@ def revive(s):
 
 
 def keeper_loop():
-    noted = {}
+    noted, born = {}, {}
     while True:
         time.sleep(10)
         try:
-            live = set(_admin_sessions())
-            for name in os.listdir(LIVE_DIR):
-                s = name[:-len(".open.json")]
-                if name.endswith(".open.json") and s.startswith("u-") and USER_RE.match(s[2:]) and s not in live:
-                    back = revive(s)
-                    if back:
-                        _keeper_log(s, "", f"revived {len(back)} chats after a restart")
+            for s, back in reconcile(born).items():
+                _keeper_log(s, "", f"revived {len(back)} chats after a restart")
+            said = recover_step()
+            if said:
+                for s in _admin_sessions():
+                    notify(s, *said)
             for s in _admin_sessions():
                 working = []
                 for w in _windows(s):
@@ -1691,6 +2261,14 @@ def keeper_loop():
                         continue
                     name = _chat_name(w["conv"])
                     _keeper_log(s, w["conv"], f"{did} (try {k.get('tries', 0)}): {name}")
+                    if did == "fell-back":
+                        notify(s, f"Out of usage on {_short(MODEL)}", f"Chats carry on with {_short(FALLBACK)} until it is back. First: {name}", w["conv"], "high", "high", "warning")
+                        continue
+                    if did == "usage-out":
+                        notify(s, "Out of usage", f"{_short(MODEL)} has run out and {_short(FALLBACK) if FALLBACK else 'no other model'} did not answer either. Chats wait and are tried again.", w["conv"], "high", "high", "warning")
+                        continue
+                    if did == "moved":
+                        continue
                     seen = w["active"] and _watching(s)
                     if did == "continued" and k.get("tries") == 1 and not seen:
                         notify(s, f"Picked up again: {name}", "It stopped mid-step. The console has restarted it.", w["conv"])
@@ -1745,6 +2323,170 @@ def resume(s, sid):
     return {"ok": True, "id": sid}
 
 
+# --- deleting a chat (ADR 0013) ----------------------------------------------------------
+# Deleting stops the chat's agent and takes the chat out of the list. Its record is moved aside,
+# not destroyed, so the page's Undo (and anyone on the box, for KEEP_DELETED seconds) can put it
+# back. A chat in the list always has a record in the projects folder, so moving that is all the
+# list needs; the working copies the chat made (`chatwork`) are left where they are.
+DELETED_DIR = os.path.join(LIVE_DIR, "deleted")
+KEEP_DELETED = 30 * 86400
+
+
+def _deleted_note(sid):
+    return os.path.join(DELETED_DIR, sid + ".json")
+
+
+def _close_window(wid):
+    """Close a chat's window and wait until its launcher and agent are gone, so nothing writes to
+    the record after it is moved. A command the agent left running in the background is not chased."""
+    pane_pid = _tmux("display-message", "-p", "-t", wid, "#{pane_pid}").stdout.strip()
+    own = []
+    if pane_pid.isdigit():
+        try:
+            rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=6).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            rows = []
+        own = [pane_pid] + [pid for pid, ppid in zip(rows[0::2], rows[1::2]) if ppid == pane_pid]
+    _tmux("kill-window", "-t", wid)
+    end = time.time() + 5
+    while time.time() < end and any(os.path.exists("/proc/" + p) for p in own):
+        time.sleep(0.1)
+    for p in own:
+        try:
+            os.kill(int(p), 9)
+        except (OSError, ValueError):
+            pass
+
+
+def purge_deleted(now=None):
+    """Remove what was deleted more than KEEP_DELETED ago. Returns how many chats went."""
+    now = now or time.time()
+    gone = 0
+    try:
+        names = os.listdir(DELETED_DIR)
+    except OSError:
+        return 0
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        sid = name[:-5]
+        try:
+            if now - os.path.getmtime(os.path.join(DELETED_DIR, name)) < KEEP_DELETED:
+                continue
+        except OSError:
+            continue
+        for path in (os.path.join(DELETED_DIR, sid + ".jsonl"), os.path.join(DELETED_DIR, name), os.path.join(OWNERS_DIR, sid)):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        shutil.rmtree(os.path.join(DELETED_DIR, sid), ignore_errors=True)
+        gone += 1
+    return gone
+
+
+def delete_conversation(s, sid):
+    """Delete one of this admin's chats: stop it if it is running, put another chat on screen if
+    it was the one on screen (a new one when no other is running), and move its record aside."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{6,40}", sid or ""):
+        return {"ok": False, "error": "bad id"}
+    owner = _owner(sid)
+    if owner.startswith("u-") and owner != s:
+        return {"ok": False, "error": "that conversation belongs to another admin"}
+    other = _live_elsewhere(s).get(sid)
+    if other:
+        return {"ok": False, "error": f"that conversation is open in {other[2:]}'s window"}
+    path = _transcript(sid)
+    wins = _windows(s)
+    hit = next((w for w in wins if w["conv"] == sid), None)
+    if not hit and not os.path.exists(path):
+        return {"ok": False, "error": "no such conversation"}
+    was_live = bool(hit and hit["active"])
+    if hit:
+        if was_live:
+            rest = [w for w in wins if w["wid"] != hit["wid"] and w["conv"]]
+            if rest:
+                def last_written(w):
+                    try:
+                        return os.path.getmtime(_transcript(w["conv"]))
+                    except OSError:
+                        return time.time()  # a new chat nobody has written in yet
+                nxt = max(rest, key=last_written)
+                _touch(nxt["wid"])
+                _tmux("select-window", "-t", nxt["wid"])
+                _set_sidecar(s, nxt["conv"])
+            else:
+                fresh = str(uuid.uuid4())
+                if not _open(s, fresh):
+                    return {"ok": False, "error": "could not start a chat to show in its place"}
+                _set_sidecar(s, fresh)
+        _close_window(hit["wid"])
+    _KEEPER.pop(sid, None)
+    with _QLOCK:
+        items = _q_load(s)
+        held = [i for i in items if i.get("conv") == sid]
+        if held:
+            _q_save(s, [i for i in items if i.get("conv") != sid])
+    os.makedirs(DELETED_DIR, exist_ok=True)
+    note = {"at": int(time.time()), "by": s, "title": _chat_name(sid), "queue": held}
+    try:
+        if os.path.exists(path):
+            os.replace(path, os.path.join(DELETED_DIR, sid + ".jsonl"))
+        extra = os.path.join(_PROJ, sid)
+        if os.path.isdir(extra):
+            shutil.rmtree(os.path.join(DELETED_DIR, sid), ignore_errors=True)
+            os.replace(extra, os.path.join(DELETED_DIR, sid))
+        with open(_deleted_note(sid), "w", encoding="utf-8") as f:
+            json.dump(note, f)
+    except OSError as exc:
+        return {"ok": False, "error": f"could not move the record: {exc}"}
+    with _READ_LOCK:
+        _READERS.pop(path, None)
+    _META.pop(path, None)
+    _PULSE.pop(s, None)
+    try:
+        purge_deleted()
+    except OSError:
+        pass
+    return {"ok": True, "id": sid, "was_live": was_live, "live_id": _live_key(s)}
+
+
+def restore_conversation(s, sid):
+    """Put a deleted chat back in the list (Undo). It is not started: opening it resumes it."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{6,40}", sid or ""):
+        return {"ok": False, "error": "bad id"}
+    owner = _owner(sid)
+    if owner.startswith("u-") and owner != s:
+        return {"ok": False, "error": "that conversation belongs to another admin"}
+    kept, path = os.path.join(DELETED_DIR, sid + ".jsonl"), _transcript(sid)
+    if not os.path.exists(kept):
+        return {"ok": False, "error": "that chat is no longer kept"}
+    if os.path.exists(path):
+        return {"ok": False, "error": "a chat with that id is in the list already"}
+    try:
+        with open(_deleted_note(sid), encoding="utf-8") as f:
+            held = [i for i in json.load(f).get("queue", []) if isinstance(i, dict) and i.get("id") and i.get("text")]
+    except (OSError, ValueError, AttributeError):
+        held = []
+    os.replace(kept, path)
+    extra = os.path.join(DELETED_DIR, sid)
+    if os.path.isdir(extra) and not os.path.exists(os.path.join(_PROJ, sid)):
+        os.replace(extra, os.path.join(_PROJ, sid))
+    try:
+        os.remove(_deleted_note(sid))
+    except OSError:
+        pass
+    if held:
+        with _QLOCK:
+            _q_save(s, _q_load(s) + held)
+    return {"ok": True, "id": sid}
+
+
+def _health_word(j):
+    """A site says it is well as {"status": "ok"} or as {"ok": true}."""
+    return j.get("status") or ("ok" if j.get("ok") is True else "unknown")
+
+
 def status(s):
     health = "unknown"
     build = ""
@@ -1756,7 +2498,7 @@ def status(s):
             "Host": HEALTH_HOST, "X-Forwarded-Proto": "https"})
         with urllib.request.urlopen(req, timeout=6) as r:
             j = json.loads(r.read().decode())
-            health = j.get("status", "unknown")
+            health = _health_word(j)
             build = j.get("build", "")
     except Exception:
         health = "unreachable"
@@ -1764,9 +2506,11 @@ def status(s):
     cur = _current(s, wins)
     conv = (cur["conv"] if cur else "") or _sidecar(s)
     pane = _pane(cur["wid"] if cur else s)
-    la = {"activity": _classify(pane), "doing": _last_line(pane)} if pane is not None else {"activity": "offline", "doing": ""}
+    la = _read(cur["wid"] if cur else s, pane)
     phrase, elapsed, step = _progress(pane) if la["activity"] == "working" else ("", None, "")
-    others = [_live_activity(w["wid"]).get("activity") for w in wins if cur and w["wid"] != cur["wid"]]
+    # A chat whose own turn has ended while its helpers are still at it is at work, for the count.
+    rest = [(w, _live_activity(w["wid"])) for w in wins if cur and w["wid"] != cur["wid"]]
+    others = ["working" if o.get("activity") == "idle" and _agents(o) else o.get("activity") for _, o in rest]
     out = {
         "site": health, "build": build,
         "admin": s[2:],
@@ -1780,14 +2524,21 @@ def status(s):
         "session_up": bool(wins),
         "notice": "bypass" if _bypass_notice(pane) else "",
         "quiet": _quiet_seconds(s) if la["activity"] == "working" else 0,
+        # Helper agents at work and commands left running. With the chat's own turn over they are
+        # why it is not finished, and the page says so.
+        "helpers": la["helpers"],
         "queue": queue_list(s, conv),
         # The other chats still running in their own windows, so the page can say so.
         "background": {"working": others.count("working"), "needs_you": others.count("needs-you"),
                        "running": len(others)},
+        # The other chats that have stopped to ask: a chat waiting for an answer nobody knows it
+        # wants is a stalled chat, so the page names it whichever chat is on screen.
+        "asking": [{"id": w["conv"], "title": _chat_name(w["conv"])} for w, o in rest if o.get("activity") == "needs-you" and w["conv"]],
         "features": sorted(FEATURES),
     }
     if la["activity"] == "needs-you":
-        out["permission"] = _permission_prompt(pane)
+        out["permission"] = _permission_prompt(pane, cur["wid"] if cur else "")
+    _site("status_extra", s, cur, pane, out)
     return out
 
 
@@ -1898,6 +2649,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, queue_remove(s, self._body().get("id", "")))
             if path == "/interrupt":
                 return self._send(200, interrupt(s))
+            if path == "/notify":
+                # The box's own watch (box-health.sh, as root) speaks through here as well as ntfy:
+                # Web Push goes from this box straight to the browser's push service, so word still
+                # arrives when the droplet that serves ntfy is the thing that is down (ADR 0015).
+                b = self._body()
+                title, message = str(b.get("title") or "")[:120], str(b.get("message") or "")[:400]
+                if not title:
+                    return self._send(200, {"ok": False, "error": "empty"})
+                urgent = b.get("priority") in ("high", "urgent")
+                notify(s, title, message, "", "high" if urgent else "normal", "high" if urgent else "default", str(b.get("tags") or "")[:40], relay=False)
+                return self._send(200, {"ok": True})
             if path == "/new":
                 return self._send(200, new_conversation(s))
             if path == "/resume":
@@ -1906,6 +2668,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, start_undo(self._body().get("n", 1)))
             if path == "/dismiss":
                 return self._send(200, dismiss(s, self._body().get("id", "")))
+            if path == "/delete":
+                return self._send(200, delete_conversation(s, self._body().get("id", "")))
+            if path == "/restore":
+                return self._send(200, restore_conversation(s, self._body().get("id", "")))
             if path == "/respond":
                 return self._send(200, respond(s, self._body().get("decision", "")))
             if path == "/notice/accept":
@@ -1921,6 +2687,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    try:
+        purge_deleted()
+    except OSError:
+        pass
     threading.Thread(target=notifier_loop, daemon=True).start()
     threading.Thread(target=dispatcher_loop, daemon=True).start()
     if os.environ.get("CONSOLE_KEEPER", "1") != "0":

@@ -11,6 +11,14 @@ app="${OPSBOX_OPS_APP:-ops}"
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
 tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:?}"' EXIT
 git -C "$repo" archive HEAD | tar -x -C "$tmp"
+echo "==> the files made from the upstream console are as they were made (KIT-SOURCE)"
+n=0
+while read -r sum f; do
+  [ "$(sha256sum < "$tmp/$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ] || { echo "FAIL: $f was edited here. It is made upstream (see KIT-SOURCE): change it there, or say in docs/ADR why this kit now owns it and take it out of KIT-SOURCE."; exit 1; }
+  n=$((n + 1))
+done < <(awk 'NF==2 && length($1)==64' "$tmp/KIT-SOURCE")
+[ "$n" -gt 20 ] || { echo "FAIL: KIT-SOURCE lists $n files"; exit 1; }
+echo "   $n files, from upstream commit $(awk '/^commit /{print $2}' "$tmp/KIT-SOURCE")"
 echo "==> kit syntax"
 for f in "$tmp"/kit/*.sh "$tmp"/install/*.sh "$tmp"/bin/* "$tmp"/tools/*.sh; do bash -n "$f"; done
 for f in "$tmp"/kit/*.py; do python3 -m py_compile "$f"; done
@@ -22,7 +30,7 @@ done
 grep -q 'disallowedTools' "$tmp/kit/claude-launch.sh" || { echo "FAIL: launcher no longer turns off the dialog tools"; exit 1; }
 echo "==> what the kit must keep (docs/ADR/0009): a merge that drops one of these fails here"
 b="$tmp/kit/bringup.sh"
-for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh; do
+for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh; do
   grep -q "for f in .*$f.*; do install" "$b" || { echo "FAIL: bringup.sh does not install $f"; exit 1; }
 done
 grep -q 'ship.sh /usr/local/bin/ship' "$b" && grep -q 'chatwork.sh /usr/local/bin/chatwork' "$b" || { echo "FAIL: bringup.sh does not install ship and chatwork"; exit 1; }
@@ -31,14 +39,23 @@ grep -q 'backbone_sig' "$b" || { echo "FAIL: bringup.sh would restart the backbo
 grep -q 'export CONSOLE_CHAT=' "$tmp/kit/claude-launch.sh" || { echo "FAIL: the launcher no longer tells a chat which chat it is"; exit 1; }
 if grep -n '^    ensure_session()$' "$tmp/kit/term_server.py"; then echo "FAIL: termd would start the tmux server itself"; exit 1; fi
 echo "==> what the kit and the sign-in must keep (docs/ADR/0010)"
-grep -q 'chattr +a "$ALOG"' "$b" || { echo "FAIL: the action log would not be append-only"; exit 1; }
+grep -q 'bash log-files.sh "$U" "$LOGDIR"' "$b" && grep -q 'chattr +a "$f"' "$tmp/kit/log-files.sh" || { echo "FAIL: the action log would not be append-only"; exit 1; }
+grep -q 'chmod 660 "$f"' "$tmp/kit/log-files.sh" || { echo "FAIL: the action log would be readable by every account"; exit 1; }
+grep -q 'storage-gate.sh" --check' "$b" || { echo "FAIL: bring-up no longer proves the apps' data folders are closed to other accounts"; exit 1; }
+grep -q 'Requires=opsbox-firewall.service' "$b" || { echo "FAIL: the console's services would start without the rule that closes their ports"; exit 1; }
 grep -q 'console-firewall.sh $TERM_PORT $API_PORT' "$b" || { echo "FAIL: the console ports would not be closed to other accounts"; exit 1; }
 grep -q 'second.is_on(user)' "$tmp/console/studio/views.py" || { echo "FAIL: the sign-in no longer asks for the second step"; exit 1; }
 if grep -q 'django.contrib.admin' "$tmp/console/project_site/settings.py"; then echo "FAIL: the Django admin would add a second sign-in form"; exit 1; fi
-if grep -n 'previewtoggle\|tabvers\|versionlist' "$tmp/console/studio/templates/studio/console.html"; then echo "FAIL: the site-studio preview or versions controls are on the operator's page"; exit 1; fi
+grep -q 'OwnPagesOnlyMiddleware' "$tmp/console/project_site/settings.py" || { echo "FAIL: pages would be served without HSTS and a content policy"; exit 1; }
+echo "==> what keeps chats going must stay"
+grep -q 'reconcile(born)' "$tmp/kit/console_api.py" || { echo "FAIL: after a restart, chats would come back only when the page is closed"; exit 1; }
+grep -q 'model-override' "$tmp/kit/claude-launch.sh" && grep -q 'CONSOLE_FALLBACK_MODEL=' "$b" || { echo "FAIL: a chat out of usage could no longer carry on with another model"; exit 1; }
+grep -q 'CONSOLE_ASK_WAIT=' "$b" || { echo "FAIL: a question nobody answers would hold its chat for good"; exit 1; }
+grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }
 echo "==> the screen fixtures were captured from the Claude Code this kit pins (docs/ADR/0006)"
 pin=$(grep '^OPSBOX_CLAUDE_VERSION=' "$tmp/install/opsbox.env.example" | cut -d= -f2)
 ls "$tmp"/tools/fixtures/claude-"$pin"-* >/dev/null 2>&1 || { echo "FAIL: install/opsbox.env.example pins Claude Code $pin and tools/fixtures has no screens from it"; exit 1; }
+[ -f "$tmp/tools/fixtures/claude-$pin-helpers-working.txt" ] || { echo "FAIL: tools/fixtures has no screen of Claude Code $pin at work with helper agents listed under its mode line (docs/ADR/0017). Start six helpers in a scratch chat, save 'tmux capture-pane -p' as tools/fixtures/claude-$pin-helpers-working.txt and point tools/test_console_queue.py at it."; exit 1; }
 have=$("${CLAUDE_BIN:-claude}" --version 2>/dev/null | awk '{print $1}' || true)
 if [ -n "$have" ]; then
   ls "$tmp"/tools/fixtures/claude-"$have"-* >/dev/null 2>&1 || { echo "FAIL: Claude Code here is $have and tools/fixtures has no screens from it. Capture its approval dialog as tools/fixtures/claude-$have-bash-approval.txt (tools/probe-claude.sh) and run the window tests against it before shipping."; exit 1; }
@@ -48,6 +65,10 @@ python3 "$tmp/tools/test_console_hooks.py" "$tmp/kit/tool-log.py" "$tmp/kit/git-
 if sudo -n true 2>/dev/null && command -v iptables >/dev/null 2>&1; then
   echo "==> the console's firewall rule, installed twice on scratch ports (docs/ADR/0010)"
   bash "$tmp/tools/test_console_firewall.sh" "$tmp/kit/console-firewall.sh"
+  echo "==> app data folders close to other accounts, on a scratch tree"
+  bash "$tmp/tools/test_storage_gate.sh" "$tmp/kit/storage-gate.sh"
+  echo "==> the action log's monthly files"
+  bash "$tmp/tools/test_log_files.sh" "$tmp/kit/log-files.sh" "$tmp/kit/tool-log.py"
 else
   echo "==> the console's firewall rule: SKIPPED (needs sudo and iptables)"
 fi
@@ -73,6 +94,6 @@ if [ "${SKIP_BROWSER:-0}" = 1 ]; then
   echo "==> console page in a browser: SKIPPED (SKIP_BROWSER=1)"
 else
   echo "==> console page in a browser at phone size"
-  "$repo/tools/check_console_page.sh" "$app:$sha"
+  CONSOLE_CHECK_SIGNIN=1 CONSOLE_MENU_ROWS=files,secondstep,signout "$repo/tools/check_console_page.sh" "$app:$sha"
 fi
 echo "checks passed for $sha (image $app:$sha is built)"

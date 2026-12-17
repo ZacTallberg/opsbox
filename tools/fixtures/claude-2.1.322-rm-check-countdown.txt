@@ -1,0 +1,45 @@
+
+● Bash(cd /tmp/review.C6oCHq/exp;
+      echo "--- A: ops bringup backbone_sig on a fresh box (no unit file yet) under set -euo pipefail"…)
+  ⎿  Waiting…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ │ Run three shell experiments: pipefail behaviour of a signature function, sourcing the launch hook under five login scenarios in a temp home, and a flag-matching check
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cd /tmp/review.C6oCHq/exp;
+ │ echo "--- A: ops bringup backbone_sig on a fresh box (no unit file yet) under set -euo pipefail"
+ │ bash -c 'set -euo pipefail; CTRL=/nonexistent/ctrl
+ │ backbone_sig() { { cat "$CTRL/tmux-backbone.sh"; grep -vE "^(#|Memory[A-Za-z]*=|OOMPolicy=)" /nonexistent/ops-claude-tmux.service; } 2>/dev/null | sha256sum; }
+ │ BACKBONE_BEFORE=$(backbone_sig)
+ │ echo "reached the line after BACKBONE_BEFORE"'; echo "exit status: $?"
+ │ echo "--- A2: abc form"
+ │ bash -c 'set -euo pipefail; backbone_sig() { { cat /nonexistent/a /nonexistent/b 2>/dev/null || true; } | sha256sum; }; B=$(backbone_sig); echo reached'; echo "exit: $?"
+ │ echo "--- B: launch-site.sh sourced under set -u with empty menv"
+ │ H=$(mktemp -d); mkdir -p $H/live $H/.claude
+ │ for case in "none" "override+creds" "override+token" "override+emptycreds" "override-only"; do
+ │   rm -f $H/live/login-override $H/.claude/.credentials.json
+ │   tok=""
+ │   case $case in
+ │     override+creds) echo "$(( $(date +%s)+3600 ))" > $H/live/login-override; echo '{}' > $H/.claude/.credentials.json;;
+ │     override+token) echo "$(( $(date +%s)+3600 ))" > $H/live/login-override; tok=SECONDTOKEN;;
+ │     override+emptycreds) echo "$(( $(date +%s)+3600 ))" > $H/live/login-override; : > $H/.claude/.credentials.json;;
+ │     override-only) echo "$(( $(date +%s)+3600 ))" > $H/live/login-override;;
+ │   esac
+ │   env -i HOME=$H PATH=$PATH ${tok:+STUDIO_FALLBACK_OAUTH=$tok} CLAUDE_CODE_OAUTH_TOKEN=FIRST bash -c 'set -u; LIVE=$HOME/live; menv=(); model=m; . "$1"; printf "%s -> menv:"
+ │ "$2"; printf " [%s]" "${menv[@]}"; echo; ' _ ../other-site/_ops/studio/launch-site.sh "$case"; echo "   exit $?"
+ │ done
+ │ echo "--- C: abc refusal of the bypass flag, spelled the way another one spells it"
+ │ bash -c 'common="Environment=\"CC_CLAUDE_FLAGS=--permission-mode bypassPermissions\""; case "$common" in *dangerously-skip-permissions*) echo REFUSED;; *) echo "passes: not
+ │ refused";; esac'
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ This shell -c script runs rm and could not be checked
+ ⚠ Claude Code will automatically block this request in 1:52, to avoid holding up an unattended session
+
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel · Tab to amend
+

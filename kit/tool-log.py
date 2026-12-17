@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Write down what the operator's agent is about to do (docs/ADR/0010). A PreToolUse hook.
+"""Write down what the operator's agent is about to do (ADR 0010). A PreToolUse hook.
 
 It never asks, never refuses and never changes a call: it prints nothing and always exits 0, so
 Claude Code goes on exactly as if it were not there. It appends one line per action to a log the
 agent's account can add to but cannot rewrite or shorten (root-owned, append-only), which a root
-timer copies off the box every few minutes.
+timer copies off the box every few minutes. There is one file a month.
 
 One line: when, which chat, which folder, the tool, and what it was asked to do (the command, the
 file, the address). Looking things up (Read, Grep, Glob and the like) is not written down.
@@ -15,7 +15,15 @@ import os
 import sys
 import time
 
-LOG = os.environ.get("OPS_TOOL_LOG", "/var/log/opsbox/actions.jsonl")
+DIR = os.environ.get("OPS_TOOL_LOG_DIR", "/var/log/opsbox")
+
+
+def log_path():
+    """This month's file when root has made it (log-files.sh), else the first file the log had."""
+    if os.environ.get("OPS_TOOL_LOG"):
+        return os.environ["OPS_TOOL_LOG"]
+    month = os.path.join(DIR, time.strftime("actions-%Y-%m.jsonl", time.gmtime()))
+    return month if os.path.exists(month) else os.path.join(DIR, "actions.jsonl")
 QUIET = {"Read", "Grep", "Glob", "ToolSearch", "TodoWrite", "TaskOutput", "ListAgents", "Skill"}
 KEEP = 6000  # characters of a command kept; a longer one is cut and its hash kept
 
@@ -44,7 +52,7 @@ def main():
         row["cut"] = len(w)
         row["sha256"] = hashlib.sha256(w.encode("utf-8", "replace")).hexdigest()
     line = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
-    fd = os.open(LOG, os.O_WRONLY | os.O_APPEND)
+    fd = os.open(log_path(), os.O_WRONLY | os.O_APPEND)
     try:
         os.write(fd, line)
     finally:
