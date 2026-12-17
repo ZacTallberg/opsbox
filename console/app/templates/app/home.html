@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="build" content="build-{{ build_sha }}">
+<title>Operator</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0d1117; color:#e6edf3;
+         font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  form { width:min(340px, calc(100vw - 48px)); display:grid; gap:12px; }
+  h1 { font-size:20px; font-weight:600; margin:0 0 6px; }
+  label { display:grid; gap:4px; font-size:13px; color:#9da7b3; }
+  input { font:inherit; padding:11px 12px; border-radius:8px; border:1px solid #30363d; background:#161b22; color:inherit; }
+  input:focus { outline:2px solid #58a6ff; outline-offset:1px; }
+  button { font:inherit; font-weight:600; padding:12px; border:0; border-radius:8px; background:#238636; color:#fff; cursor:pointer; }
+  button[disabled] { opacity:.6; cursor:default; }
+  p { margin:0; min-height:1.4em; font-size:14px; color:#f85149; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="on">
+  <h1>Operator</h1>
+  <label>Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label id="cl" hidden>Code from your authenticator, or a recovery code <input name="code" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+  <button id="b">Sign in</button>
+  <p id="e" role="alert"></p>
+</form>
+<script>
+(function () {
+  var f = document.getElementById("f"), b = document.getElementById("b"), e = document.getElementById("e");
+  function csrf() { var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; }
+  f.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    b.disabled = true; e.textContent = "";
+    fetch("/studio/login", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() },
+      body: JSON.stringify({ username: f.username.value, password: f.password.value, code: f.code.value }) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: "The server did not answer. Try again." }; }); })
+      .then(function (d) {
+        if (d.ok) { location.href = d.next || "/studio/console/"; return; }
+        b.disabled = false;
+        if (d.need === "code") { document.getElementById("cl").hidden = false; f.code.required = true; f.code.value = ""; f.code.focus(); e.textContent = d.error || ""; return; }
+        e.textContent = d.error || "Sign-in failed.";
+      })
+      .catch(function () { e.textContent = "The server did not answer. Try again."; b.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>

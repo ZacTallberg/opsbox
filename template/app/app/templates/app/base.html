@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="build" content="build-{{ build_sha }}">
+<title>{% block title %}__APP__{% endblock %}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+  .muted { opacity: .7; }
+</style>
+</head>
+<body>
+<main>{% block body %}{% endblock %}</main>
+</body>
+</html>

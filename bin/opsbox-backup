@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# opsbox-backup: copy everything that cannot be rebuilt to OPSBOX_BACKUP_DEST. Each run is a dated
+# folder whose unchanged files are hard links to the run before, so thirty nights cost little more
+# than one. What is copied: every app's persistent storage, the repositories in /srv/git, the settings
+# in /etc/opsbox and the tunnel's config, the agent's conversations and notes, a consistent copy of
+# every SQLite database (taken with sqlite3's .backup, never a raw copy of an open file, and checked),
+# and a dump of every dokku postgres service (checked by reading it back).
+# The Claude token and the tunnel's credentials are in the copy: the destination must be as private
+# as the box. Restoring is in docs/RUNBOOK.md.
+#   sudo opsbox-backup            run now
+#   sudo opsbox-backup --list     the runs that exist
+set -euo pipefail
+umask 077
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env
+DEST="${OPSBOX_BACKUP_DEST:-}"; KEEP="${OPSBOX_BACKUP_KEEP:-30}"
+[ -n "$DEST" ] || { echo "OPSBOX_BACKUP_DEST is not set in /etc/opsbox/opsbox.env: nothing is being backed up" >&2; exit 1; }
+case "$DEST" in /*/*) ;; *) echo "OPSBOX_BACKUP_DEST must be an absolute path at least two levels deep, like /mnt/backup/opsbox" >&2; exit 1 ;; esac
+if [ "${1:-}" = --list ]; then ls -1d "$DEST"/2* 2>/dev/null || echo "no runs yet in $DEST"; exit 0; fi
+if [ "${OPSBOX_BACKUP_REQUIRE_MOUNT:-1}" = 1 ]; then
+  [ "$(stat -c %d "$(dirname "$DEST")" 2>/dev/null)" != "$(stat -c %d /)" ] \
+    || { echo "$(dirname "$DEST") is on the system disk: the backup disk is not mounted (or set OPSBOX_BACKUP_REQUIRE_MOUNT=0)" >&2; exit 1; }
+fi
+AGENT="${OPSBOX_AGENT_USER:-opsagent}"
+STORAGE=/var/lib/dokku/data/storage
+install -d -m 700 "$DEST"
+day=$(date -u +%Y%m%dT%H%MZ)
+new="$DEST/.incoming"
+last=$(ls -1d "$DEST"/2* 2>/dev/null | tail -1 || true)
+[ ! -d "$new" ] || rm -rf "${DEST:?}/.incoming"
+mkdir -p "$new"
+SQL=(--exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='*.db' --exclude='*.db-*')
+copy() {
+  local src=$1 name=$2; shift 2
+  [ -d "$src" ] || return 0
+  local link=()
+  if [ -n "$last" ] && [ -d "$last/$name" ]; then link=(--link-dest="$last/$name"); fi
+  rsync -a --delete --numeric-ids "${link[@]}" "${SQL[@]}" "$@" "$src/" "$new/$name/"
+}
+copy "$STORAGE" storage
+copy /srv/git git
+copy /etc/opsbox etc-opsbox
+copy /etc/cloudflared etc-cloudflared
+copy "/home/$AGENT/.claude/projects" agent-conversations
+copy "/home/$AGENT/claude-control/live" agent-console-state
+if [ -f "/home/$AGENT/work/BOX.md" ]; then install -D -m 600 "/home/$AGENT/work/BOX.md" "$new/agent-notes/BOX.md"; fi
+n=0
+mkdir -p "$new/sqlite"
+while IFS= read -r -d '' f; do
+  out="$new/sqlite$f"
+  mkdir -p "$(dirname "$out")"
+  sqlite3 "file:$f?mode=ro" ".timeout 20000" ".backup '$out'"
+  [ "$(sqlite3 "$out" 'pragma integrity_check;' | head -1)" = ok ] || { echo "the copy of $f fails its integrity check" >&2; exit 1; }
+  n=$((n + 1))
+done < <(find "$STORAGE" \( -name '*.sqlite3' -o -name '*.db' \) -type f -size +0 -print0 2>/dev/null)
+p=0
+mkdir -p "$new/postgres"
+for c in $(docker ps --format '{{.Names}}' | grep '^dokku\.postgres\.' || true); do
+  s=${c#dokku.postgres.}
+  for db in $(docker exec "$c" psql -U postgres -Atc "select datname from pg_database where datname not in ('postgres','template0','template1')"); do
+    docker exec "$c" pg_dump -U postgres -d "$db" -Fc > "$new/postgres/$s.$db.dump"
+    docker exec -i "$c" pg_restore --list < "$new/postgres/$s.$db.dump" > /dev/null
+    p=$((p + 1))
+  done
+done
+mv "$new" "$DEST/$day"
+# Keep the newest KEEP runs. Only dated folders directly under DEST are ever removed.
+ls -1d "$DEST"/2* | head -n -"$KEEP" | while read -r old; do
+  case "$old" in "$DEST"/2[0-9]*T[0-9]*Z) rm -rf "${old:?}" ;; esac
+done
+echo "$(date -u +%FT%TZ) $DEST/$day: $n sqlite databases, $p postgres dumps, $(du -sh "$DEST/$day" | cut -f1)"

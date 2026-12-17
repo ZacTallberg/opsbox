@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# opsbox-route <host name>: add a DNS record that sends one host name down this box's tunnel.
+# Only needed with OPSBOX_DNS=per-app or for a name outside the wildcard. Needs the Cloudflare login
+# made by install/20-tunnel.sh login to still be on the box.
+set -euo pipefail
+case "${1:-}" in ""|-h|--help) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+export TUNNEL_ORIGIN_CERT="${TUNNEL_ORIGIN_CERT:-/root/.cloudflared/cert.pem}"
+[ -s "$TUNNEL_ORIGIN_CERT" ] || { echo "this box has no Cloudflare login; add the record in the dashboard" >&2; exit 1; }
+id=$(awk '/^tunnel:/ {print $2}' /etc/cloudflared/config.yml)
+cloudflared tunnel route dns --overwrite-dns "$id" "$1"

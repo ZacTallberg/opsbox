@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# opsbox-app-new <slug> ["One line about it"]: start an app from the template. Makes ~/work/<slug>
+# (a small Django app whose front page carries its build stamp), its repository /srv/git/<slug>.git,
+# and a first commit. Then: cd ~/work/<slug> && opsbox-app-deploy puts it live at https://<slug>.<domain>.
+# The template is only a start. opsbox-app-deploy ships any repository with a Dockerfile (docs/APPS.md).
+set -euo pipefail
+case "${1:-}" in ""|-h|--help) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+slug=$1; about="${2:-A new app.}"
+printf '%s' "$slug" | grep -Eq '^[a-z][a-z0-9-]{1,30}$' || { echo "a slug is lowercase letters, digits and -, starting with a letter (it becomes the host name)" >&2; exit 2; }
+. /etc/opsbox/opsbox.env
+[ "$slug" != "${OPSBOX_OPS_APP:-ops}" ] || { echo "'$slug' is the console" >&2; exit 2; }
+dest="${OPSBOX_WORK:-$HOME/work}/$slug"
+[ ! -e "$dest" ] || { echo "$dest exists" >&2; exit 1; }
+mkdir -p "$(dirname "$dest")"
+cp -r /usr/local/share/opsbox/template/app "$dest"
+find "$dest" -type f \( -name '*.py' -o -name '*.md' -o -name '*.html' -o -name 'Dockerfile' -o -name '*.toml' \) -print0 \
+  | xargs -0 sed -i -e "s|__APP_UPPER__|$(printf '%s' "$slug" | tr 'a-z-' 'A-Z_')|g" -e "s|__APP__|$slug|g" -e "s|__DOMAIN__|$OPSBOX_DOMAIN|g" -e "s|__ABOUT__|$(printf '%s' "$about" | sed 's/[|&\\]/\\&/g')|g" \
+      -e "s|__OPS_HOST__|${OPSBOX_OPS_HOST:-ops.$OPSBOX_DOMAIN}|g" -e "s|__OPERATOR__|${OPSBOX_OPERATOR:-operator}|g"
+[ -d "/srv/git/$slug.git" ] || opsbox-mirror "$slug" >/dev/null
+cd "$dest"
+git init -q -b main
+git add -A
+git commit -q -m "Start $slug from the opsbox app template"
+git remote add origin "/srv/git/$slug.git"
+git push -q -u origin main
+echo "$dest is ready and pushed to /srv/git/$slug.git"
+echo "next: cd $dest && opsbox-app-deploy   (live at https://$slug.$OPSBOX_DOMAIN)"

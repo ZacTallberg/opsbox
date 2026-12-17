@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Step 3: the agent. The claude CLI, and the link to a Claude subscription.
+#
+#   sudo install/30-agent.sh install     Node.js and the claude CLI at the pinned version (OPSBOX_CLAUDE_VERSION)
+#   sudo install/30-agent.sh token       HUMAN: store the long-lived token that `claude setup-token` printed.
+#                                        Asked for at the terminal, hidden; never on the command line, never echoed.
+#   sudo install/30-agent.sh previous    go back to the token that was in use before the last `token`
+#   sudo install/30-agent.sh move-chats  restart idle open chats so they use the current token and model
+#   sudo install/30-agent.sh verify      one real request with that token and the configured model, as a
+#                                        throwaway account; says exactly what the subscription answered
+#
+# The subscription link is a token, not a login on this box: a person runs `claude setup-token` on any
+# machine with a browser (or here, pasting the link into a browser elsewhere), signs in with the account
+# that has the Claude Pro/Max/Team subscription, and gets a token good for about a year. The console's
+# services read it from /etc/opsbox/claude.env (root only). docs/HUMAN-STEPS.md step 3.
+. "$(dirname "$0")/lib.sh"
+need_root
+load_conf
+TOKFILE=/etc/opsbox/claude.env
+cmd="${1:-}"
+
+# New chat windows take their environment from the tmux server that holds the conversations, and
+# that server is not restarted for a new token (restarting it ends every conversation). The token
+# is handed to it through a private file, never on a command line.
+hand_over() {
+  systemctl is-active -q opsbox-tmux.service 2>/dev/null || { note "the console services are not installed yet: they read the token when they are"; return 0; }
+  local f; f=$(mktemp); chmod 600 "$f"
+  sed -E 's/^CLAUDE_CODE_OAUTH_TOKEN=(.*)$/set-environment -g CLAUDE_CODE_OAUTH_TOKEN "\1"/' "$TOKFILE" > "$f"
+  chown "$AGENT" "$f"
+  sudo -u "$AGENT" tmux -L ops source-file "$f"; rm -f "${f:?}"
+  systemctl restart opsbox-api.service
+  note "new chats use this token from now on. Chats already open keep the one they started with:"
+  note "sudo install/30-agent.sh move-chats restarts the idle ones (their conversations are resumed)."
+}
+
+case "$cmd" in
+  install)
+    want="${OPSBOX_CLAUDE_VERSION:-2.1.322}"
+    major=$(node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/' || true)
+    if [ -z "$major" ] || [ "$major" -lt 20 ]; then
+      say "Node.js 22 from NodeSource"
+      curl -fsSL https://deb.nodesource.com/setup_22.x | NEEDRESTART_SUSPEND=1 bash - >/dev/null 2>&1
+      DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq nodejs >/dev/null
+    fi
+    note "node $(node --version)"
+    have=$(claude --version 2>/dev/null | awk '{print $1}' || true)
+    if [ "$have" != "$want" ]; then
+      say "claude CLI $want"
+      npm install -g --silent "@anthropic-ai/claude-code@$want" >/dev/null 2>&1 || die "npm could not install @anthropic-ai/claude-code@$want"
+    fi
+    note "claude $(claude --version) at $(command -v claude)"
+    [ "$(claude --version | awk '{print $1}')" = "$want" ] || warn "the CLI is not the pinned version $want"
+    ;;
+  token)
+    install -d -o root -g root -m 755 /etc/opsbox
+    if [ ! -t 0 ]; then tok=$(cat); else
+      human "paste the token that \`claude setup-token\` printed (it starts with sk-ant-oat). It will not be shown."
+      read -r -s -p "token: " tok; echo
+    fi
+    tok=$(printf '%s' "$tok" | tr -d ' \r\n\t')
+    case "$tok" in sk-ant-oat*) ;; *) die "that is not a setup-token token (those start with sk-ant-oat). An API key (sk-ant-api...) is a different thing: docs/HUMAN-STEPS.md step 3" ;; esac
+    umask 077
+    # The token in use until now is kept beside the new one: going back is `30-agent.sh previous`.
+    if [ -s "$TOKFILE" ] && ! grep -qxF "CLAUDE_CODE_OAUTH_TOKEN=$tok" "$TOKFILE"; then cp -p "$TOKFILE" "$TOKFILE.previous"; fi
+    printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$TOKFILE"
+    unset tok
+    chown root:root "$TOKFILE"; chmod 600 "$TOKFILE"
+    note "stored in $TOKFILE (root only)"
+    hand_over
+    ;;
+  previous)
+    [ -s "$TOKFILE.previous" ] || die "there is no earlier token to go back to"
+    umask 077
+    cp -p "$TOKFILE" "$TOKFILE.swap" && cp -p "$TOKFILE.previous" "$TOKFILE" && mv "$TOKFILE.swap" "$TOKFILE.previous"
+    note "the earlier token is in use again (and the one it replaced is kept as the earlier one)"
+    hand_over
+    ;;
+  move-chats)
+    # Chats already open hold the token and model they started with. Restart each one that is idle
+    # (its conversation is resumed, not lost); a chat that is working is left alone.
+    systemctl is-active -q opsbox-tmux.service || die "the console is not running"
+    T() { sudo -u "$AGENT" tmux -L ops "$@"; }
+    T list-windows -a -F '#{session_name} #{window_id} #{@conv}' | while read -r sess w conv; do
+      case "$sess" in u-*) ;; *) continue ;; esac
+      [ -n "$conv" ] || continue
+      if T capture-pane -p -t "$w" | tail -8 | grep -q "esc to interrupt"; then note "$w is working: left alone (run this again later)"; continue; fi
+      T respawn-window -k -t "$w" -e "CC_SESSION_ID=$conv" && note "$w restarted on the current account and model"
+    done
+    ;;
+  verify)
+    grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$TOKFILE" || die "no token in $TOKFILE yet: sudo install/30-agent.sh token"
+    model="${OPSBOX_MODEL:-claude-fable-5-2}"
+    say "one real request: model $model, effort ${OPSBOX_EFFORT:-high}"
+    # As nobody, in an empty folder, with nothing saved: the answer says only whether the token and model work.
+    d=$(mktemp -d); chmod 755 "$d"; chown nobody "$d"
+    set +e
+    out=$(cd "$d" && set -a && . "$TOKFILE" && set +a && \
+      runuser -u nobody -- env HOME="$d" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" DISABLE_AUTOUPDATER=1 \
+        timeout 120 claude -p "Reply with the single word READY." --model "$model" --effort low --tools "" \
+        --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
+    rc=$?
+    set -e
+    rm -rf "${d:?}"
+    if [ $rc = 0 ] && printf '%s' "$out" | grep -q READY; then
+      note "the subscription answered with $model: READY"
+    else
+      printf '%s\n' "$out" | tail -5 | sed 's/^/    | /'
+      die "the request failed (exit $rc). A model the plan does not include, an expired or mistyped token, or a usage limit: the lines above are what Claude Code said. Set OPSBOX_MODEL in $CONF (for example 'opus' or 'sonnet') if the model is the problem"
+    fi
+    ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

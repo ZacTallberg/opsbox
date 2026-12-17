@@ -1,0 +1,92 @@
+# opsbox
+
+One Linux box at home or in a rack, a domain on Cloudflare, and a Claude subscription, turned into
+this:
+
+- **A console in your browser** (and on your phone) where you ask an agent for anything on that box:
+  "start a notes app and put it live", "the contact form stopped sending mail, find out why". It runs
+  Claude Code with root on the box, keeps working when you close the page, and tells you when it is done.
+- **Apps on your own domain in one command.** Every app is `https://<app>.<your domain>` through a
+  Cloudflare tunnel: no ports opened, no address published, no DNS step per app. `ship <app>` builds a
+  commit, puts it live, and passes only when the live page serves that exact build; otherwise it puts
+  the previous build back.
+- **A box that checks itself.** A canary re-checks every shipped build every 15 minutes, a nightly backup
+  copies what cannot be rebuilt, every action the agent takes is written to a log it cannot rewrite, and
+  `opsbox-doctor` says in plain words what is right, wrong, or waiting on you.
+
+It was extracted from a homelab that runs about twenty apps this way.
+
+## Start here
+
+You do not follow these files by hand. You give them to an agent and answer its questions.
+
+1. Have a machine with **Ubuntu 24.04** you can SSH into with sudo (a spare PC, a mini PC, a VM, a VPS),
+   a **domain whose DNS is on Cloudflare**, and a **Claude Pro, Max or Team subscription**.
+2. On that machine, start Claude Code (`npm install -g @anthropic-ai/claude-code`, then `claude`).
+3. Paste the prompt in **[PROMPT.md](PROMPT.md)**.
+
+The agent reads this repository, looks at your machine, installs everything that makes sense there, and
+stops only for the handful of things that have to be you: **[docs/HUMAN-STEPS.md](docs/HUMAN-STEPS.md)**
+lists them all, click by click, so you can see the whole ask before you start. Expect under an hour, most
+of it the machine working.
+
+## What gets installed
+
+| Piece | What it is | Where |
+|---|---|---|
+| dokku + Docker + nginx | the app platform: one container per app, routed by host name | `install/10-base.sh` |
+| Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
+| Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
+| The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
+| App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
+| Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
+
+After the install the repository lives on the box as the agent's own (`/srv/git/opsbox.git`), and the
+console can change and re-ship itself: ask it to.
+
+## What the console does
+
+- Every chat runs in its own window and keeps running when you open another or close the page.
+- Messages sent while the agent is busy are held and delivered in order; "Send now" cuts in.
+- A chat that was cut off (a crash, an API error, a reboot) is picked up again by itself.
+- Notifications to your own browser or phone when a chat finishes, needs you, or stops.
+- Attach photos and files; the agent hands files back through "Files left for you".
+- Sign-in is one account, a password plus an authenticator code, with wrong tries limited.
+- Each chat works in its own copy of a repository, so two chats never write over each other.
+
+## What it was proven on
+
+On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB): the installer ran end to end; a browser-like client signed
+in through nginx and drove a chat; a real Claude chat through the fresh console created an app from the
+template, deployed it and checked its live build; `opsbox-doctor` reported nothing wrong. The console's
+own checks (`tools/check-console.sh`) run before every ship: about 150 assertions, including the page in
+a real browser at phone size.
+
+Not proven by that run, because they need your accounts: the Cloudflare login and DNS record
+(`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
+and anything other than Ubuntu 24.04 on x86_64. [docs/INSTALL.md](docs/INSTALL.md) says how the agent
+should treat a machine that is different or already in use.
+
+## Read before you rely on it
+
+- **The agent has root.** One sign-in stands between the internet and a root shell that takes
+  instructions in English. Use a long password, set up the second step, and read
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) "What protects it".
+- **It spends your subscription.** Every chat, subagent and background request uses the model you chose.
+- **Your Claude plan's terms apply.** This runs Claude Code under your own subscription on your own
+  machine for your own use. Sharing one subscription between people is not what it is for.
+- **It reads Claude Code's screen.** The console tells "working" from "waiting" by reading the CLI's own
+  status line, so the CLI version is pinned and moved deliberately ([docs/RUNBOOK.md](docs/RUNBOOK.md)).
+
+## Map
+
+    PROMPT.md            the prompt to give your agent
+    docs/HUMAN-STEPS.md  everything that needs a person
+    docs/INSTALL.md      the install, as the agent runs it
+    docs/CLOUDFLARE.md   the tunnel: how it works, how to mend it
+    docs/ARCHITECTURE.md the parts, how they talk, what protects them
+    docs/APPS.md         shipping apps: the contract, new and existing apps, data, sign-in
+    docs/RUNBOOK.md      day two: updates, switching Claude account, rollback, restore, lockout
+    docs/ADR/            the decisions behind the console, and what each one cost
+    install/  bin/  kit/  console/  template/  tools/

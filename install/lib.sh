@@ -1,0 +1,32 @@
+# Shared by the install scripts. Source it; do not run it.
+set -euo pipefail
+OPSBOX_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONF=/etc/opsbox/opsbox.env
+say()  { printf '==> %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+warn() { printf 'WARN: %s\n' "$*" >&2; }
+die()  { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
+human() { printf '\nHUMAN STEP: %s\n' "$*"; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this with sudo"; }
+load_conf() {
+  [ -r "$CONF" ] || die "$CONF is missing: run install/10-base.sh first"
+  # shellcheck disable=SC1090
+  . "$CONF"
+  : "${OPSBOX_DOMAIN:?OPSBOX_DOMAIN is not set in $CONF}"
+  APP="${OPSBOX_OPS_APP:-ops}"
+  HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"
+  AGENT="${OPSBOX_AGENT_USER:-opsagent}"
+  OPERATOR="${OPSBOX_OPERATOR:-operator}"
+}
+# set_conf KEY VALUE: replace or append one setting, keeping the comments around it.
+set_conf() {
+  local k=$1 v=$2 q
+  case "$v" in *[!A-Za-z0-9._:/@%+=,-]*|"") q="\"$v\"" ;; *) q=$v ;; esac
+  if grep -q "^$k=" "$CONF"; then
+    local tmp; tmp=$(mktemp)
+    awk -v k="$k" -v line="$k=$q" 'index($0, k"=") == 1 { print line; next } { print }' "$CONF" > "$tmp"
+    cat "$tmp" > "$CONF"; rm -f "$tmp"
+  else
+    printf '%s=%s\n' "$k" "$q" >> "$CONF"
+  fi
+}

@@ -1,0 +1,158 @@
+# What needs a person
+
+The agent does the install. These are the things it cannot do, because each one is you proving who you
+are to somebody else, or you accepting a responsibility. Read them once before you start: it is the
+whole ask.
+
+**For the agent:** when you reach one of these, stop and give the person the step in your own words
+with the exact command, what they will see, and what to do with it. Never ask for a password, code or
+token in the chat. Where a command has to be typed by the person, ask them to run it as `! <command>`
+so it runs in this session with their keyboard, or in their own terminal on the box.
+
+| # | Step | Needed for | Time |
+|---|---|---|---|
+| 0 | A machine and a way in | everything | varies |
+| 1 | The domain's DNS on Cloudflare | public addresses | 5 min + waiting |
+| 2 | Authorize the tunnel | public addresses | 2 min |
+| 3 | Link the Claude subscription | the agent | 2 min |
+| 4 | Choose the console password | signing in | 1 min |
+| 5 | Set up the second sign-in step | signing in safely | 2 min |
+| 6 | Decide how freely the agent acts | the first chat | 1 min |
+| 7 | Say where backups go | not losing data | 5 min |
+| 8 | Optional: notifications, your git host | convenience | 5 min |
+
+Steps 1 to 3 can be done in any order, and the install runs without the tunnel: everything is checked
+on the box first and through Cloudflare once the tunnel exists.
+
+---
+
+## 0. A machine and a way in
+
+- **The machine:** Ubuntu Server 24.04, x86_64. 4 GB of memory runs the console and a few small apps;
+  8 GB or more is comfortable. 40 GB of disk. A spare PC, a mini PC, a VM or a VPS all work. It needs
+  outbound internet and nothing inbound: no port forwarding, no static address.
+- **A way in:** an account with `sudo` that you can reach with SSH (or a keyboard). The install creates
+  a separate account for the agent; yours stays yours.
+- **Claude Code on it,** to run the install: `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -`,
+  `sudo apt-get install -y nodejs`, `sudo npm install -g @anthropic-ai/claude-code`, then `claude` and
+  sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
+
+## 1. The domain's DNS on Cloudflare
+
+You need a domain you own, with Cloudflare as its DNS. The free plan is enough.
+
+- **Already on Cloudflare:** nothing to do. Decide which name the apps live under. The simple choice is
+  the domain itself: apps become `notes.example.com`, the console `ops.example.com`. Existing records
+  on other names keep working; the wildcard only catches names nothing else has claimed.
+- **Not on Cloudflare yet:**
+  1. Sign up at https://dash.cloudflare.com and choose **Add a domain**. Enter the domain, pick **Free**.
+  2. Cloudflare shows the DNS records it found. Check your website and mail records are in the list.
+  3. It gives you two nameservers. At the company where you bought the domain, replace the nameservers
+     with those two. This is the one step that happens outside Cloudflare.
+  4. Wait for Cloudflare's email saying the domain is active (minutes to a few hours).
+- **Do not use a second-level name like `*.lab.example.com`** unless you pay for Cloudflare's Advanced
+  Certificate Manager: the free certificate covers `example.com` and `*.example.com` only, and browsers
+  will refuse anything deeper. If the domain is busy and you want separation, a cheap second domain is
+  simpler.
+
+## 2. Authorize the tunnel
+
+The agent runs `sudo install/20-tunnel.sh login`. It prints a long link.
+
+1. Open the link in a browser where you are signed in to Cloudflare.
+2. Pick the domain from the list.
+3. Click **Authorize**.
+
+The command on the box finishes by itself within a few seconds. That is all: the agent then creates the
+tunnel, the `*.<domain>` record and the service, and checks the public address.
+
+What you authorized: this box may create tunnels and DNS records **for that one domain**. The proof of
+it is `/root/.cloudflared/cert.pem` on the box. If you would rather not leave that on the box, the agent
+can remove it after the install; adding a per-app DNS record later would then be done in the dashboard
+(with the wildcard record you never need to).
+
+*If you cannot use the link* (a locked-down company account, say): in the Cloudflare dashboard go to
+**Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**, name it, and copy the token from
+the install command it shows. Run `sudo install/20-tunnel.sh token` on the box and paste the token when
+asked (it is not shown). Then in the tunnel's **Public Hostname** tab add `*.<domain>` → `HTTP` →
+`localhost:80`, and in **DNS → Records** add a proxied `CNAME` named `*` pointing at
+`<tunnel id>.cfargotunnel.com`.
+
+## 3. Link the Claude subscription
+
+The console's agent runs on your Claude Pro, Max or Team subscription through a long-lived token. It is
+not an API key and nothing is billed per request.
+
+1. On any machine with Claude Code (the box itself is fine), run: `claude setup-token`
+2. It prints a link. Open it in a browser signed in to **the Claude account whose subscription you want
+   the box to use**, and click **Authorize**.
+3. The page shows a code. Paste it into the waiting command. It prints a token starting `sk-ant-oat`,
+   good for a year. It is shown once.
+4. On the box run: `sudo ~/opsbox/install/30-agent.sh token` and paste the token when asked. It is not
+   shown, and it is stored in `/etc/opsbox/claude.env`, readable by root only.
+
+The agent then runs `sudo install/30-agent.sh verify`, which makes one real request and says exactly
+what came back. If your plan does not include the configured model, that is where you find out: set
+`OPSBOX_MODEL` in `/etc/opsbox/opsbox.env` (for example `opus` or `sonnet`) and verify again.
+
+Switching to another Claude account later is the same four steps; the old token is kept so you can go
+back ([RUNBOOK.md](RUNBOOK.md), "Switching Claude account").
+
+## 4. Choose the console password
+
+`sudo ~/opsbox/install/40-console.sh password`
+
+It asks twice and shows nothing. 14 characters or more; a few random words is fine. This password plus
+step 5 is everything between the internet and an agent with root on your box, so do not reuse one.
+
+There is one account, yours. Nobody else can be added from the page.
+
+## 5. Set up the second sign-in step
+
+Sign in at `https://ops.<domain>`, open the menu, choose **Sign-in second step**, and follow the page:
+
+1. Add the console to an authenticator. Your phone's own Passwords app works, as does any authenticator
+   or password manager: tap the link on the phone, or type the key shown.
+2. Enter the six-digit code it shows.
+3. The page shows eight recovery codes **once**. Put them somewhere that is not the phone.
+
+From then on a sign-in needs the password and a code. Lost the phone and the codes? From a shell on the
+box: `sudo dokku run ops python manage.py secondstep off`.
+
+## 6. Decide how freely the agent acts
+
+Set in `/etc/opsbox/opsbox.env` as `OPSBOX_CLAUDE_FLAGS`, then install the kit again.
+
+- `--permission-mode auto` (the default): Claude Code runs what it judges safe without asking and
+  blocks what it judges risky. When it does stop to ask, the console shows a card with **Allow**.
+- `--dangerously-skip-permissions`: it never asks. The first chat then shows a notice, in the console,
+  that you accept responsibility for what it runs; nothing is delivered until you accept. This is how
+  the setup this came from runs: the point of the console is that you approve nothing.
+
+Either way, every command, edit and fetch the agent makes is written to `/var/log/opsbox/actions.jsonl`
+before it runs, and the agent cannot rewrite that file.
+
+The first time Claude Code starts for a new account it shows its security notes and asks whether to
+trust the folder it is in. The install answers those for the agent's own work folder, because they
+would otherwise swallow your first message. What they say, so you have read it: *Claude can make
+mistakes; you are responsible for what it does and should review it, especially when it runs code. Only
+use it with code you trust, because text it reads can try to instruct it.*
+
+## 7. Say where backups go
+
+Until you do this, your apps' data exists in one place. Give the agent a path on **another disk or a
+mounted share** (a USB disk, a NAS mount), and it sets `OPSBOX_BACKUP_DEST` and the nightly job. The
+backup holds your Claude token and the tunnel's credentials, so that place must be as private as the
+box. The same goes for `OPSBOX_ACTION_LOG_COPY`, the off-box copy of the agent's action log.
+
+## 8. Optional
+
+- **Notifications:** in the console's menu, **Notify me** turns on notifications for that browser or
+  phone. On an iPhone, add the console to the Home Screen first (Share → Add to Home Screen), then turn
+  it on from there. Nothing else to set up.
+- **Your git host:** the box keeps its own repositories in `/srv/git`. To let the agent push to GitHub
+  or another host, add the agent's public key (`opsbox-doctor` and the install both print where it is:
+  `/home/<agent>/.ssh/id_ed25519.pub`) as a deploy key on the repositories you choose, with write access
+  only where you want it.
+- **Pulling the agent's work to your laptop:** `git clone ssh://<you>@<box>/srv/git/<name>.git`. Your
+  account on the box is in the `gitops` group, which may read and push every repository there.

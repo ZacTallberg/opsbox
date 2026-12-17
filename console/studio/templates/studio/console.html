@@ -1,0 +1,1432 @@
+{% load static %}<!doctype html>
+<html lang="en"{% if embed %} class="embed"{% endif %}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Operator console</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#161012" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#faf4ee" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Operator">
+<link rel="manifest" href="{% url 'studio-console-manifest' %}">
+<link rel="stylesheet" href="{% static 'studio/xterm/xterm.css' %}">
+<style>
+  /* ============ design tokens — echo the site's own palette, theme-aware ============ */
+  :root {
+    --bg:#141013; --bg2:#0f0c0e; --panel:#1c1619; --panel2:#251d21; --raised:#2c2328;
+    --line:#3a2e34; --line2:#4a3b42; --ink:#f6eef0; --ink2:#d8c9ce; --muted:#a3929a;
+    --accent:#f0a9a9; --accent2:#e48f8f; --accent-ink:#2a0e10; --accent-soft:rgba(240,169,169,.13);
+    --work:#f0b165; --work-soft:rgba(240,177,101,.15); --good:#6fd39a; --bad:#f0817a;
+    --user-grad:linear-gradient(135deg,#f0a9a9,#d98a8a); --user-ink:#2a0e10;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.55);
+    --shadow-lg:0 12px 40px -12px rgba(0,0,0,.6);
+    --radius:18px; --radius-sm:12px;
+    --glass:rgba(28,22,25,.72);
+    --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
+    --font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --display:"playfair",Georgia,"Times New Roman",serif; --gold:#c6a96b;
+    --user-bg:#2e2228; --user-line:#45343c; --chip:rgba(255,255,255,.06);
+    color-scheme:dark;
+  }
+  :root[data-theme="light"] {
+    --bg:#faf4ee; --bg2:#f3ebe3; --panel:#ffffff; --panel2:#fbf6f1; --raised:#ffffff;
+    --line:#ead9d2; --line2:#dcc6bd; --ink:#2a1d20; --ink2:#4b3a3f; --muted:#7d6a70;
+    --accent:#b05656; --accent2:#964444; --accent-ink:#ffffff; --accent-soft:rgba(176,86,86,.10);
+    --work:#c07d1e; --work-soft:rgba(192,125,30,.12); --good:#1f9d63; --bad:#cf4f47;
+    --user-grad:linear-gradient(135deg,#b05656,#9a4848); --user-ink:#ffffff;
+    --shadow:0 1px 2px rgba(30,40,45,.08),0 10px 26px -14px rgba(30,40,45,.28);
+    --shadow-lg:0 16px 44px -16px rgba(30,40,45,.32);
+    --glass:rgba(255,255,255,.74);
+    --user-bg:#f6e6e2; --user-line:#ecd2cc; --chip:rgba(60,30,35,.06);
+    color-scheme:light;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; margin:0; background:var(--bg); color:var(--ink); font-family:var(--font);
+    overscroll-behavior:none; -webkit-text-size-adjust:100%; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
+  body { display:flex; flex-direction:column;
+    background:radial-gradient(120% 80% at 50% -10%, color-mix(in srgb,var(--accent) 8%,transparent), transparent 60%), var(--bg); }
+  button { font:inherit; cursor:pointer; color:inherit; -webkit-appearance:none; }
+  a { color:var(--accent); text-underline-offset:2px; }
+  ::selection { background:color-mix(in srgb,var(--accent) 35%,transparent); }
+  ::-webkit-scrollbar { width:9px; height:9px; }
+  ::-webkit-scrollbar-thumb { background:var(--line2); border-radius:9px; border:2px solid transparent; background-clip:padding-box; }
+
+  /* ============ header ============ */
+  header { display:flex; align-items:center; gap:11px; padding:calc(10px + var(--safe-t)) 14px 10px;
+    background:var(--glass); -webkit-backdrop-filter:saturate(1.4) blur(14px); backdrop-filter:saturate(1.4) blur(14px);
+    border-bottom:1px solid var(--line); flex:0 0 auto; position:relative; z-index:10; }
+  .menu { background:transparent; border:0; padding:7px; margin:-7px; border-radius:10px; display:flex; transition:background .15s; position:relative; }
+  .mbadge { position:absolute; top:0; right:4px; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:99px;
+    background:var(--work); color:#fff; font-size:.62rem; font-weight:700; line-height:16px; text-align:center; }
+  .mbadge:empty { display:none; } .mbadge.needs { background:var(--accent); }
+  .menu:active { background:var(--panel2); }
+  .menu svg { width:23px; height:23px; stroke:var(--ink2); }
+  header::after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:1px; pointer-events:none;
+    background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 70%,transparent) 30%,color-mix(in srgb,var(--gold) 70%,transparent) 70%,transparent); opacity:.55; }
+  .logo { width:34px; height:34px; border-radius:99px; object-fit:cover; flex:0 0 auto;
+    box-shadow:0 0 0 1px var(--line2),0 0 0 3px var(--accent-soft); }
+  .brand { display:flex; flex-direction:column; line-height:1.18; min-width:0; }
+  .brand b { font-family:var(--display); font-style:italic; font-weight:400; font-size:1.12rem; letter-spacing:.005em;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .brand b.named { font-size:1rem; }
+  .embed-only { display:none !important; }
+  html.embed .embed-only { display:flex !important; }
+  html.embed .full-only { display:none !important; }
+  html.embed header { padding:9px 10px 9px 12px; gap:9px; }
+  html.embed .logo { width:30px; height:30px; }
+  html.embed #chat { padding:16px 14px 8px; }
+  .brand .st { font-size:.75rem; color:var(--muted); display:flex; align-items:center; gap:7px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:color .2s; }
+  .dot { width:9px; height:9px; border-radius:99px; background:var(--muted); flex:0 0 auto; position:relative; transition:background .3s; }
+  .dot.working { background:var(--work); box-shadow:0 0 0 0 var(--work); animation:ring 1.5s ease-out infinite; }
+  .dot.idle { background:var(--good); } .dot.needs-you { background:var(--accent); animation:ring 1.5s ease-out infinite; box-shadow:0 0 0 0 var(--accent); }
+  .dot.error, .dot.offline, .dot.unreachable { background:var(--bad); }
+  .dot.catching { animation:dim 1s ease-in-out infinite; }
+  @keyframes dim { 50% { opacity:.3; } }
+  .brand .st.tap { color:var(--accent); text-decoration:underline; cursor:pointer; }
+  @keyframes ring { 0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 55%,transparent)} 70%{box-shadow:0 0 0 7px transparent} 100%{box-shadow:0 0 0 0 transparent} }
+  .spacer { margin-left:auto; }
+  .hbtn { background:transparent; border:1px solid var(--line); border-radius:11px; min-height:38px;
+    padding:0 13px; color:var(--ink2); font-size:.82rem; font-weight:500; transition:all .15s; display:inline-flex; align-items:center; gap:6px; }
+  .hbtn:hover { color:var(--ink); border-color:var(--line2); }
+  .hbtn:active { transform:scale(.96); }
+  .hbtn.active { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+  .iconhbtn { background:transparent; border:0; border-radius:10px; width:36px; height:36px;
+    display:flex; align-items:center; justify-content:center; color:var(--ink2); transition:all .15s; }
+  .iconhbtn:hover { background:var(--chip); color:var(--ink); }
+  .iconhbtn:active { transform:scale(.94); background:var(--chip); }
+  .iconhbtn svg { width:19px; height:19px; stroke:currentColor; fill:none; }
+
+  /* ============ stage / chat ============ */
+  #stage { flex:1 1 auto; min-height:0; position:relative; display:flex; flex-direction:column; }
+  #chatwrap { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+    -webkit-mask:linear-gradient(transparent,#000 14px); mask:linear-gradient(transparent,#000 14px); }
+  #stage.showterm #chatwrap { display:none; }
+  #stage:not(.showterm) #termwrap { display:none; }
+  #chat { max-width:760px; margin:0 auto; padding:20px 18px 14px; display:flex; flex-direction:column; gap:12px; }
+
+  /* ============ entries: the request, the work trail, the reply ============ */
+  #chat > .enter, .entry .enter { animation:rise .25s ease-out both; }
+  @keyframes rise { from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none} }
+  .entry { display:flex; flex-direction:column; gap:12px; padding:0 0 4px; min-width:0; }
+  .entry + .entry { padding-top:20px; border-top:1px solid var(--line); }
+  .ask { min-width:0; }
+  .ask-t { font-size:.95rem; line-height:1.55; font-weight:600; color:var(--ink); white-space:pre-wrap; word-wrap:break-word; }
+  .ask-t.clamp { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; cursor:pointer; }
+  .ask-more { margin-top:4px; background:none; border:0; padding:0; color:var(--muted); font-size:.76rem; text-decoration:underline; text-underline-offset:3px; }
+  .entry.pending .ask-t { color:var(--ink2); }
+
+  .trail { display:flex; flex-direction:column; gap:6px; padding-left:12px; border-left:2px solid var(--line); min-width:0; }
+  .trail .note { font-size:.83rem; line-height:1.5; color:var(--ink2); opacity:.82; }
+  .trail .note p { margin:0 0 4px; } .trail .note > :last-child { margin-bottom:0; }
+  .trail .note ul, .trail .note ol { margin:2px 0 4px; padding-left:18px; }
+  .trail .mid { font-size:.84rem; line-height:1.5; color:var(--ink2); white-space:pre-wrap; word-wrap:break-word; }
+  .awayline { align-self:stretch; font-size:.76rem; line-height:1.4; color:var(--accent); padding:5px 0; border-top:1px dashed var(--line); border-bottom:1px dashed var(--line); text-align:center; text-wrap:balance; }
+  .trail .mid b { font-weight:600; color:var(--muted); margin-right:4px; }
+
+  .report { min-width:0; }
+  .doc { font-size:.91rem; line-height:1.58; color:var(--ink); min-width:0; word-wrap:break-word; overflow-wrap:anywhere; }
+  .doc > :first-child { margin-top:0; } .doc > :last-child { margin-bottom:0; }
+  .doc p { margin:0 0 .65em; }
+  .doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6 { font-weight:650; line-height:1.3; color:var(--ink); margin:1.05em 0 .35em; letter-spacing:-.005em; }
+  .doc h1 { font-size:1.12rem; } .doc h2 { font-size:1.04rem; } .doc h3 { font-size:.96rem; } .doc h4, .doc h5, .doc h6 { font-size:.92rem; color:var(--ink2); }
+  .doc strong, .doc b { font-weight:650; }
+  .doc ul, .doc ol { margin:.2em 0 .7em; padding-left:1.3em; }
+  .doc li { margin:.18em 0; padding-left:.1em; line-height:1.5; }
+  .doc li::marker { color:var(--muted); }
+  .doc ol > li::marker { font-variant-numeric:tabular-nums; }
+  .doc li > ul, .doc li > ol { margin:.2em 0; }
+  .doc li > p { margin:0 0 .3em; }
+  .doc input[type=checkbox] { accent-color:var(--accent); margin:0 6px 0 0; vertical-align:-1px; }
+  .doc li:has(> input[type=checkbox]) { list-style:none; margin-left:-1.2em; }
+  .doc blockquote { margin:.8em 0; padding:1px 0 1px 12px; border-left:2px solid var(--line2); color:var(--ink2); }
+  .doc blockquote > :last-child { margin-bottom:0; }
+  .doc hr { border:0; border-top:1px solid var(--line); margin:1.3em 0; }
+  .doc a { color:var(--accent); text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:2px;
+    text-decoration-color:color-mix(in srgb,var(--accent) 40%,transparent); }
+  .doc a:hover { text-decoration-color:var(--accent); }
+  .doc code { background:var(--chip); color:var(--ink); padding:.05em .28em; border-radius:4px; font-family:var(--mono); font-size:.84em; }
+  .doc .tablewrap { margin:.8em 0 1em; overflow-x:auto; }
+  .doc table { border-collapse:collapse; width:100%; font-size:.86rem; line-height:1.45; overflow-wrap:normal; word-break:normal; }
+  .doc td code { overflow-wrap:anywhere; }
+  .doc th { text-align:left; font-weight:600; color:var(--ink2); padding:7px 10px 7px 0; border-bottom:1px solid var(--line2); white-space:nowrap; }
+  .doc td { padding:7px 10px 7px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  .doc tr:last-child td { border-bottom:0; }
+  .doc img { max-width:100%; border-radius:8px; }
+  .codewrap { position:relative; margin:.75em 0 .9em; }
+  .codewrap .lang { display:none; }
+  .codewrap .copy { position:absolute; top:6px; right:6px; background:var(--panel); border:1px solid var(--line2); color:var(--ink2);
+    border-radius:6px; font-size:.68rem; padding:2px 7px; opacity:0; transition:opacity .15s; }
+  .codewrap:hover .copy { opacity:1; } .codewrap .copy:active { transform:scale(.96); }
+  @media (hover:none) { .codewrap .copy { opacity:.8; } }
+  .doc pre { background:var(--bg2); border:1px solid var(--line); border-radius:8px; padding:11px 13px; overflow-x:auto; margin:0; }
+  .doc pre code { background:none; color:var(--ink); padding:0; font-size:.78rem; line-height:1.55; }
+  .docfoot { display:flex; gap:2px; margin:4px 0 0 -6px; }
+  .docfoot button { background:transparent; border:0; border-radius:6px; padding:3px 6px; color:var(--muted); font-size:.72rem;
+    display:inline-flex; align-items:center; gap:5px; opacity:.7; }
+  .docfoot button:hover { background:var(--chip); color:var(--ink2); opacity:1; }
+  .docfoot .fin { margin-left:auto; align-self:center; color:var(--muted); font-size:.72rem; white-space:nowrap; }
+  .cutcard { align-self:stretch; display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line)); border-radius:14px; background:var(--panel); font-size:.84rem; line-height:1.35; color:var(--ink2); }
+  .cutcard span { flex:1; min-width:0; }
+  .cutcard button { flex:0 0 auto; min-height:38px; padding:0 14px; border:0; border-radius:11px; background:var(--accent); color:var(--accent-ink); font-weight:650; font-size:.86rem; }
+  .cutcard button:active { transform:scale(.97); }
+  .drow .todo { color:var(--accent); font-weight:650; }
+  .cutcard button.quiet { background:transparent; color:var(--muted); border:1px solid var(--line2); font-weight:600; }
+  .docfoot svg { width:13px; height:13px; stroke:currentColor; fill:none; stroke-width:2; }
+
+  /* tool activity, grouped and collapsed */
+  .acts { align-self:stretch; min-width:0; }
+  .acts > summary { list-style:none; display:inline-flex; align-items:center; gap:7px; max-width:100%; cursor:pointer;
+    font-size:.78rem; color:var(--muted); padding:4px 10px 4px 6px; margin-left:-6px; border-radius:9px;
+    user-select:none; -webkit-user-select:none; transition:color .15s,background .15s; }
+  .acts > summary::-webkit-details-marker { display:none; }
+  .acts > summary:hover { color:var(--ink2); background:var(--chip); }
+  .acts > summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  .acts .chev { width:12px; height:12px; flex:0 0 auto; stroke:currentColor; fill:none; stroke-width:2.6; transition:transform .2s; }
+  .acts[open] > summary .chev { transform:rotate(90deg); }
+  .acts .kinds { display:none; }
+  .acts .kinds i { width:20px; height:20px; border-radius:99px; display:grid; place-items:center; margin-left:-5px;
+    background:var(--panel); box-shadow:0 0 0 1.5px var(--bg), inset 0 0 0 1px var(--line2); }
+  .acts .kinds i:first-child { margin-left:0; }
+  .acts .kinds svg { width:11px; height:11px; stroke:currentColor; fill:none; stroke-width:2.1; }
+  .acts .kinds i.cmd { color:var(--accent); } .acts .kinds i.edit { color:var(--work); }
+  .acts .al { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .acts .now { color:var(--ink2); }
+  .acts .pulse { width:6px; height:6px; border-radius:99px; background:var(--work); flex:0 0 auto; display:none;
+    color:var(--work); animation:ring 1.5s ease-out infinite; }
+  .acts.live .pulse { display:block; }
+  .acts ol { list-style:none; margin:6px 0 2px; padding:8px 10px; background:var(--panel); border:1px solid var(--line);
+    border-radius:12px; display:flex; flex-direction:column; gap:2px; max-height:280px; overflow-y:auto; }
+  .acts li { display:flex; gap:9px; align-items:flex-start; font-size:.8rem; color:var(--ink2); line-height:1.45;
+    padding:3px 4px; border-radius:7px; min-width:0; }
+  .acts li .ti { flex:0 0 auto; width:14px; height:14px; margin-top:2px; color:var(--muted); }
+  .acts li .ti svg { width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:1.9; }
+  .acts li .tl { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .acts li.cmd .ti { color:var(--accent); }
+  .acts li.cmd .tl { font-family:var(--mono); font-size:.74rem; color:var(--ink); }
+  .acts li.edit .ti { color:var(--work); }
+
+  /* live "working" indicator */
+  .chatact { align-self:stretch; display:none; align-items:flex-start; gap:10px; color:var(--muted); font-size:.86rem; padding:2px 0; min-width:0; }
+  .chatact.show { display:flex; }
+  .chatact .orb { margin-top:2px; }
+  .chatact .cbody { min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .chatact .line1 { display:flex; align-items:baseline; gap:8px; }
+  .chatact .tm { font-variant-numeric:tabular-nums; font-size:.76rem; opacity:.8; }
+  .chatact .stp { font-family:var(--mono); font-size:.72rem; color:var(--muted); opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chatact .stp:empty { display:none; }
+  .chatact .orb { width:15px; height:15px; border-radius:99px; flex:0 0 auto; position:relative;
+    background:conic-gradient(from 0deg,transparent,var(--accent)); -webkit-mask:radial-gradient(circle 5px at center,transparent 96%,#000); mask:radial-gradient(circle 5px at center,transparent 96%,#000);
+    animation:spin .9s linear infinite; }
+  .chatact .txt { position:relative; overflow:hidden; }
+  .chatact .txt::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--bg) 70%,transparent),transparent);
+    transform:translateX(-100%); animation:shimmer 1.8s ease-in-out infinite; }
+  @keyframes shimmer { to { transform:translateX(120%); } }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  /* empty state */
+  .chatempty { padding:min(8vh,56px) 4px 12px; max-width:520px; margin:0 auto; width:100%; }
+  #welcomeok { background:var(--accent); color:var(--accent-ink); border:0; border-radius:999px; padding:8px 18px; font-weight:600; font-size:.85rem; cursor:pointer; opacity:1; }
+  #welcomeok:hover { background:var(--accent2); }
+  .chatempty .hello { text-align:center; margin-bottom:22px; }
+  .chatempty .big { width:52px; height:52px; margin:0 auto 14px; border-radius:99px; overflow:hidden;
+    box-shadow:0 0 0 1px var(--line2),0 0 0 5px var(--accent-soft),0 12px 30px -12px var(--accent); }
+  .chatempty .big img { width:100%; height:100%; object-fit:cover; display:block; }
+  .chatempty h2 { margin:0 0 6px; font-family:var(--display); font-style:italic; font-weight:400; font-size:1.55rem; color:var(--ink); }
+  .chatempty p { margin:0; font-size:.9rem; line-height:1.5; color:var(--muted); }
+  .starters { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .starters button { text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:11px 13px;
+    color:var(--ink); font-size:.84rem; line-height:1.35; display:flex; flex-direction:column; gap:3px;
+    transition:border-color .15s,transform .15s,box-shadow .15s; }
+  .starters button small { color:var(--muted); font-size:.74rem; }
+  .starters button:hover { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); box-shadow:var(--shadow); transform:translateY(-1px); }
+  .starters button:active { transform:scale(.98); }
+
+  /* permission card */
+  .permcard { align-self:stretch; background:var(--panel); border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line)); border-radius:16px;
+    padding:14px 16px; box-shadow:var(--shadow-lg),0 0 0 4px var(--accent-soft); animation:rise .3s ease both; }
+  .permcard .pt { font-weight:650; margin-bottom:3px; display:flex; align-items:center; gap:8px; }
+  .permcard .pt svg { width:18px; height:18px; stroke:var(--accent); fill:none; }
+  .permcard .pr { color:var(--ink2); font-size:.88rem; }
+  .permcard .pc { font-family:var(--mono); font-size:.78rem; color:var(--ink); background:var(--bg2);
+    border:1px solid var(--line); border-radius:9px; padding:9px 11px; margin:10px 0; overflow-x:auto; white-space:pre; max-height:160px; }
+  .permcard .prow { display:flex; gap:10px; }
+  #bypassNotice { position:fixed; inset:0; z-index:80; display:grid; place-items:center; padding:20px; background:rgba(0,0,0,.6); }
+  #bypassNotice[hidden] { display:none; }
+  #bypassNotice .bn-in { max-width:440px; background:var(--panel); border:1px solid var(--line2); border-radius:20px; padding:22px; }
+  #bypassNotice b { display:block; font-size:1.05rem; margin-bottom:8px; }
+  #bypassNotice p { margin:0 0 14px; color:var(--ink2); font-size:.92rem; line-height:1.5; }
+  #bypassNotice .bn-small { margin:12px 0 0; font-size:.8rem; color:var(--muted); }
+  #bypassNotice button { width:100%; min-height:48px; border-radius:12px; border:0; background:var(--accent); color:var(--accent-ink); font-weight:650; font-size:.95rem; }
+  #bypassNotice button:active { transform:scale(.97); }
+  #bypassNotice button:disabled { opacity:.6; }
+  .permcard button { flex:1; min-height:42px; border-radius:12px; border:0; font-weight:650; font-size:.9rem; transition:transform .12s; }
+  .permcard button:active { transform:scale(.97); }
+  .permcard .approve { background:var(--accent); color:var(--accent-ink); }
+  .permcard .deny { background:transparent; border:1px solid var(--line2); color:var(--ink); }
+
+  /* floating pills: scroll-to-latest, site updated */
+  .jump { position:absolute; left:50%; bottom:12px; transform:translateX(-50%) translateY(12px); opacity:0; pointer-events:none;
+    background:var(--glass); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); border:1px solid var(--line2);
+    color:var(--ink); border-radius:99px; padding:7px 14px 7px 11px; font-size:.8rem; font-weight:600; display:flex; align-items:center; gap:6px;
+    box-shadow:var(--shadow-lg); transition:opacity .2s,transform .2s; z-index:8; white-space:nowrap; }
+  .jump.show { opacity:1; pointer-events:auto; transform:none; }
+  .jump { left:auto; right:14px; transform:translateY(12px); padding:6px 12px 6px 9px; font-size:.76rem; }
+  .jump svg { width:15px; height:15px; stroke:var(--accent); fill:none; stroke-width:2.2; }
+
+  /* terminal + preview */
+  #termwrap { flex:1 1 auto; min-height:0; padding:8px 8px 0; }
+  #term { width:100%; height:100%; }
+
+  /* ============ composer ============ */
+  .composer { flex:0 0 auto; padding:6px 14px calc(14px + var(--safe-b)); background:linear-gradient(transparent,var(--bg) 40%); }
+  .cbar { max-width:760px; margin:0 auto; }
+  .field { display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--line2); border-radius:20px;
+    padding:4px 6px 6px; transition:border-color .18s,box-shadow .18s; box-shadow:0 10px 30px -18px rgba(0,0,0,.45); }
+  .field:focus-within { border-color:color-mix(in srgb,var(--accent) 60%,var(--line2)); box-shadow:0 0 0 4px var(--accent-soft),0 10px 30px -18px rgba(0,0,0,.45); }
+  textarea#msg { background:transparent; border:0; resize:none; color:var(--ink); font:inherit; font-size:16px; line-height:1.45;
+    padding:9px 9px 4px; max-height:40vh; outline:none; width:100%; }
+  textarea#msg::placeholder { color:var(--muted); }
+  .fbar { display:flex; align-items:center; gap:2px; }
+  .tools-row { display:flex; gap:2px; margin-right:auto; }
+  .iconbtn { flex:0 0 auto; width:34px; height:34px; border-radius:10px; border:0; background:transparent;
+    display:flex; align-items:center; justify-content:center; transition:background .15s,transform .12s; }
+  .iconbtn svg { width:19px; height:19px; stroke:var(--muted); fill:none; stroke-width:1.9; }
+  .iconbtn:hover { background:var(--chip); } .iconbtn:hover svg { stroke:var(--ink2); }
+  .iconbtn:active { transform:scale(.92); }
+  .iconbtn.rec { background:color-mix(in srgb,var(--bad) 15%,transparent); animation:recpulse 1.3s ease-in-out infinite; }
+  .iconbtn.rec svg { stroke:var(--bad); }
+  @keyframes recpulse { 50% { box-shadow:0 0 0 5px color-mix(in srgb,var(--bad) 18%,transparent); } }
+  .iconbtn.active { background:var(--accent-soft); } .iconbtn.active svg { stroke:var(--accent); }
+  .hint { font-size:.7rem; color:var(--muted); margin-right:8px; opacity:.8; }
+  @media (max-width:520px), (hover:none) { .hint { display:none; } }
+  .send { flex:0 0 auto; width:34px; height:34px; border-radius:11px; border:0; background:var(--accent);
+    display:flex; align-items:center; justify-content:center; transition:transform .12s,background .2s,opacity .2s; }
+  .send:active { transform:scale(.9); }
+  .send svg { width:17px; height:17px; stroke:var(--accent-ink); fill:none; stroke-width:2.4; }
+  .send:disabled { opacity:.35; }
+  .send.stop { background:var(--ink); }
+  .sendnow { flex:0 0 auto; height:34px; margin-right:6px; padding:0 13px; border-radius:11px; border:1px solid var(--line2);
+    background:var(--chip); color:var(--ink); font:600 .8rem/1 inherit; white-space:nowrap; transition:background .15s,transform .12s; }
+  .sendnow:hover { background:var(--accent-soft); border-color:var(--accent); }
+  .sendnow:active { transform:scale(.95); }
+  .sendnow[hidden] { display:none; }
+  /* held messages, delivered when the studio is next idle */
+  .queue { margin:0 0 8px; border:1px solid var(--line2); border-radius:16px; background:var(--panel); overflow:hidden; }
+  .queue[hidden] { display:none; }
+  .qhead { display:flex; align-items:center; gap:8px; padding:8px 12px; font-size:.74rem; color:var(--muted); border-bottom:1px solid var(--line); }
+  .qhead b { color:var(--ink2); font-weight:600; }
+  .qhead .qdot { width:7px; height:7px; border-radius:50%; background:var(--accent); flex:none; animation:recpulse 1.6s ease-in-out infinite; }
+  .qitem { display:flex; align-items:flex-start; gap:8px; padding:8px 8px 8px 12px; border-top:1px solid var(--line); }
+  .qitem:first-of-type { border-top:0; }
+  .qn { flex:none; width:18px; height:18px; margin-top:1px; border-radius:50%; background:var(--chip); color:var(--muted); font-size:.68rem; display:flex; align-items:center; justify-content:center; }
+  .qt { flex:1 1 auto; min-width:0; font-size:.88rem; line-height:1.4; color:var(--ink); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; word-break:break-word; }
+  .qbtn { flex:none; height:28px; padding:0 10px; border-radius:9px; border:1px solid var(--line2); background:transparent; color:var(--ink2); font:600 .74rem/1 inherit; }
+  .qbtn:hover { background:var(--accent-soft); border-color:var(--accent); color:var(--ink); }
+  .qx { flex:none; width:28px; height:28px; border-radius:9px; border:0; background:transparent; color:var(--muted); font-size:1.1rem; line-height:1; }
+  .qx:hover { background:var(--chip); color:var(--ink); }
+  .send.stop svg { display:none; }
+  .send.stop::after { content:''; width:11px; height:11px; border-radius:3px; background:var(--bg); }
+
+  /* ============ drawer ============ */
+  .scrim { position:fixed; inset:0; background:rgba(10,6,8,.45); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+    opacity:0; visibility:hidden; transition:opacity .25s,visibility 0s linear .25s; z-index:40; }
+  .scrim.open { opacity:1; visibility:visible; transition:opacity .25s; }
+  .drawer { position:fixed; top:0; bottom:0; left:0; width:min(92vw,360px); background:var(--bg);
+    border-right:1px solid var(--line); transform:translateX(-102%); transition:transform .3s cubic-bezier(.3,.8,.25,1),visibility 0s linear .3s;
+    visibility:hidden; z-index:50; display:flex; flex-direction:column; padding-top:var(--safe-t); box-shadow:var(--shadow-lg); }
+  .drawer.open { transform:none; visibility:visible; transition:transform .3s cubic-bezier(.3,.8,.25,1); }
+  html.embed .drawer { width:100%; border-right:0; }
+  .dhead { display:flex; align-items:center; gap:10px; padding:12px 10px 10px 16px; }
+  .dhead b { font-family:var(--display); font-style:italic; font-weight:400; font-size:1.25rem; margin-right:auto; }
+  .dbtn { display:inline-flex; align-items:center; gap:6px; background:transparent; border:1px solid var(--line2); border-radius:10px;
+    height:34px; padding:0 12px; color:var(--ink); font-size:.8rem; font-weight:600; transition:background .15s,border-color .15s; }
+  .dbtn:hover { background:var(--chip); border-color:color-mix(in srgb,var(--accent) 45%,var(--line2)); }
+  .dbtn svg { width:14px; height:14px; stroke:var(--accent); fill:none; stroke-width:2.4; }
+  .dclose { width:34px; height:34px; border:0; border-radius:10px; background:transparent; color:var(--ink2); display:grid; place-items:center; }
+  .dclose:hover { background:var(--chip); }
+  .dclose svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:2; }
+  .dscroll { flex:1 1 auto; overflow-y:auto; padding:6px 8px 12px; }
+  .pane[hidden] { display:none; }
+  .conv { display:block; width:100%; text-align:left; background:transparent; border:0; border-radius:12px; padding:10px 12px 10px 14px;
+    margin-bottom:1px; position:relative; transition:background .12s; }
+  .conv:hover { background:var(--chip); }
+  .conv.live { background:var(--accent-soft); }
+  .conv.live::before { content:''; position:absolute; left:4px; top:12px; bottom:12px; width:3px; border-radius:3px; background:var(--accent); }
+  .conv .row1 { display:flex; align-items:center; gap:8px; }
+  .conv .t { font-weight:600; font-size:.88rem; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .conv .when { margin-left:auto; flex:0 0 auto; font-size:.7rem; color:var(--muted); }
+  .conv .p { color:var(--muted); font-size:.78rem; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .badge { flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; font-size:.68rem; font-weight:650; margin-left:auto; }
+  .badge::before { content:''; width:6px; height:6px; border-radius:99px; background:currentColor; animation:ring 1.5s ease-out infinite; }
+  .badge.working { color:var(--work); } .badge.needs-you { color:var(--accent); }
+  .badge.cut { color:var(--accent); font-weight:600; } .badge.cut::before { animation:none; }
+  .opening { padding:28px 0; text-align:center; color:var(--muted); font-size:.84rem; animation:dim 1.2s ease-in-out infinite; }
+  .deploy { padding:18px 12px; font-size:.82rem; color:var(--muted); text-align:center; }
+  .dfoot { border-top:1px solid var(--line); padding:6px 8px calc(8px + var(--safe-b)); display:flex; flex-direction:column; }
+  .drow { display:flex; align-items:center; gap:11px; width:100%; min-height:40px; padding:0 10px; border:0; border-radius:10px;
+    background:transparent; color:var(--ink2); font-size:.84rem; text-align:left; }
+  .drow:hover { background:var(--chip); color:var(--ink); }
+  .drow svg { width:17px; height:17px; stroke:var(--muted); fill:none; stroke-width:1.9; flex:0 0 auto; }
+  .drow .tail { margin-left:auto; display:flex; align-items:center; gap:4px; color:var(--muted); font-size:.74rem; }
+  .switch { width:30px; height:18px; border-radius:99px; background:var(--line2); position:relative; transition:background .2s; flex:0 0 auto; }
+  .switch::after { content:''; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:99px; background:#fff; transition:transform .2s; }
+  .drow[aria-checked="true"] .switch { background:var(--accent); }
+  .drow[aria-checked="true"] .switch::after { transform:translateX(12px); }
+  .fsz { display:none; gap:2px; margin-left:auto; }
+  body.termon .fsz { display:flex; }
+  body:not(.termon) .fszrow { display:none; }
+  .fsz button { width:28px; height:26px; border:1px solid var(--line2); border-radius:7px; background:transparent; color:var(--ink2); font-size:.8rem; }
+
+  /* ============ misc ============ */
+  #drop { position:fixed; inset:0; background:var(--accent-soft); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+    border:3px dashed var(--accent); display:none; align-items:center; justify-content:center; font-size:1.15rem; font-weight:600; color:var(--accent2); z-index:60; }
+  #drop.on { display:flex; }
+  .toast { position:fixed; left:50%; bottom:calc(100px + var(--safe-b)); transform:translateX(-50%) translateY(8px);
+    background:var(--glass); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); border:1px solid var(--line2); color:var(--ink);
+    border-radius:12px; padding:11px 17px; font-size:.86rem; font-weight:500; z-index:70; opacity:0; transition:opacity .25s,transform .25s;
+    pointer-events:none; max-width:88vw; box-shadow:var(--shadow-lg); }
+  .toast.show { opacity:1; transform:translateX(-50%); }
+  .sheet { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:flex-end; z-index:65; }
+  .sheet.open { display:flex; }
+  .sheet-in { background:var(--panel); width:100%; border-radius:20px 20px 0 0; padding:20px 18px calc(20px + var(--safe-b));
+    border-top:1px solid var(--line); box-shadow:var(--shadow-lg); animation:sheetup .3s cubic-bezier(.2,.8,.2,1); }
+  @keyframes sheetup { from { transform:translateY(100%); } }
+  .sheet-in h3 { margin:0 0 4px; } .sheet-in p { margin:0 0 12px; color:var(--muted); font-size:.88rem; }
+  .sheet-in textarea { width:100%; min-height:90px; background:var(--bg2); color:var(--ink); border:1px solid var(--line2); border-radius:12px; padding:12px; font:inherit; font-size:16px; }
+  .sheet-in .row { display:flex; gap:9px; margin-top:11px; }
+  .sheet-in .row button { flex:1; min-height:45px; border-radius:12px; border:1px solid var(--line2); background:var(--panel2); }
+  .sheet-in .row button.pri { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:640; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.001ms !important; transition-duration:.001ms !important; } }
+</style>
+{% block extra_head %}{% endblock %}
+</head>
+<body>
+<header>
+  <button class="menu" id="menu" aria-label="Conversations">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    <span class="mbadge" id="bgbadge"></span>
+  </button>
+  
+  <div class="brand">
+    <b id="brandname">Operator</b>
+    <span class="st"><span class="dot" id="dot"></span><span id="statetext">connecting…</span></span>
+  </div>
+  <span class="spacer"></span>
+  <button class="iconhbtn" id="newbtn" aria-label="New chat" title="New chat (the current one keeps running in Chats)">
+    <svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <button class="iconhbtn" id="themebtn" aria-label="Toggle theme" title="Light / dark">
+    <svg id="themeicon" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+  <button class="iconhbtn embed-only" id="fullbtn" aria-label="Open full screen" title="Open full screen">
+    <svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+  </button>
+  <button class="iconhbtn embed-only" id="closebtn" aria-label="Close the console" title="Close (Esc)">
+    <svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</header>
+
+<div id="stage">
+  <div id="chatwrap"><div id="chat"></div></div>
+  <div id="termwrap"><div id="term"></div></div>
+  <button class="jump" id="jump" aria-label="Scroll to latest">
+    <svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>Latest
+  </button>
+</div>
+
+
+<div class="composer">
+  <div class="cbar">
+    <div class="queue" id="queue" hidden aria-live="polite"></div>
+    <div class="field">
+      <textarea id="msg" rows="1" placeholder="Ask for anything…" enterkeyhint="send"></textarea>
+      <div class="fbar">
+        <div class="tools-row">
+          <button class="iconbtn" id="photo" title="Add a photo or file" aria-label="Add a photo or file">
+            <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>
+          </button>
+          <button class="iconbtn" id="mic" title="Speak" aria-label="Speak">
+            <svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          </button>
+          <button class="iconbtn" id="speak" title="Read replies aloud" aria-label="Read replies aloud">
+            <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a9 9 0 0 1 0 12"/></svg>
+          </button>
+        </div>
+        <span class="hint" id="hint">Enter to send · Shift+Enter for a new line</span>
+        <span class="hint" id="owed" role="status" hidden></span>
+        <button class="sendnow" id="sendnow" type="button" hidden title="Deliver it now: it is read at the next step instead of waiting until the work is done">Send now</button>
+        <button class="send" id="send" disabled aria-label="Send">
+          <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Chats">
+  <div class="dhead">
+    <b>Operator</b>
+    <button class="dbtn" id="newconv"><svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <button class="dclose" id="dclose" aria-label="Close menu"><svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="dscroll">
+    <div class="pane" id="panechats" role="tabpanel"><div id="convlist"></div></div>
+  </div>
+  <div class="dfoot">
+    <button class="drow" id="whatcan"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>What can I ask?</button>
+    <button class="drow" id="files"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>Files left for you<span class="tail">&#8599;</span></button>
+    <button class="drow" id="secondstep"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="secondsteptext"{% if not second_on %} class="todo"{% endif %}>{% if second_on %}Sign-in second step: on{% else %}Add a second step to sign-in{% endif %}</span><span class="tail">&#8599;</span></button>
+    <button class="drow" id="pushrow" role="switch" aria-checked="false" hidden><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Notify me<span class="tail"><span class="switch"></span></span></button>
+    <button class="drow" id="raw" role="switch" aria-checked="false"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 10l3 3-3 3M13 16h4"/></svg>Terminal view<span class="tail"><span class="switch"></span></span></button>
+    <div class="drow fszrow"><svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h6v1M17 11v8M15.5 19h3"/></svg>Terminal text size<span class="fsz"><button id="smaller" aria-label="Smaller">&minus;</button><button id="bigger" aria-label="Bigger">+</button></span></div>
+    <button class="drow" id="reconnect"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>Reconnect</button>
+  </div>
+</aside>
+
+<div id="bypassNotice" hidden role="alertdialog" aria-labelledby="bnTitle">
+  <div class="bn-in">
+    <b id="bnTitle">One thing before this session starts</b>
+    <p>This session is set to run without asking before it acts: it will not stop for your approval before running commands on the server. Claude Code asks you to accept responsibility for that once.</p>
+    <div class="bn-row"><button id="bnAccept" class="pri">I accept: start the session</button></div>
+    <p class="bn-small">Until you accept, messages are not delivered. To use the checked mode instead, ask for it to be switched back.</p>
+  </div>
+</div>
+
+<div class="sheet" id="pasteSheet"><div class="sheet-in">
+  <h3>Paste text</h3><p>Some phones block reading the clipboard — paste here and send.</p>
+  <textarea id="pasteBox" placeholder="Paste…"></textarea>
+  <div class="row"><button id="pasteCancel">Cancel</button><button id="pasteSend" class="pri">Send</button></div>
+</div></div>
+
+<div id="drop">Drop a photo or video to send it</div>
+<div class="toast" id="toast"></div>
+<input type="file" id="file" multiple accept="image/*,video/*,audio/*,.heic,.heif,.pdf,.txt,.md,.csv,.json,.log,.zip,.docx,.xlsx,.pptx" hidden>
+
+<script src="{% static 'studio/vendor/marked.min.js' %}"></script>
+<script src="{% static 'studio/vendor/purify.min.js' %}"></script>
+<script src="{% static 'studio/xterm/xterm.js' %}"></script>
+<script src="{% static 'studio/xterm/addon-fit.js' %}"></script>
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var API = '/console-api';
+  var EMBED = document.documentElement.classList.contains('embed');
+  var csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+  function api(path, body, ms) {
+    // A phone coming back from the background can leave a request hanging for minutes; give up on
+    // it so the next one can go. A refusal means the sign-in ended.
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms || (body ? 30000 : 10000)) : 0;
+    return fetch(API + path, {
+      method: body ? 'POST' : 'GET', credentials: 'same-origin',
+      headers: body ? { 'Content-Type': 'application/json', 'X-CSRFToken': csrf } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      keepalive: !!body && JSON.stringify(body).length < 60000,
+      signal: ctl ? ctl.signal : undefined
+    }).then(function (r) {
+      clearTimeout(timer);
+      if (r.status === 401 || r.status === 403) { var e = new Error('signed out'); e.auth = true; throw e; }
+      return r.json();
+    }, function (e) { clearTimeout(timer); throw e; });
+  }
+  function toast(m) { var t = $('toast'); t.textContent = m; t.classList.add('show');
+    clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('show'); }, 2600); }
+  function haptic() { try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} }
+
+  // ---- theme ----
+  var theme = localStorage.getItem('con.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  function applyTheme() { document.documentElement.setAttribute('data-theme', theme);
+    document.querySelector('meta[name=theme-color]:not([media])') || null; }
+  applyTheme();
+  $('themebtn').onclick = function () { theme = theme === 'light' ? 'dark' : 'light';
+    localStorage.setItem('con.theme', theme); applyTheme(); haptic(); };
+
+  // ---- terminal (advanced live view) ----
+  var FS = parseInt(localStorage.getItem('con.fs') || '0', 10) || (innerWidth < 640 ? 12 : 13);
+  var term = new Terminal({ cursorBlink: true, fontSize: FS,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    theme: { background:'#0d1114', foreground:'#eef3f4', cursor:'#7fd6cf', selectionBackground:'#28333a' },
+    scrollback: 10000, macOptionIsMeta: true });
+  var fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term'));
+  var ws = null, retry = 0, manualClose = false;
+  function tsize() { try { fit.fit(); } catch (e) {} return { cols: term.cols || 100, rows: term.rows || 30 }; }
+  function wsSend(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+  function sendResize() { var s = tsize(); wsSend({ t: 'r', rows: s.rows, cols: s.cols }); }
+  // One terminal connection at a time. A connection that was replaced neither draws nor reconnects:
+  // coming back to the page used to leave the old ones open, each drawing the same output again.
+  function connect() {
+    if (ws && ws.readyState <= 1) return;
+    manualClose = false; var s = tsize();
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var sock = ws = new WebSocket(proto + location.host + '/console-ws/?cols=' + s.cols + '&rows=' + s.rows);
+    sock.binaryType = 'arraybuffer';
+    sock.onopen = function () { if (ws !== sock) { sock.close(); return; } retry = 0; sendResize(); };
+    sock.onmessage = function (e) { if (ws === sock) term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data)); };
+    sock.onclose = function () { if (manualClose || ws !== sock) return;
+      retry = Math.min(retry + 1, 6); setTimeout(connect, Math.min(1000 * Math.pow(2, retry - 1), 15000)); };
+  }
+  term.onData(function (d) { wsSend({ t: 'i', d: d }); });
+
+  // ---- sizing that survives the mobile keyboard ----
+  var rt = null;
+  function relayout() {
+    if (window.visualViewport) {
+      var used = document.querySelector('header').offsetHeight
+               + document.querySelector('.composer').offsetHeight;
+      var h = Math.max(90, window.visualViewport.height - used - 4);
+      $('termwrap').style.height = h + 'px'; $('chatwrap').style.height = h + 'px';
+    }
+    clearTimeout(rt); rt = setTimeout(sendResize, 120);
+  }
+  addEventListener('resize', relayout); addEventListener('orientationchange', relayout);
+  if (window.visualViewport) { visualViewport.addEventListener('resize', relayout); }
+  relayout();
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { if (!ws || ws.readyState > 1) { retry = 0; connect(); } arrive(); comeBack(); } else { touchSeen(); keepNow(); } });
+  addEventListener('pagehide', function () { keepNow(); });
+  addEventListener('online', function () { if (!ws || ws.readyState > 1) { retry = 0; connect(); } });
+
+  // ---- composer ----
+  // While the studio is working, Enter (or the arrow) holds a message in the queue, which the
+  // control plane sends once the studio is done; "Send now" delivers it immediately instead, and
+  // the studio reads it at its next step. With an empty box the button is Stop.
+  var msg = $('msg'), sendBtn = $('send'), sendNowBtn = $('sendnow'), working = false;
+  var queueItems = [], hasQueue = false;
+  function hasText() { return !!msg.value.trim(); }
+  function updateComposer() {
+    var t = hasText(), stop = working && !t;
+    sendBtn.classList.toggle('stop', stop);
+    sendBtn.disabled = !(t || working);
+    sendBtn.setAttribute('aria-label', stop ? 'Stop' : (working && hasQueue ? 'Queue' : 'Send'));
+    sendBtn.title = stop ? 'Stop' : (working && hasQueue ? 'Queue: send when the work is done' : 'Send');
+    sendNowBtn.hidden = !(working && t && hasQueue);
+    $('hint').textContent = working && hasQueue ? 'Enter to queue · Send now to deliver at the next step'
+      : 'Enter to send · Shift+Enter for a new line';
+  }
+  function autosize() { msg.style.height = 'auto'; msg.style.height = Math.min(msg.scrollHeight, innerHeight * 0.4) + 'px';
+    updateComposer(); relayout(); }
+  msg.addEventListener('input', autosize);
+  msg.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(false); } });
+  function addPending(text) { pendingUsers.push(text); lastChatKey = ''; pollMessages(); }
+  function restore(text) { if (!msg.value.trim()) { msg.value = text; autosize(); } }
+  // A message is written down on this device before it is sent and crossed off only when the
+  // server answers. If the page is left, frozen or offline in between, it goes out by itself the
+  // next time the server can be reached. Each resolves true when settled, false when still owed.
+  var outbox = [];
+  try { outbox = JSON.parse(localStorage.getItem('con.outbox') || '[]').filter(function (e) { return e && e.cid && e.text; }); } catch (e) {}
+  function saveOutbox() {
+    try { localStorage.setItem('con.outbox', JSON.stringify(outbox.map(function (e) { return { cid: e.cid, text: e.text, now: e.now, at: e.at }; }))); } catch (e) {}
+    var n = outbox.length, o = $('owed');
+    if (o) { o.hidden = !n; o.textContent = n ? (n === 1 ? 'One message has' : n + ' messages have') + ' not reached the server yet. Sending again by itself.' : ''; }
+  }
+  saveOutbox();
+  // The server decides whether a message goes to the agent now or waits its turn; the page only
+  // hands it over. The service worker holds a copy too and hands it over itself if this page is
+  // closed or frozen first.
+  var idb = null;
+  try {
+    var open = indexedDB.open('con', 1);
+    open.onupgradeneeded = function () { open.result.createObjectStore('outbox', { keyPath: 'cid' }); };
+    open.onsuccess = function () { idb = open.result; };
+  } catch (e) {}
+  function idbDo(fn) { try { if (idb) fn(idb.transaction('outbox', 'readwrite').objectStore('outbox')); } catch (e) {} }
+  function settle(entry) { outbox = outbox.filter(function (e) { return e !== entry; }); saveOutbox(); idbDo(function (st) { st.delete(entry.cid); }); }
+  function deliver(entry) {
+    if (entry.busy) return;
+    entry.busy = true;
+    if (!entry.shown) { entry.shown = true; addPending(entry.text); }
+    api('/submit', { text: entry.text, cid: entry.cid, now: entry.now }).then(function (r) {
+      entry.busy = false; settle(entry);
+      if (r.ok && r.state === 'queued') {
+        pendingUsers = pendingUsers.filter(function (p) { return p !== entry.text; }); lastChatKey = ''; pollMessages();
+        renderQueue(r.queue || []); toast('Queued: it sends when the current work is done');
+      } else if (!r.ok) {
+        pendingUsers = pendingUsers.filter(function (p) { return p !== entry.text; }); lastChatKey = ''; pollMessages();
+        restore(entry.text); toast(r.error === 'queue full' ? 'The queue is full' : 'Could not send');
+      }
+      poll();
+    }).catch(function () { entry.busy = false; saveOutbox(); });
+  }
+  function flushOutbox() {
+    outbox.slice().forEach(function (e) {
+      if (Date.now() - e.at > 12 * 3600 * 1000) { settle(e); restore(e.text); return; }
+      deliver(e);
+    });
+  }
+  function doSend(now, preset) {
+    var text = preset || msg.value.trim(); if (!text) return;
+    haptic();
+    if (!preset) { msg.value = ''; autosize(); keepDraft(); }
+    if (welcomeOn) setWelcome(false);
+    var bytes = new Uint8Array(9); crypto.getRandomValues(bytes);
+    var entry = { cid: Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''), text: text, now: !!now, at: Date.now() };
+    outbox.push(entry); saveOutbox();
+    idbDo(function (st) { st.put({ cid: entry.cid, text: entry.text, now: entry.now, at: entry.at, csrf: csrf }); });
+    try { navigator.serviceWorker.ready.then(function (reg) { if (reg.sync) reg.sync.register('outbox').catch(function () {}); }); } catch (e) {}
+    deliver(entry);
+  }
+  // Words typed but not sent survive the page being closed or reloaded.
+  function keepDraft() { try { localStorage.setItem('con.typing', msg.value); } catch (e) {} }
+  msg.addEventListener('input', keepDraft);
+  try { var typed = localStorage.getItem('con.typing'); if (typed && !msg.value) { msg.value = typed; setTimeout(autosize, 0); } } catch (e) {}
+  setTimeout(flushOutbox, 300);
+  window.addEventListener('online', function () { comeBack(); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) comeBack(); });
+  function setSendMode(w) { if (w === working) return; working = w; updateComposer(); }
+  sendBtn.onclick = function () { haptic();
+    if (working && !hasText()) { api('/interrupt', {}).then(function () { toast('Stopped'); poll(); pollMessages(); }); return; }
+    doSend(false);
+  };
+  sendNowBtn.onclick = function () { doSend(true); };
+
+  var queueEl = $('queue'), lastQueueKey = '';
+  function renderQueue(items) {
+    queueItems = items || [];
+    var key = JSON.stringify(queueItems.map(function (q) { return q.id; })) + working;
+    if (key === lastQueueKey) return; lastQueueKey = key;
+    if (!queueItems.length) { queueEl.hidden = true; queueEl.innerHTML = ''; relayout(); return; }
+    queueEl.hidden = false;
+    queueEl.innerHTML = '<div class="qhead"><span class="qdot"></span><span><b>' + queueItems.length + ' queued</b> · '
+      + (working ? 'sends when the work is done' : 'sending shortly') + '</span></div>'
+      + queueItems.map(function (q, i) {
+          return '<div class="qitem"><span class="qn">' + (i + 1) + '</span><span class="qt">' + esc2(q.text) + '</span>'
+            + '<button class="qbtn" type="button" data-now="' + esc2(q.id) + '">Send now</button>'
+            + '<button class="qx" type="button" data-rm="' + esc2(q.id) + '" aria-label="Remove from queue" title="Remove">&times;</button></div>';
+        }).join('');
+    Array.prototype.forEach.call(queueEl.querySelectorAll('[data-now]'), function (b) {
+      b.onclick = function () { haptic(); var q = queueItems.filter(function (x) { return x.id === b.dataset.now; })[0];
+        if (q) addPending(q.text);
+        api('/queue/send-now', { id: b.dataset.now }).then(function (r) {
+          renderQueue(r.queue || []);
+          if (!r.ok) { if (q) { pendingUsers = pendingUsers.filter(function (p) { return p !== q.text; }); lastChatKey = ''; pollMessages(); }
+            toast(r.error === 'waiting-on-approval' ? 'Answer the Allow / Don’t question first' : 'Could not send'); }
+          else poll();
+        }).catch(function () { toast('Could not send'); }); };
+    });
+    Array.prototype.forEach.call(queueEl.querySelectorAll('[data-rm]'), function (b) {
+      b.onclick = function () { haptic(); api('/queue/remove', { id: b.dataset.rm }).then(function (r) { renderQueue(r.queue || []); toast('Removed'); }); };
+    });
+    relayout();
+  }
+
+  // ---- chat rendering ----
+  var chatEl = $('chat'), chatWrap = $('chatwrap'), lastChatKey = '', pendingUsers = [], permOpen = false, openGroups = {}, openAsks = {};
+  // What a chat did while nobody was looking. The page notes, on this device, when each chat was
+  // last on screen and visible; a gap in those notes (page closed or hidden, or another chat on
+  // screen) is time away, and a line in the chat marks where it began and what was done in it.
+  var away = null;
+  function seenKey(id) { return 'con.seen.' + id; }
+  function touchSeen() { if (lastLiveId && !document.hidden) { try { localStorage.setItem(seenKey(lastLiveId), String(Math.floor(Date.now() / 1000))); } catch (e) {} } }
+  function arrive() {
+    if (!lastLiveId || document.hidden) return;
+    var now = Math.floor(Date.now() / 1000), was = 0;
+    try { was = parseInt(localStorage.getItem(seenKey(lastLiveId)) || '0', 10) || 0; } catch (e) {}
+    if (was && now - was > 90) { away = { id: lastLiveId, from: was, to: now }; lastChatKey = ''; }
+    else if (away && away.id !== lastLiveId) away = null;
+    touchSeen();
+  }
+  function clock(t) { var d = new Date(t * 1000), h = d.getHours(), m = d.getMinutes();
+    var day = d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ';
+    return day + ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' am' : ' pm'); }
+  function took(sec, from) { if (!from || sec < 60) return ''; var m = Math.round(sec / 60);
+    return ' · ' + (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ' min'); }
+  // How the chat on screen ends, from the server: `open` while its last request has no finished
+  // answer. Open with the agent idle means it was cut off (or stopped), and the chat says so.
+  var tail = null, tailGot = 0, chatId = '', idleStreak = 0, keeper = { state: '', tries: 0 };
+  function isCut() {
+    return !!(tail && tail.open && !tail.dismissed && idleStreak >= 2 && !pendingUsers.length && !queueItems.length
+      && tail.age + (Date.now() - tailGot) / 1000 > 20);
+  }
+  // The last view of the chat is kept on this device and shown at once when the page is opened
+  // again, then brought up to date; without it every return starts from a blank page.
+  var CHATKEY = 'con.chat.', msgStamp = '', lastMsgs = [], brandName = '', switching = null, keepT = 0, keepNext = null;
+  function keptIds() { try { var a = JSON.parse(localStorage.getItem('con.chats') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function forgetChats() { try { keptIds().forEach(function (i) { localStorage.removeItem(CHATKEY + i); });
+    localStorage.removeItem('con.chats'); localStorage.removeItem('con.chat'); } catch (e) {} keepNext = null; }
+  function keepNow() {
+    clearTimeout(keepT); keepT = 0;
+    var k = keepNext; keepNext = null; if (!k) return;
+    try {
+      var ids = keptIds().filter(function (i) { return i !== k.id; }); ids.unshift(k.id);
+      ids.splice(5).forEach(function (i) { localStorage.removeItem(CHATKEY + i); });
+      localStorage.setItem(CHATKEY + k.id, JSON.stringify(k)); localStorage.setItem('con.chats', JSON.stringify(ids));
+    } catch (e) { forgetChats(); }
+  }
+  // Written a moment after the view settles, and at once when the page is hidden.
+  function keepChat(msgs) {
+    if (!chatId || !msgs.length) return;
+    keepNext = { id: chatId, messages: msgs, tail: tail, stamp: msgStamp, title: brandName };
+    if (!keepT) keepT = setTimeout(keepNow, 1500);
+  }
+  function keptChat(id) {
+    id = id || keptIds()[0]; if (!id) return null;
+    try { var k = JSON.parse(localStorage.getItem(CHATKEY + id) || 'null'); return k && k.id === id && k.messages && k.messages.length ? k : null; } catch (e) { return null; }
+  }
+  function showKept(k) {
+    tail = k.tail || null; tailGot = Date.now(); chatId = k.id; msgStamp = k.stamp || ''; lastMsgs = k.messages; idleStreak = 0;
+    setBrand(k.title || ''); lastChatKey = ''; renderChat(k.messages); chatWrap.scrollTop = chatWrap.scrollHeight;
+  }
+  function setBrand(name) {
+    brandName = name || '';
+    var b = $('brandname'), t = brandName || 'Operator';
+    if (b.textContent !== t) { b.textContent = t; b.classList.toggle('named', !!brandName); }
+  }
+  function esc2(s) { return (s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
+  var MD_READY = !!(window.marked && window.DOMPurify), MD_CACHE = {};
+  if (MD_READY) marked.setOptions({ gfm: true, breaks: false });
+    function md(src) {
+    src = String(src || '');
+    if (MD_CACHE[src]) return MD_CACHE[src];
+    if (!MD_READY) return '<p>' + esc2(src).replace(/\n/g, '<br>') + '</p>';
+    var box = document.createElement('div');
+    // A line that is only bold is a label. Markdown would run it into the line below it.
+    var parts = src.split('```');
+    for (var pi = 0; pi < parts.length; pi += 2) parts[pi] = parts[pi].replace(/^(\*\*[^*\n]+\*\*:?)[ \t]*\n(?=[^\n])/gm, '$1\n\n');
+    box.innerHTML = DOMPurify.sanitize(marked.parse(parts.join('```')), { USE_PROFILES: { html: true } });
+    Array.prototype.forEach.call(box.querySelectorAll('a[href]'), function (a) {
+      if (!/^https?:/i.test(a.getAttribute('href'))) { a.replaceWith(document.createTextNode(a.textContent)); return; }
+      a.target = '_blank'; a.rel = 'noopener noreferrer';
+      if (a.textContent === a.getAttribute('href')) a.textContent = a.href.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') || a.href;
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('img'), function (im) {
+      if (!/^https?:/i.test(im.getAttribute('src') || '')) im.remove();
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('pre'), function (pre) {
+      var code = pre.querySelector('code'), m = code && /language-([\w+-]+)/.exec(code.className || '');
+      var wrap = document.createElement('div'); wrap.className = 'codewrap';
+      pre.parentNode.insertBefore(wrap, pre); wrap.appendChild(pre);
+      if (m) { var l = document.createElement('span'); l.className = 'lang'; l.textContent = m[1]; wrap.appendChild(l); }
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'copy'; b.textContent = 'Copy'; wrap.appendChild(b);
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('table'), function (t) {
+      var w = document.createElement('div'); w.className = 'tablewrap'; t.parentNode.insertBefore(w, t); w.appendChild(t);
+    });
+    return (MD_CACHE[src] = box.innerHTML);
+  }
+  var TICO = {
+    edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    read:'<path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5"/>',
+    cmd:'<path d="M4 5h16v14H4z"/><path d="M8 10l3 3-3 3M13 16h4"/>',
+    web:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
+    dot:'<circle cx="12" cy="12" r="8"/>'
+  };
+  function toolKind(b) {
+    if (b.mono) return 'cmd';
+    var l = (b.label || '').toLowerCase();
+    if (/^(edit|wrote|writ|creat|updat|remov|delet)/.test(l)) return 'edit';
+    if (/^(read|look|view|open)/.test(l)) return 'read';
+    if (/^(fetch|search|browse|http)/.test(l)) return 'web';
+    return 'dot';
+  }
+  function firstLine(s) { s = String(s || '').split('\n')[0].trim(); return s.length > 140 ? s.slice(0, 139) + '…' : s; }
+  var KIND_WORDS = { read: ['read', 'file', 'files'], edit: ['changed', 'file', 'files'], cmd: ['ran', 'command', 'commands'],
+    web: ['looked up', 'page', 'pages'], dot: ['did', 'step', 'steps'] };
+  var KIND_ORDER = ['edit', 'cmd', 'read', 'web', 'dot'];
+  function actSummary(group) {
+    var n = {}; group.forEach(function (b) { var k = toolKind(b); n[k] = (n[k] || 0) + 1; });
+    var parts = KIND_ORDER.filter(function (k) { return n[k]; }).map(function (k) {
+      var w = KIND_WORDS[k]; return w[0] + ' ' + n[k] + ' ' + (n[k] === 1 ? w[1] : w[2]); });
+    var s = parts.join(', '); return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  var STAR = '<svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></svg>';
+  var STARTERS = [
+    ['Check on every app', 'what is up, what is stale'],
+    ['Change an app', 'which one, and what'],
+    ['Look into a problem', 'what you saw, and where'],
+    ['Improve this console', 'what gets in your way']
+  ];
+  // What an admin can ask for, shown the first time they sign in (set by the login modal) and from
+  // the menu's "What can I ask?". It lives in the page only, so it never enters the conversation.
+  var WELCOME = '**This console reaches the whole box.** Say what you want in your own words. '
+    + 'I carry it through, check it live and tell you what I did.\n\n'
+    + '**Things to ask for:**\n\n'
+    + '- **A change to any app.** *“On the shop, add a filter for orders from this month.”*\n'
+    + '- **A look at something.** *“Is everything up? What changed today?”*\n'
+    + '- **A fix.** *“The contact form stopped sending mail. Find out why.”*\n'
+    + '- **A change to this console.** *“Make the chat list show which chats are unfinished.”*\n'
+    + '- **Something done with a file.** Attach it with the paperclip and say what it is for.\n\n'
+    + 'Chats keep working when you leave. Open another from the menu and come back when it suits you.';
+  var welcomeOn = false;
+  try {
+    if (localStorage.getItem('studio-welcome') === '1') {
+      localStorage.removeItem('studio-welcome');
+      sessionStorage.setItem('con.welcome', '1');
+    }
+    welcomeOn = sessionStorage.getItem('con.welcome') === '1';
+  } catch (e) {}
+  function setWelcome(on) {
+    welcomeOn = on;
+    try { if (on) sessionStorage.setItem('con.welcome', '1'); else sessionStorage.removeItem('con.welcome'); } catch (e) {}
+    lastChatKey = ''; pollMessages();
+  }
+  function renderChat(msgs) {
+    var key = JSON.stringify(msgs.map(function (m) { return m.role + (m.text || '') + (m.blocks ? m.blocks.map(function (b) { return b.kind + (b.label || b.text || ''); }).join('|') : ''); })) + '::' + pendingUsers.join('\u0001') + '::' + permOpen + '::' + working + '::' + welcomeOn + '::' + (away ? away.from : '')
+      + '::' + (tail ? tail.open + '' + tail.stopped : '') + isCut() + keeper.state;
+    if (key === lastChatKey) return; lastChatKey = key;
+    if (tail) keepChat(msgs);
+    var nearBottom = chatWrap.scrollTop + chatWrap.clientHeight > chatWrap.scrollHeight - 90;
+    var h = '', texts = [];
+    if (!msgs.length && !pendingUsers.length && !welcomeOn) {
+      h = '<div class="chatempty"><div class="hello">'
+        + '<h2>What do you need?</h2><p>Any app on this box, or the box itself. Say it and I’ll carry it through and check it live.</p></div>'
+        + '<div class="starters">' + STARTERS.map(function (s, i) {
+            return '<button type="button" data-i="' + i + '">' + esc2(s[0]) + '<small>' + esc2(s[1]) + '</small></button>'; }).join('')
+        + '</div></div>';
+    }
+    var turns = [], cur = null;
+    msgs.forEach(function (m) {
+      if (m.role === 'user') {
+        if (m.midturn && cur) { cur.items.push({ t: 'mid', text: m.text, at: m.at || 0 }); return; }
+        cur = { ask: m.text, at: m.at || 0, items: [] }; turns.push(cur); return;
+      }
+      if (!cur) { cur = { ask: '', items: [] }; turns.push(cur); }
+      (m.blocks || []).forEach(function (b) { cur.items.push(b.kind === 'text' ? { t: 'text', text: b.text, at: m.at || 0, end: !!m.end } : { t: 'tool', b: b, at: m.at || 0 }); });
+    });
+    var awayFrom = away && away.id === lastLiveId ? away.from : 0, awaySteps = 0, awayLast = 0, awayAny = false, awayPut = false, awayLater = false;
+    if (awayFrom) turns.forEach(function (turn) { turn.items.forEach(function (it) {
+      if (it.t === 'mid' || !(it.at > awayFrom)) return;
+      if (it.at > away.to) { awayLater = true; return; }
+      awayAny = true; awayLast = Math.max(awayLast, it.at); if (it.t === 'tool') awaySteps++; }); });
+    function awayLine() {
+      if (!awayAny || awayPut) return '';
+      awayPut = true;
+      return '<div class="awayline" data-k="away' + awayFrom + '">Since you left at ' + clock(awayFrom) + ' · '
+        + (awaySteps ? awaySteps + (awaySteps === 1 ? ' step' : ' steps') : 'a reply')
+        + (working ? ' · still working' : (awayLater ? '' : ' · finished ' + clock(awayLast))) + '</div>';
+    }
+    pendingUsers.forEach(function (p) { turns.push({ ask: p, items: [], pending: true }); });
+
+    turns.forEach(function (turn, ti) {
+      var isLast = ti === turns.length - 1, running = isLast && working, k = 't' + ti;
+      var finalIdx = -1;
+      if (!running) for (var i = turn.items.length - 1; i >= 0; i--) { if (turn.items[i].t === 'text') { finalIdx = i; break; } }
+      h += '<section class="entry' + (turn.pending ? ' pending' : '') + '" data-k="' + k + '|' + esc2((turn.ask || '').slice(0, 40)) + '">';
+      if (turn.ask) {
+        var clamp = turn.ask.length > 420 && !openAsks[k];
+        h += '<div class="ask"><div class="ask-t' + (clamp ? ' clamp' : '')
+          + '" data-ask="' + k + '">' + esc2(turn.ask) + '</div>'
+          + (clamp ? '<button type="button" class="ask-more" data-ask="' + k + '">Show all</button>' : '') + '</div>';
+      }
+      var trail = '', group = [], gn = 0, lastGroupStart = -1, lastGroupTool = null;
+      function flushGroup(endIdx) {
+        if (!group.length) return;
+        var id = 'g' + ti + '-' + gn++, kinds = [];
+        group.forEach(function (b) { var kk = toolKind(b); if (kinds.indexOf(kk) < 0) kinds.push(kk); });
+        var live = running && endIdx === turn.items.length;
+        if (live) { lastGroupStart = trail.length; lastGroupTool = group[group.length - 1]; }
+        trail += '<details class="acts' + (live ? ' live' : '') + '" data-g="' + id + '" data-k="' + id + '"' + (openGroups[id] ? ' open' : '') + '><summary>'
+          + '<svg class="chev" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
+          + '<span class="kinds">' + kinds.slice(0, 3).map(function (kk) { return '<i class="' + kk + '"><svg viewBox="0 0 24 24">' + (TICO[kk] || TICO.dot) + '</svg></i>'; }).join('') + '</span>'
+          + '<span class="pulse"></span>'
+          + '<span class="al">' + esc2(actSummary(group))
+          + (live ? '<span class="now"> · ' + esc2(firstLine(lastGroupTool.label)) + '</span>' : '') + '</span></summary><ol>'
+          + group.map(function (b) { var kk = toolKind(b), full = String(b.label || '…');
+              return '<li class="' + kk + '" title="' + esc2(full.slice(0, 600)) + '"><span class="ti"><svg viewBox="0 0 24 24">' + (TICO[kk] || TICO.dot) + '</svg></span>'
+                + '<span class="tl">' + esc2(firstLine(full)) + '</span></li>'; }).join('')
+          + '</ol></details>';
+        group = [];
+      }
+      turn.items.forEach(function (it, ii) {
+        if (awayAny && !awayPut && it.t !== 'mid' && it.at > awayFrom) {
+          flushGroup(ii);
+          if (ii === finalIdx) { if (trail) { h += '<div class="trail">' + trail + '</div>'; trail = ''; } h += awayLine(); }
+          else trail += awayLine();
+        }
+        if (ii === finalIdx) return;
+        if (it.t === 'tool') { group.push(it.b); return; }
+        flushGroup(ii);
+        if (it.t === 'mid') trail += '<div class="mid" data-k="' + k + '-m' + ii + '"><b>You:</b>' + esc2(it.text) + '</div>';
+        else trail += '<div class="note" data-k="' + k + '-n' + ii + '">' + md(it.text) + '</div>';
+      });
+      flushGroup(turn.items.length);
+      if (trail) h += '<div class="trail">' + trail + '</div>';
+      if (finalIdx > -1) {
+        texts.push(turn.items[finalIdx].text);
+        h += '<div class="report" data-k="' + k + '-r">'
+          + '<article class="doc">' + md(turn.items[finalIdx].text) + '</article>'
+          + '<div class="docfoot"><button type="button" class="cpy" data-t="' + (texts.length - 1) + '"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy</button>'
+          + (turn.items[finalIdx].end && turn.items[finalIdx].at
+              ? '<span class="fin">Finished ' + clock(turn.items[finalIdx].at) + took(turn.items[finalIdx].at - turn.at, turn.at) + '</span>' : '')
+          + '</div></div>';
+      }
+      if (isLast && !turn.pending && isCut()) {
+        // The console restarts a chat that was cut off by itself (not one you stopped): say which.
+        var kw = keeper.state === 'will' ? 'Cut off · restarting by itself' : keeper.state === 'gave-up' ? 'Cut off ' + keeper.tries + ' times · needs you'
+          : keeper.state === 'sign-in' ? 'Claude cannot sign in on the box' : (tail.stopped ? 'You stopped this' : 'Stopped before finishing') + (tail.at ? ' · ' + clock(tail.at) : '');
+        h += '<div class="cutcard" data-k="cut"><span>' + kw + '</span>'
+          + (keeper.state === 'sign-in' ? '' : '<button type="button" id="cutno" class="quiet">' + (keeper.state === 'will' ? 'Leave it' : 'Dismiss') + '</button>'
+            + '<button type="button" id="cutgo">' + (keeper.state === 'will' ? 'Now' : 'Continue') + '</button>') + '</div>';
+      }
+      h += '</section>';
+    });
+    if (welcomeOn) {
+      h += '<section class="entry welcome" data-k="welcome"><div class="report"><article class="doc">' + md(WELCOME) + '</article>'
+        + '<div class="docfoot"><button type="button" class="cpy" id="welcomeok">Got it</button></div></div></section>';
+    }
+    document.body.classList.toggle('has-msgs', !!(msgs.length || pendingUsers.length || welcomeOn));
+    h += '<div class="chatact" id="chatact"><span class="orb"></span><span class="cbody"><span class="line1"><span class="txt" id="chatactx">Working…</span>'
+      + '<span class="tm" id="chatacttm"></span></span><span class="stp" id="chatactstep"></span></span></div>';
+    h += '<div id="permslot"></div>';
+    var seen = {};
+    Array.prototype.forEach.call(chatEl.querySelectorAll('[data-k]'), function (n) { seen[n.getAttribute('data-k')] = 1; });
+    var first = !chatEl.querySelector('[data-k]');
+    chatEl.innerHTML = h;
+    if (!first) Array.prototype.forEach.call(chatEl.querySelectorAll('[data-k]'), function (n) {
+      if (seen[n.getAttribute('data-k')]) return;
+      var up = n.parentNode && n.parentNode.closest ? n.parentNode.closest('[data-k]') : null;
+      if (up && !seen[up.getAttribute('data-k')]) return;
+      n.classList.add('enter');
+    });
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.ask-more, .ask-t.clamp'), function (el) {
+      el.onclick = function () { var kk = el.getAttribute('data-ask'); openAsks[kk] = 1;
+        var t = chatEl.querySelector('.ask-t[data-ask="' + kk + '"]'); if (t) t.classList.remove('clamp');
+        var mb = chatEl.querySelector('.ask-more[data-ask="' + kk + '"]'); if (mb) mb.remove(); };
+    });
+    paintAct();
+    if (permOpen && lastPerm) { permOpen = false; showPermission(lastPerm); }
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.starters button'), function (btn) {
+      btn.onclick = function () { var st = STARTERS[+btn.dataset.i]; msg.value = st[0] + ': '; autosize(); msg.focus(); };
+    });
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.cpy'), function (btn) {
+      btn.onclick = function () { try { navigator.clipboard.writeText(texts[+btn.dataset.t] || ''); toast('Copied'); } catch (e) {} };
+    });
+    if ($('cutgo')) $('cutgo').onclick = function () { doSend(false, 'Continue from where you stopped.'); };
+    if ($('cutno')) $('cutno').onclick = function () { haptic();
+      api('/dismiss', { id: lastLiveId }).then(function (r) { if (r && r.ok && tail) { tail.dismissed = true; lastChatKey = ''; renderChat(lastMsgs); lastConvHtml = ''; } else toast('Could not dismiss'); })
+        .catch(function () { toast('Could not dismiss'); }); };
+    var wok = $('welcomeok');
+    if (wok) wok.onclick = function () { haptic(); setWelcome(false); };
+    Array.prototype.forEach.call(chatEl.querySelectorAll('details.acts'), function (d) {
+      d.addEventListener('toggle', function () { if (d.open) openGroups[d.dataset.g] = 1; else delete openGroups[d.dataset.g]; });
+    });
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.copy'), function (btn) {
+      btn.onclick = function () { var code = btn.parentNode.querySelector('code');
+        try { navigator.clipboard.writeText(code.textContent); btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1400); } catch (e) {} };
+    });
+    if (nearBottom || pendingUsers.length || welcomeOn) chatWrap.scrollTop = chatWrap.scrollHeight;
+  }
+  var lastLiveId = '', freshOld = '', freshHold = 0;
+  function pollMessages() {
+    api('/messages' + (msgStamp ? '?have=' + encodeURIComponent(msgStamp) : '')).then(function (r) {
+      if (Date.now() < freshHold && lastLiveId === freshOld) { renderChat([]); return; }
+      if (!r || !(r.same || r.messages)) return;
+      // A chat was just chosen: answers still on their way for the one left behind are not shown.
+      if (switching) { if (r.id !== switching.id && Date.now() < switching.until) return; switching = null; }
+      if (r.same && r.stamp !== msgStamp) return;
+      tail = r.tail || null; tailGot = Date.now();
+      if (!r.same) { chatId = r.id || ''; msgStamp = r.stamp || ''; lastMsgs = r.messages; }
+      if (pendingUsers.length) {
+        var seenU = lastMsgs.filter(function (m) { return m.role === 'user'; }).map(function (m) { return m.text; });
+        pendingUsers = pendingUsers.filter(function (p) { return seenU.indexOf(p.trim()) < 0; });
+      }
+      renderChat(lastMsgs);
+    }).catch(function (e) { if (window.console) console.error('console: messages', e); });
+  }
+  // The server answers this the moment the chat on screen changes, so a new step shows at once;
+  // the timed polls below remain as the fallback. An answer that comes straight back unchanged
+  // (a server that does not hold the request) is not asked again faster than once a second.
+  var waitStamp = '', waitBusy = false;
+  function waitLoop() {
+    if (waitBusy || document.hidden) return;
+    waitBusy = true; var t0 = Date.now();
+    api('/wait?since=' + encodeURIComponent(waitStamp), null, 25000).then(function (r) {
+      waitBusy = false;
+      if (!r || !r.stamp) { setTimeout(waitLoop, 5000); return; }
+      var moved = r.stamp !== waitStamp, first = !waitStamp; waitStamp = r.stamp;
+      if (moved && !first) { poll(); pollMessages(); }
+      setTimeout(waitLoop, moved || Date.now() - t0 > 1000 ? 120 : 1000);
+    }, function () { waitBusy = false; setTimeout(waitLoop, 5000); });
+  }
+  setInterval(pollMessages, 2500);
+  var lastPerm = null, permAnswered = 0;
+  function showPermission(p) {
+    lastPerm = p || null;
+    var slot = $('permslot'); if (!slot) return;
+    if (!p) { if (permOpen) { permOpen = false; slot.innerHTML = ''; } return; }
+    if (permAnswered && Date.now() - permAnswered < 8000) return;
+    permOpen = true;
+    slot.innerHTML = '<div class="permcard"><div class="pt"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>The assistant needs your OK</div>'
+      + '<div class="pr">' + esc2(p.reason || 'confirm this action') + '</div>'
+      + (p.command ? '<div class="pc">' + esc2(p.command) + '</div>' : '')
+      + '<div class="prow">' + (p.approve === false ? '' : '<button class="approve" id="permyes">Allow</button>') + '<button class="deny" id="permno">' + (p.approve === false ? 'Cancel it' : 'Don’t') + '</button></div></div>';
+    chatWrap.scrollTop = chatWrap.scrollHeight;
+    function answer(decision) {
+      haptic(); permAnswered = Date.now(); permOpen = false; slot.innerHTML = '';
+      api('/respond', { decision: decision }).then(function (r) {
+        if (r && r.ok) toast(decision === 'approve' ? 'Allowed' : 'Declined');
+        else if (r && r.error === 'no-prompt') toast('Nothing is waiting for an answer');
+        else { permAnswered = 0; toast(r && r.error === 'still-asking' ? 'It is still asking. Answer it in the terminal view' : 'Could not answer'); }
+        setTimeout(poll, 700);
+      }).catch(function () { permAnswered = 0; toast('Could not answer'); poll(); });
+    }
+    if ($('permyes')) $('permyes').onclick = function () { answer('approve'); };
+    $('permno').onclick = function () { answer('deny'); };
+  }
+
+  // ---- scroll-to-latest ----
+  var jump = $('jump');
+  chatWrap.addEventListener('scroll', function () {
+    var far = chatWrap.scrollHeight - chatWrap.scrollTop - chatWrap.clientHeight > 240;
+    jump.classList.toggle('show', far);
+  });
+  jump.onclick = function () { chatWrap.scrollTo({ top: chatWrap.scrollHeight, behavior: 'smooth' }); };
+
+  // ---- voice in ----
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var mic = $('mic');
+  if (!SR) { mic.style.display = 'none'; }
+  else {
+    var rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = 'en-US';
+    var base = '', listening = false;
+    rec.onresult = function (e) { var t = ''; for (var i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript;
+      msg.value = (base + ' ' + t).trim(); autosize(); };
+    rec.onend = function () { if (listening) { try { rec.start(); } catch (e) {} } };
+    mic.onclick = function () { haptic();
+      if (listening) { listening = false; mic.classList.remove('rec'); rec.stop(); msg.focus(); }
+      else { base = msg.value; listening = true; mic.classList.add('rec'); toast('Listening — tap again to stop'); try { rec.start(); } catch (e) {} }
+    };
+  }
+  // ---- voice out ----
+  var canSpeak = 'speechSynthesis' in window;
+  var speakOn = canSpeak && localStorage.getItem('con.speak') === '1';
+  var lastSpokenId = '';
+  if (!canSpeak) { $('speak').style.display = 'none'; }
+  function applySpeak() { $('speak').classList.toggle('active', speakOn); if (!speakOn && canSpeak) speechSynthesis.cancel(); }
+  function speakReply() {
+    if (!speakOn || !canSpeak) return;
+    api('/reply').then(function (r) {
+      if (!r || !r.text || !r.id || r.id === lastSpokenId) return;
+      lastSpokenId = r.id;
+      var u = new SpeechSynthesisUtterance(r.text); u.rate = 1.03; u.lang = 'en-US';
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    }).catch(function () {});
+  }
+  $('speak').onclick = function () { speakOn = !speakOn; localStorage.setItem('con.speak', speakOn ? '1' : ''); applySpeak();
+    if (speakOn) { toast('Reading replies aloud'); speakReply(); } else toast('Stopped reading aloud'); };
+  applySpeak();
+
+  // ---- photos / files ----
+  var fileInput = $('file');
+  $('photo').onclick = function () { fileInput.click(); };
+  fileInput.onchange = function () { upload(fileInput.files); fileInput.value = ''; };
+  var MAX_FILE = 25 * 1024 * 1024, uploading = false;
+  function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
+  function upload(files) {
+    if (!files || !files.length) return;
+    if (uploading) { toast('Still sending the last file — one moment'); return; }
+    files = Array.prototype.slice.call(files);
+    var big = files.filter(function (f) { return f.size > MAX_FILE; });
+    if (big.length) { toast(big[0].name + ' is ' + mb(big[0].size) + ' — the limit is 25 MB per file'); return; }
+    var total = files.reduce(function (a, f) { return a + f.size; }, 0);
+    if (total > 29 * 1048576) { toast('That batch is ' + mb(total) + ' — send under 29 MB at a time'); return; }
+    var fd = new FormData(); files.forEach(function (f) { fd.append('files', f, f.name || 'pasted.png'); });
+    var label = files.length > 1 ? files.length + ' files' : (files[0].name || 'file');
+    var t = $('toast'), xhr = new XMLHttpRequest();
+    function show(m) { t.textContent = m; t.classList.add('show'); clearTimeout(t._h); }
+    function done(m) { uploading = false; toast(m); }
+    uploading = true; show('Sending ' + label + '…');
+    xhr.open('POST', '{% url "studio-console-upload" %}');
+    xhr.setRequestHeader('X-CSRFToken', csrf);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = function (e) { if (e.lengthComputable) show('Sending ' + label + ' — ' + Math.round(e.loaded / e.total * 100) + '%'); };
+    xhr.onerror = function () { done('Upload failed: the connection dropped. Try again.'); };
+    xhr.ontimeout = function () { done('Upload timed out. Try a smaller file or a better connection.'); };
+    xhr.timeout = 300000;
+    xhr.onload = function () {
+      var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+      if (xhr.status === 413) return done('Too large for the server (limit 25 MB per file).');
+      if (xhr.status === 403 || xhr.status === 401) return done('Your sign-in expired. Reload the page and try again.');
+      if (!j) return done('Upload failed (server answered ' + xhr.status + ').');
+      if (!j.ok) return done(j.error || 'Upload failed');
+      uploading = false;
+      msg.value = (msg.value ? msg.value.replace(/\s*$/, ' ') : '') + 'I added ' + j.names.join(', ') + ' (in ' + j.host_dir + '). ';
+      autosize(); msg.focus(); toast('Added ' + label + ' — say what to do with it');
+    };
+    xhr.send(fd);
+  }
+  msg.addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.files) || [];
+    if (items.length) { e.preventDefault(); upload(items); }
+  });
+  var dz = $('drop'), depth = 0;
+  addEventListener('dragenter', function (e) { e.preventDefault(); if (++depth) dz.classList.add('on'); });
+  addEventListener('dragover', function (e) { e.preventDefault(); });
+  addEventListener('dragleave', function () { if (--depth <= 0) { depth = 0; dz.classList.remove('on'); } });
+  addEventListener('drop', function (e) { e.preventDefault(); depth = 0; dz.classList.remove('on');
+    if (e.dataTransfer && e.dataTransfer.files) upload(e.dataTransfer.files); });
+
+  // ---- status poll ----
+  var LABEL = { working:'working…', idle:'ready for you', 'needs-you':'waiting for your reply',
+    error:'needs attention', offline:'starting…', unreachable:'reconnecting…' };
+  function setDoing() { relayout(); }
+  var prevAct = '', act = { on: false, phrase: '', step: '', base: 0, at: 0 };
+  function fmtDur(t) { t = Math.max(0, Math.round(t)); var m = Math.floor(t / 60), x = t % 60;
+    return m ? (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm ' + (x < 10 ? '0' : '') + x + 's') : x + 's'; }
+  function paintAct() {
+    var ca = $('chatact'); if (!ca) return;
+    ca.classList.toggle('show', act.on);
+    if (!act.on) return;
+    $('chatactx').textContent = act.phrase || 'Working…';
+    $('chatacttm').textContent = act.at ? fmtDur(act.base + (Date.now() - act.at) / 1000) : '';
+    var quiet = (act.quiet || 0) + (act.quietAt ? (Date.now() - act.quietAt) / 1000 : 0);
+    var line = act.step ? act.step.replace(/^Bash · /, '$ ') : '';
+    if (quiet > 40) line = 'On a long step for ' + fmtDur(quiet) + ' (writing a large file or running a long command shows nothing until it finishes). It keeps going if you leave this page.';
+    else if (!line) line = 'It keeps going if you leave this page.';
+    if (act.waiting) line += ' ' + act.waiting + (act.waiting === 1 ? ' message is' : ' messages are') + ' waiting and will start when this finishes.';
+    $('chatactstep').textContent = line;
+  }
+  setInterval(function () { if (act.on) paintAct(); }, 1000);
+  document.addEventListener('click', function (e) {
+    if (!e.target || e.target.id !== 'bnAccept') return;
+    var b = e.target; b.disabled = true; b.textContent = 'Starting…';
+    api('/notice/accept', {}).then(function (r) {
+      b.disabled = false; b.textContent = 'I accept: start the session';
+      if (r && r.ok) { showNotice(false); toast('Session started'); } else { toast('The notice is no longer on screen'); }
+    }, function () { b.disabled = false; b.textContent = 'I accept: start the session'; toast('Could not reach the session'); });
+  });
+  function showNotice(on) {
+    var n = $('bypassNotice');
+    if (!n) return;
+    n.hidden = !on;
+  }
+  // The line to the server. A status that fails twice, or none for nine seconds, reads as
+  // "reconnecting"; the first one back repaints everything. Returning to the page after time away
+  // reads as "catching up" until then, with the last view left in place.
+  var link = { ok: 0, fails: 0, auth: false };
+  function linkDown(e) {
+    link.fails++;
+    if (e && e.auth) link.auth = true;
+    if (!link.auth && link.fails < 2 && Date.now() - link.ok < 9000) return;
+    $('dot').className = 'dot unreachable';
+    $('statetext').textContent = link.auth ? 'signed out · tap to sign in' : LABEL.unreachable;
+    document.querySelector('.brand .st').classList.toggle('tap', link.auth);
+    if (link.auth) forgetChats();
+    act.on = false; paintAct();
+  }
+  document.querySelector('.brand .st').onclick = function () { if (link.auth) location.reload(); };
+  function comeBack() {
+    if (Date.now() - link.ok > 8000 && !link.auth) { $('dot').className = 'dot catching'; $('statetext').textContent = 'catching up…'; }
+    poll(); pollMessages(); waitLoop();
+  }
+  function poll() {
+    api('/status' + (document.hidden ? '' : '?v=1')).then(function (s) {
+      link.ok = Date.now(); link.fails = 0;
+      if (link.auth) { link.auth = false; document.querySelector('.brand .st').classList.remove('tap'); }
+      // A chat was just chosen and the server has not turned to it yet: this is still the old one.
+      if (switching && s.live_id !== switching.id && Date.now() < switching.until) return;
+      idleStreak = s.activity === 'idle' || s.activity === 'error' ? idleStreak + 1 : 0;
+      if (!switching) setBrand(s.title || '');
+      document.title = (s.activity === 'working' ? '● ' : s.activity === 'needs-you' ? '◆ ' : '') + (brandName || 'Operator console');
+      var kp = s.keeper || { state: '', tries: 0 };
+      if (kp.state !== keeper.state || kp.tries !== keeper.tries) { keeper = kp; if (tail && tail.open) pollMessages(); }
+      if (idleStreak === 2 && tail && tail.open) pollMessages();
+      syncPush(!!s.push);
+      showNotice(s.notice === 'bypass');
+      if (outbox.length) flushOutbox(); else if ($('owed') && !$('owed').hidden) saveOutbox();
+      $('dot').className = 'dot ' + (s.activity || '');
+      $('statetext').textContent = LABEL[s.activity] || (s.site === 'ok' ? 'ready for you' : 'checking…');
+      setSendMode(s.activity === 'working');
+      if (s.live_id && s.live_id !== lastLiveId) {
+        var changed = !!lastLiveId; if (changed) { touchSeen(); idleStreak = 0; tail = null; } lastLiveId = s.live_id; arrive();
+        if (changed) { freshHold = 0; lastChatKey = ''; prevAct = ''; pollMessages(); }
+      } else arrive();
+      var bg = s.background || {};
+      var bb = $('bgbadge'), bn = (bg.working || 0) + (bg.needs_you || 0);
+      bb.textContent = bn ? String(bn) : ''; bb.classList.toggle('needs', !!bg.needs_you);
+      $('menu').setAttribute('aria-label', 'Chats' + (bg.needs_you ? ', another chat needs you' : (bg.working ? ', ' + bg.working + ' more working' : '')));
+      if (drawer.classList.contains('open')) refreshChats();
+      if (Array.isArray(s.queue)) { if (!hasQueue) { hasQueue = true; updateComposer(); } renderQueue(s.queue); }
+      act.on = s.activity === 'working';
+      if (act.on) {
+        act.phrase = s.phrase || ''; act.step = s.step || ''; act.quiet = s.quiet || 0; act.quietAt = Date.now();
+        act.waiting = Array.isArray(s.queue) ? s.queue.length : 0;
+        if (typeof s.elapsed === 'number') { act.base = s.elapsed; act.at = Date.now(); }
+        else if (!act.at) { act.base = 0; act.at = Date.now(); }
+      } else { act.at = 0; act.base = 0; act.phrase = ''; act.step = ''; }
+      paintAct();
+      if (s.activity !== 'needs-you') permAnswered = 0;
+      showPermission(s.activity === 'needs-you' ? (s.permission || { reason: 'confirm this action' }) : null);
+      if (s.build && lastBuild && s.build !== lastBuild) onNewBuild(s.build);
+      if (s.build) lastBuild = s.build;
+      if (prevAct === 'working' && s.activity !== 'working') { speakReply(); pollMessages();
+        if (s.activity === 'idle' && !document.hidden) { try { navigator.vibrate && navigator.vibrate([10, 70, 16]); } catch (e) {} } }
+      if (s.activity === 'working') pollMessages();
+      prevAct = s.activity;
+    }, linkDown);
+  }
+  setInterval(poll, 3500);
+
+  var lastBuild = '';
+
+  // ---- drawer ----
+  var drawer = $('drawer'), scrim = $('scrim');
+  function openDrawer(o) { drawer.classList.toggle('open', o); scrim.classList.toggle('open', o); if (o) refreshDrawer(); }
+  $('menu').onclick = function () { openDrawer(!drawer.classList.contains('open')); };
+  $('dclose').onclick = function () { openDrawer(false); };
+  scrim.onclick = function () { openDrawer(false); };
+  function esc(s) { return (s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
+  function ago(ts) { var s = Date.now()/1000 - ts; if (s<60) return 'just now'; if (s<3600) return Math.round(s/60)+'m ago';
+    if (s<86400) return Math.round(s/3600)+'h ago'; return Math.round(s/86400)+'d ago'; }
+  function refreshDrawer() { refreshChats(); }
+  var lastConvHtml = '';
+  // The chat shows at once from the view kept on this device, then is brought up to date.
+  function openChat(id, title, running) {
+    if (!id || id === lastLiveId && !switching) { openDrawer(false); return; }
+    pendingUsers = []; lastChatKey = ''; openGroups = {}; keepNow();
+    var k = keptChat(id);
+    function back() { switching = null; msgStamp = ''; lastChatKey = ''; poll(); pollMessages(); }
+    switching = { id: id, until: Date.now() + 8000 };
+    if (k) showKept(k); else { msgStamp = ''; lastMsgs = []; chatEl.innerHTML = '<div class="opening">Opening…</div>'; }
+    setBrand(k && k.title || title || '');
+    $('dot').className = 'dot catching'; $('statetext').textContent = 'opening…';
+    openDrawer(false);
+    api('/resume', { id: id }).then(function (r) {
+      if (r && r.ok) { toast(running ? 'Opened. The chat you left keeps running' : 'Bringing that chat back…'); poll(); pollMessages(); }
+      else { toast((r && r.error) || 'Could not open that chat'); back(); }
+    }).catch(function () { toast('Could not open that chat'); back(); });
+  }
+  // ---- notifications on this device (Web Push; the menu's "Notify me") ----
+  // A tap on a notification opens the chat it is about: here if the console is already open,
+  // else through the #chat= part of the address the service worker opens.
+  var pushOK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window, pushOn = false, pushBusy = false;
+  function keyBytes(k) { var b = atob(k.replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function paintPush() { $('pushrow').hidden = !pushOK; $('pushrow').setAttribute('aria-checked', String(pushOn)); }
+  function mySub() { return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription().then(function (sub) { return { reg: reg, sub: sub }; }); }); }
+  // This browser is subscribed but the server has no record of it (its state was reset): hand it over again.
+  var pushSynced = false;
+  function syncPush(serverHas) {
+    if (!pushOK || pushSynced) return; pushSynced = true;
+    mySub().then(function (m) { pushOn = !!m.sub; paintPush();
+      if (m.sub && !serverHas) api('/push/subscribe', { subscription: m.sub.toJSON(), quiet: true }); }).catch(function () {});
+  }
+  if (pushOK) $('pushrow').onclick = function () {
+    if (pushBusy) return; pushBusy = true; haptic();
+    function done(m) { pushBusy = false; paintPush(); if (m) toast(m); }
+    mySub().then(function (m) {
+      if (m.sub) return m.sub.unsubscribe().then(function () { pushOn = false; return api('/push/unsubscribe', { endpoint: m.sub.endpoint }); }).then(function () { done('Notifications off on this device'); });
+      return Notification.requestPermission().then(function (p) {
+        if (p !== 'granted') { done('Notifications are blocked for this site in the browser’s settings'); return; }
+        return api('/push/key').then(function (k) { return m.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(k.key) }); })
+          .then(function (sub) { return api('/push/subscribe', { subscription: sub.toJSON() }); })
+          .then(function (r) { pushOn = !!(r && r.ok); done(pushOn ? 'On. A test notification is on its way' : 'Could not turn notifications on'); });
+      });
+    }).catch(function () { done('Could not turn notifications on'); });
+  };
+  if (pushOK) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.console === 'open' && e.data.chat) openChat(e.data.chat, '', true); });
+  function refreshChats() {
+    api('/conversations').then(function (r) {
+      var html = (r.conversations || []).map(function (c) {
+        var badge = (c.activity === 'working' || c.activity === 'needs-you')
+          ? '<span class="badge ' + c.activity + '">' + (c.activity === 'working' ? 'working' : 'needs you') + '</span>' : '';
+        if (!badge && c.unfinished) badge = '<span class="badge cut">unfinished</span>';
+        if (!badge && c.updated) badge = '<span class="when">' + ago(c.updated) + '</span>';
+        return '<button class="conv' + (c.live ? ' live' : '') + '" data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '"' + (c.running ? ' data-running="1"' : '') + '>'
+          + '<div class="row1"><span class="t">' + esc(c.title) + '</span>' + badge + '</div>'
+          + '<div class="p">' + esc(c.preview || (c.live ? 'current chat' : '')) + '</div></button>';
+      }).join('') || '<div class="deploy">No conversations yet.</div>';
+      if (html === lastConvHtml) return;
+      lastConvHtml = html; $('convlist').innerHTML = html;
+      Array.prototype.forEach.call(document.querySelectorAll('.conv'), function (el) {
+        el.onclick = function () {
+          if (el.classList.contains('live')) { openDrawer(false); return; }
+          haptic(); openChat(el.dataset.id, el.dataset.title, !!el.dataset.running);
+        };
+      });
+    });
+  }
+
+  // A new chat starts at once, with no confirmation: the current one stays saved in Chats. The view
+  // empties immediately and ignores the old conversation until the server reports the new one's id.
+  function freshChat() {
+    if (Date.now() < freshHold) return;
+    haptic(); freshOld = lastLiveId; freshHold = Date.now() + 15000;
+    pendingUsers = []; lastChatKey = ''; openGroups = {}; renderChat([]); openDrawer(false);
+    api('/new', {}).then(function () { toast('New chat. The last one keeps running in Chats'); poll(); })
+      .catch(function () { freshHold = 0; toast('Could not start a new chat'); });
+  }
+  $('newconv').onclick = freshChat;
+  $('newbtn').onclick = freshChat;
+
+  // ---- view toggle + drawer footer ----
+  var showTerm = localStorage.getItem('con.term') === 'on';
+  function applyView() { $('stage').classList.toggle('showterm', showTerm); $('raw').setAttribute('aria-checked', String(showTerm));
+    document.body.classList.toggle('termon', showTerm); relayout(); }
+  applyView();
+  $('raw').onclick = function () { showTerm = !showTerm; localStorage.setItem('con.term', showTerm ? 'on' : ''); applyView();
+    if (showTerm) { try { fit.fit(); sendResize(); } catch (e) {} } };
+  function setFS(n) { FS = Math.max(9, Math.min(22, n)); term.options.fontSize = FS; localStorage.setItem('con.fs', FS); relayout(); }
+  $('bigger').onclick = function () { setFS(FS + 1); };
+  $('smaller').onclick = function () { setFS(FS - 1); };
+  $('reconnect').onclick = function () { manualClose = true; if (ws) ws.close(); retry = 0; connect(); openDrawer(false); };
+  $('files').onclick = function () { window.open('/studio/console/files/', '_blank', 'noopener'); };
+  $('secondstep').onclick = function () { window.open('/studio/console/second-step/', '_blank', 'noopener'); };
+  $('whatcan').onclick = function () { openDrawer(false); setWelcome(true); };
+  // ---- staying current after a publish ----
+  // The site page beside the panel swaps in the new build itself (studio/dock.js); tell it at once
+  // rather than waiting for its own check. The console reloads only if its own template changed,
+  // keeping the draft, and never while someone is typing, pasting or dictating.
+  var CONSOLE_VERSION = '{{ console_version }}', typedAt = 0;
+  msg.addEventListener('input', function () { typedAt = Date.now(); });
+  function onNewBuild(build) {
+    if (EMBED) { try { parent.postMessage({ studio: 'build', build: build }, location.origin); } catch (e) {} }
+    fetch('/studio/console/version', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (j && j.version && CONSOLE_VERSION && j.version !== CONSOLE_VERSION) reloadConsole(); })
+      .catch(function () {});
+  }
+  // The studio's own update waits until it is out of sight: the panel closed (the page tells it) or
+  // the tab in the background. Nobody watches it reload, and the draft is kept either way.
+  var panelOpen = true, updatePending = false;
+  window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin || !e.data || e.data.studio !== 'panel') return;
+    panelOpen = !!e.data.open;
+    if (!panelOpen && updatePending) reloadConsole();
+  });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && updatePending) reloadConsole(); });
+  function reloadConsole() {
+    updatePending = true;
+    var seen = !document.hidden && (!EMBED || panelOpen);
+    var busy = Date.now() - typedAt < 5000 || $('pasteSheet').classList.contains('open')
+      || (typeof listening !== 'undefined' && listening);
+    if (seen || busy) return;
+    try {
+      sessionStorage.setItem('con.draft', msg.value);
+      sessionStorage.setItem('con.draftFocus', '');
+    } catch (e) {}
+    location.reload();
+  }
+  (function restoreDraft() {
+    try {
+      var d = sessionStorage.getItem('con.draft'), f = sessionStorage.getItem('con.draftFocus');
+      sessionStorage.removeItem('con.draft'); sessionStorage.removeItem('con.draftFocus');
+      if (d && !msg.value) { msg.value = d; autosize(); }
+      if (d !== null) { toast('Console updated'); if (f) msg.focus(); }
+    } catch (e) {}
+  })();
+  $('fullbtn').onclick = function () { window.open('/studio/console/', '_blank', 'noopener'); };
+  function closeDock() { try { parent.postMessage({ studio: 'close' }, location.origin); } catch (e) {} }
+  $('closebtn').onclick = closeDock;
+  if (document.documentElement.classList.contains('embed')) {
+    document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; if (drawer.classList.contains('open')) openDrawer(false); else closeDock(); });
+  }
+  $('pasteSend').onclick = function () { var v = $('pasteBox').value; if (v) { msg.value += v; autosize(); } $('pasteBox').value = ''; $('pasteSheet').classList.remove('open'); msg.focus(); };
+  $('pasteCancel').onclick = function () { $('pasteSheet').classList.remove('open'); };
+
+  // go
+  var kept = keptChat();
+  if (kept) { showKept(kept); $('dot').className = 'dot catching'; $('statetext').textContent = 'catching up…'; }
+  connect(); poll(); pollMessages(); waitLoop(); autosize(); paintPush();
+  var want = /[#&]chat=([0-9a-fA-F-]{6,40})/.exec(location.hash || '');
+  if (want) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} setTimeout(function () { openChat(want[1], '', true); }, 600); }
+  setTimeout(function () { if (innerWidth > 640) msg.focus(); }, 300);
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('{% url "studio-console-sw" %}').catch(function () {}); }
+})();
+</script>
+</body>
+</html>

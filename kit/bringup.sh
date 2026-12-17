@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# Stand up the operator agent's host services on the dokku box. Idempotent; run as root from a
+# root-owned directory holding the files in kit/ (tools/ship-console.sh kit does exactly that).
+#
+#   tmux (own unit) <- termd (browser bridge, :TERM_PORT)    console_api (control plane, :API_PORT)
+#   nginx /console-ws/ + /console-api/ on the console's host, gated by the ops app's auth_request
+#   (the operator account only) and an Origin check.
+#
+# The agent account has passwordless sudo and docker: it is the operator's hands on this box and,
+# through its SSH key, on other hosts. Nothing but the operator's sign-in reaches it.
+#
+# Settings come from /etc/opsbox/opsbox.env (see install/opsbox.env.example). The agent's permission
+# mode is OPSBOX_CLAUDE_FLAGS there. Running with no permission checks at all
+# (--dangerously-skip-permissions) makes the CLI show a one-time warning that the operator accepts
+# responsibility for; that acceptance is the operator's own to give, in the console.
+# Whatever the mode, what the agent does is written to a log it cannot rewrite (docs/ADR/0010).
+set -euo pipefail
+cd "$(dirname "$0")"
+CONF=/etc/opsbox/opsbox.env
+[ -r "$CONF" ] || { echo "FATAL: $CONF is missing (install/ writes it; see install/opsbox.env.example)" >&2; exit 1; }
+# shellcheck disable=SC1090
+. "$CONF"
+: "${OPSBOX_DOMAIN:?set OPSBOX_DOMAIN in $CONF}"
+U="${OPSBOX_AGENT_USER:-opsagent}"
+APP="${OPSBOX_OPS_APP:-ops}"
+HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"
+OPERATOR="${OPSBOX_OPERATOR:-operator}"
+MODEL="${OPSBOX_MODEL:-claude-fable-5-2}"
+EFFORT="${OPSBOX_EFFORT:-high}"
+FLAGS="${OPS_CLAUDE_FLAGS:-${OPSBOX_CLAUDE_FLAGS:---permission-mode auto}}"
+TERM_PORT="${OPSBOX_TERM_PORT:-7795}"
+API_PORT="${OPSBOX_API_PORT:-7796}"
+MAX_LIVE="${OPSBOX_MAX_LIVE:-8}"
+MEMORY_MAX="${OPSBOX_MEMORY_MAX:-}"
+RESTRICTED="${OPSBOX_RESTRICTED_USERS:-}"
+H=/home/$U
+WORK=$H/work
+CTRL=$H/claude-control
+STORAGE=/var/lib/dokku/data/storage/$APP
+ORIGIN_RE="^https://$(printf '%s' "$HOST" | sed 's/\./\\./g')\$"
+[ "$API_PORT" -gt "$TERM_PORT" ] || { echo "FATAL: OPSBOX_API_PORT must be above OPSBOX_TERM_PORT" >&2; exit 1; }
+
+for f in *.sh *.py; do sed -i 's/\r$//' "$f"; done
+
+echo "==> packages"
+need=()
+for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync e2fsprogs; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
+if [ "${#need[@]}" -gt 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${need[@]}" >/dev/null; fi
+CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$(command -v claude || true)}"
+[ -x "$CLAUDE_BIN" ] || { echo "FATAL: the claude CLI is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
+echo "   claude: $CLAUDE_BIN ($("$CLAUDE_BIN" --version 2>/dev/null || echo '?'))"
+
+echo "==> agent account $U (sudo without a password, docker)"
+id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash "$U"
+usermod -aG docker "$U"
+getent group gitops >/dev/null && usermod -aG gitops "$U"
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$U" > "/etc/sudoers.d/$U"
+chmod 440 "/etc/sudoers.d/$U"
+visudo -cf "/etc/sudoers.d/$U" >/dev/null
+chmod 750 "$H"
+install -d -o "$U" -g "$U" -m 755 "$WORK"
+install -d -o "$U" -g "$U" -m 700 "$H/.ssh"
+[ -s "$H/.ssh/id_ed25519" ] || sudo -u "$U" ssh-keygen -q -t ed25519 -N "" -C "$U@$(hostname)" -f "$H/.ssh/id_ed25519"
+sudo -u "$U" -H git config --global user.name >/dev/null 2>&1 || sudo -u "$U" -H git config --global user.name "$U"
+sudo -u "$U" -H git config --global user.email >/dev/null 2>&1 || sudo -u "$U" -H git config --global user.email "$U@$(hostname)"
+# Uploads are written by the app's container and read by the agent; the outbox is the reverse.
+install -d -o root -g root -m 755 "$STORAGE/media" "$STORAGE/media/uploads"
+install -d -o "$U" -g "$U" -m 755 "$STORAGE/media/outbox"
+setfacl -m "u:$U:rx" "$STORAGE/media/uploads" 2>/dev/null || true
+
+echo "==> control plane, bridge, launcher"
+install -d -o root -g root -m 755 "$CTRL"
+install -d -o "$U" -g "$U" -m 755 "$CTRL/live" "$CTRL/owners"
+# The tmux backbone holds every live conversation (its ExecStop kills the tmux server), so it is only
+# restarted when its own script or unit changes; the other services restart freely.
+# Its memory limits are left out of that comparison: systemd applies a change to them to the running
+# unit on daemon-reload, so they can be corrected without ending anyone's conversation.
+backbone_sig() { { cat "$CTRL/tmux-backbone.sh" || true; grep -vE '^(#|Memory[A-Za-z]*=|OOMPolicy=|$)' /etc/systemd/system/opsbox-tmux.service || true; } 2>/dev/null | sha256sum; }
+BACKBONE_BEFORE=$(backbone_sig)
+for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
+# What every chat ships with and works in: `ship <app>` and `chatwork <repo>` (see each file's head).
+install -o root -g root -m 755 ship.sh /usr/local/bin/ship
+install -o root -g root -m 755 chatwork.sh /usr/local/bin/chatwork
+# A kit installed by tools/ship-console.sh carries the box commands and the app template beside it,
+# so a change to them goes live the same way as a change to the kit.
+if [ -d ../bin ]; then
+  for f in ../bin/opsbox-*; do install -o root -g root -m 755 "$f" "/usr/local/bin/$(basename "$f")"; done
+  install -d -o root -g root -m 755 /usr/local/share/opsbox /var/lib/opsbox /var/lib/opsbox/blessed /var/lib/opsbox/canary
+  if [ -d ../template ]; then rm -rf /usr/local/share/opsbox/template; cp -r ../template /usr/local/share/opsbox/template; fi
+  if [ -s ../VERSION ]; then install -o root -g root -m 644 ../VERSION /usr/local/share/opsbox/VERSION; fi
+fi
+
+echo "==> the action log: the agent adds to it and cannot rewrite it"
+LOGDIR=/var/log/opsbox
+ALOG=$LOGDIR/actions.jsonl
+install -d -o root -g root -m 755 "$LOGDIR"
+[ -e "$ALOG" ] || : > "$ALOG"
+chattr -a "$ALOG" 2>/dev/null || true
+chown root:"$U" "$ALOG" && chmod 664 "$ALOG"
+if chattr +a "$ALOG" 2>/dev/null && lsattr "$ALOG" | cut -d' ' -f1 | grep -q a; then
+  APPEND_ONLY=1
+else
+  # Some filesystems (and some containers) have no append-only flag. The log is still written;
+  # only the copy off the box then stands between the agent and a rewritten record.
+  APPEND_ONLY=0; echo "   WARN: this filesystem has no append-only flag: the log on the box can be rewritten by the agent"
+fi
+# The copy off the box: --append only ever adds what is new, so the copy is never shortened by
+# what is on the box. Off until OPSBOX_ACTION_LOG_COPY names a folder on another disk or a share.
+cat > /etc/systemd/system/opsbox-log-offbox.service <<UNIT
+[Unit]
+Description=Operator console: copy the agent's action log off the box
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c '. $CONF; d="\$\${OPSBOX_ACTION_LOG_COPY:-}"; [ -n "\$\$d" ] || exit 0; [ "\$\$(stat -c %%d "\$\$(dirname "\$\$d")" 2>/dev/null)" != "\$\$(stat -c %%d /)" ] || exit 0; install -d -m 700 "\$\$d" && rsync -a --append --chmod=D700,F600 $LOGDIR/ "\$\$d/"'
+UNIT
+cat > /etc/systemd/system/opsbox-log-offbox.timer <<UNIT
+[Unit]
+Description=Operator console: copy the agent's action log off the box every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+echo "==> agent settings and brief"
+install -d -o "$U" -g "$U" -m 700 "$H/.claude"
+[ -s "$H/.claude/settings.json" ] || { printf '{\n  "tui": "default"\n}\n' > "$H/.claude/settings.json"; chown "$U:$U" "$H/.claude/settings.json"; }
+# The log hook is added beside whatever hooks are already there. It prints nothing and exits 0,
+# so it decides nothing (docs/ADR/0010).
+sudo -u "$U" -H python3 - "$CTRL/tool-log.py" <<'PY'
+import json, os, sys
+hook = sys.argv[1]
+p = os.path.expanduser("~/.claude/settings.json")
+try:
+    d = json.load(open(p))
+except (OSError, ValueError):
+    d = {}
+pre = [g for g in d.setdefault("hooks", {}).get("PreToolUse", [])
+       if not any(h.get("command", "").endswith("tool-log.py") for h in g.get("hooks", []))]
+pre.append({"matcher": "*", "hooks": [{"type": "command", "command": hook, "timeout": 10}]})
+d["hooks"]["PreToolUse"] = pre
+tmp = p + ".bringup"
+json.dump(d, open(tmp, "w"), indent=2)
+os.replace(tmp, p)
+PY
+# A new account's first `claude` asks for a colour theme, shows its security notes and asks whether to
+# trust the folder. Those screens take the place of the input box, so the first message typed in the
+# console would land in them. They are answered here for the agent's own work folder; what they say
+# is in docs/HUMAN-STEPS.md for the operator to read. The notice for running with no permission
+# checks is NOT answered here: that one is the operator's own to accept, in the console.
+sudo -u "$U" -H python3 - "$WORK" "$("$CLAUDE_BIN" --version 2>/dev/null | awk '{print $1}')" <<'PY'
+import json, os, sys
+work, version = sys.argv[1], sys.argv[2]
+p = os.path.expanduser("~/.claude.json")
+try:
+    d = json.load(open(p))
+except (OSError, ValueError):
+    d = {}
+d.setdefault("hasCompletedOnboarding", True)
+d.setdefault("lastOnboardingVersion", version or "0")
+d.setdefault("projects", {}).setdefault(work, {})["hasTrustDialogAccepted"] = True
+tmp = p + ".bringup"
+with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    json.dump(d, f, indent=2)
+os.replace(tmp, p)
+s = os.path.expanduser("~/.claude/settings.json")
+try:
+    c = json.load(open(s))
+except (OSError, ValueError):
+    c = {}
+c.setdefault("theme", "dark")
+json.dump(c, open(s + ".bringup", "w"), indent=2)
+os.replace(s + ".bringup", s)
+PY
+# Git hooks for the checkouts under the work folder only (not the repositories in /srv/git, whose own
+# hooks must keep running): a commit that would take another chat's edits is refused.
+install -d -o root -g root -m 755 "$CTRL/githooks"
+for h in pre-commit prepare-commit-msg commit-msg post-commit pre-push pre-rebase post-checkout post-merge post-rewrite; do
+  ln -sfn "$CTRL/git-hook.sh" "$CTRL/githooks/$h"
+done
+printf '[core]\n\thooksPath = %s/githooks\n' "$CTRL" > "$CTRL/gitconfig-work"
+chmod 644 "$CTRL/gitconfig-work"
+sudo -u "$U" -H git config --global "includeIf.gitdir:$WORK/.path" "$CTRL/gitconfig-work"
+# The brief is replaced by every kit install. What the agent learns about this box goes in BOX.md,
+# which the brief imports and which is written once and never overwritten.
+sed -e "s|@@DOMAIN@@|$OPSBOX_DOMAIN|g" -e "s|@@OPS_HOST@@|$HOST|g" -e "s|@@OPS_APP@@|$APP|g" \
+    -e "s|@@AGENT_USER@@|$U|g" -e "s|@@OPERATOR@@|$OPERATOR|g" -e "s|@@HOSTNAME@@|$(hostname)|g" \
+    -e "s|@@MODEL@@|$MODEL|g" operator-CLAUDE.md.tmpl > "$WORK/CLAUDE.md.new"
+if grep -q '@@[A-Z_]*@@' "$WORK/CLAUDE.md.new"; then echo "FATAL: the brief has an unfilled placeholder" >&2; rm -f "$WORK/CLAUDE.md.new"; exit 1; fi
+install -o "$U" -g "$U" -m 644 "$WORK/CLAUDE.md.new" "$WORK/CLAUDE.md" && rm -f "$WORK/CLAUDE.md.new"
+[ -e "$WORK/BOX.md" ] || install -o "$U" -g "$U" -m 644 BOX.md.starter "$WORK/BOX.md"
+install -d -o root -g root -m 755 /etc/opsbox
+grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' /etc/opsbox/claude.env \
+  || echo "   WARN: no token in /etc/opsbox/claude.env yet (install/30-agent.sh token; docs/HUMAN-STEPS.md step 3)"
+
+echo "==> systemd units"
+pin=""
+if [ "${OPSBOX_PIN_MODELS:-1}" = 1 ]; then
+  pin="Environment=ANTHROPIC_SMALL_FAST_MODEL=$MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL=$MODEL
+Environment=ANTHROPIC_DEFAULT_SONNET_MODEL=$MODEL ANTHROPIC_DEFAULT_OPUS_MODEL=$MODEL
+Environment=CLAUDE_CODE_SUBAGENT_MODEL=$MODEL"
+fi
+common="User=$U
+WorkingDirectory=$WORK
+Environment=HOME=$H
+Environment=TERM_TMUX_SOCKET=ops TERM_TMUX_SESSION=ops
+Environment=TERM_CWD=$WORK
+Environment=\"TERM_PRIMARY_CMD=/usr/bin/tail -f /dev/null\"
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+EnvironmentFile=-/etc/opsbox/claude.env
+Environment=TERM_CMD=$CTRL/claude-launch.sh
+Environment=CLAUDE_BIN=$CLAUDE_BIN
+Environment=CC_MODEL=$MODEL CC_EFFORT=$EFFORT
+Environment=\"CC_ADD_DIRS=$STORAGE/media/uploads $STORAGE/media/outbox\"
+$pin
+Environment=\"CC_CLAUDE_FLAGS=$FLAGS\"
+Restart=always
+RestartSec=3"
+# Every chat and every command the agents run lives in the tmux unit. OPSBOX_MEMORY_MAX is the room
+# they all share. If the kernel has to kill something, it takes that one process and the rest carry
+# on (OOMPolicy=continue); the default would stop the unit, and with it every conversation.
+cat > /etc/systemd/system/opsbox-tmux.service <<UNIT
+[Unit]
+Description=Operator console: tmux backbone (holds every live conversation)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+${MEMORY_MAX:+MemoryMax=$MEMORY_MAX}
+${MEMORY_MAX:+MemorySwapMax=0}
+OOMPolicy=continue
+$common
+ExecStart=/bin/bash $CTRL/tmux-backbone.sh
+ExecStop=/usr/bin/tmux -L ops kill-server
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/opsbox-termd.service <<UNIT
+[Unit]
+Description=Operator console: browser <-> tmux bridge
+After=network-online.target opsbox-tmux.service
+
+[Service]
+Type=simple
+$common
+Environment=TERM_PORT=$TERM_PORT
+ExecStart=/usr/bin/python3 $CTRL/term_server.py
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/opsbox-api.service <<UNIT
+[Unit]
+Description=Operator console: control plane
+After=network-online.target opsbox-tmux.service
+
+[Service]
+Type=simple
+$common
+Environment=API_PORT=$API_PORT
+Environment=HEALTH_HOST=$HOST APP_SLUG=$APP CONSOLE_MAX_LIVE=$MAX_LIVE
+ExecStart=/usr/bin/python3 $CTRL/console_api.py
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# The console ports listen on loopback with no login of their own; nginx reaches them only after the
+# ops app confirms the operator's session. The rule lets in root, nginx and the agent and refuses
+# every other account on the box, including ones added later (console-firewall.sh).
+cat > /etc/systemd/system/opsbox-firewall.service <<UNIT
+[Unit]
+Description=Operator console: only nginx and the agent reach its ports
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable -q --now opsbox-firewall.service
+systemctl restart opsbox-firewall.service
+systemctl enable -q --now opsbox-log-offbox.timer
+systemctl enable -q opsbox-tmux.service opsbox-termd.service opsbox-api.service
+if [ "$(backbone_sig)" != "$BACKBONE_BEFORE" ] \
+   || ! systemctl is-active -q opsbox-tmux.service; then
+  systemctl restart opsbox-tmux.service; echo "   tmux backbone restarted (it changed): live conversations ended"
+else
+  echo "   tmux backbone unchanged: live conversations kept"
+fi
+sleep 2
+systemctl restart opsbox-termd.service opsbox-api.service
+sleep 2
+for s in opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
+
+if dokku apps:exists "$APP" >/dev/null 2>&1; then
+  echo "==> upload size: nginx must pass what the console accepts (25 MB per file)"
+  dokku nginx:set "$APP" client-max-body-size 30m >/dev/null && dokku proxy:build-config "$APP" >/dev/null || echo "   (could not set the upload size)" >&2
+
+  echo "==> nginx routes (gated by the ops app, Origin-checked)"
+  install -d -o dokku -g dokku "/home/dokku/$APP/nginx.conf.d"
+  cat > "/home/dokku/$APP/nginx.conf.d/console.conf" <<NGINX
+location /console-ws/ {
+    auth_request /_console_auth;
+    auth_request_set \$console_user \$upstream_http_x_console_user;
+    if (\$http_origin !~* "$ORIGIN_RE") { return 403; }
+    proxy_pass http://127.0.0.1:$TERM_PORT/;
+    proxy_set_header X-Console-User \$console_user;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host \$host;
+    proxy_read_timeout 86400s;
+    proxy_send_timeout 86400s;
+    proxy_buffering off;
+}
+
+location /console-api/ {
+    auth_request /_console_auth;
+    auth_request_set \$console_user \$upstream_http_x_console_user;
+    set \$bad_origin 0;
+    if (\$http_origin != "") { set \$bad_origin 1; }
+    if (\$http_origin ~* "$ORIGIN_RE") { set \$bad_origin 0; }
+    if (\$bad_origin) { return 403; }
+    proxy_pass http://127.0.0.1:$API_PORT/;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Console-User \$console_user;
+    proxy_read_timeout 30s;
+}
+
+location = /_console_auth {
+    internal;
+    proxy_pass http://$APP-5000/studio/console/auth;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host \$host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Cookie \$http_cookie;
+}
+NGINX
+  chown dokku:dokku "/home/dokku/$APP/nginx.conf.d/console.conf"
+  if nginx -t >/dev/null 2>&1; then systemctl reload nginx && echo "   nginx reloaded"
+  else echo "FATAL: nginx rejected the config" >&2; nginx -t; exit 1; fi
+else
+  echo "==> the dokku app '$APP' does not exist yet: nginx routes skipped (install/40-console.sh creates it and runs this again)"
+fi
+
+echo "==> checks"
+curl -s -o /dev/null -w "   termd /healthz: %{http_code}\n" "http://127.0.0.1:$TERM_PORT/healthz" || true
+# nginx must still get through, or the page loses the console; if it does not, the rule is taken
+# out again so the operator is not locked out, and the install fails loudly.
+if id www-data >/dev/null 2>&1 && ! sudo -u www-data curl -s -m 3 -o /dev/null "http://127.0.0.1:$TERM_PORT/healthz"; then
+  iptables -D OUTPUT -o lo -p tcp -m multiport --dports "$TERM_PORT:$API_PORT" -j OPSBOX || true
+  echo "FATAL: nginx's account could not reach the console with the new rule; the rule was removed" >&2; exit 1
+fi
+others=0
+for a in $(getent passwd | awk -F: '$3 >= 1000 && $3 < 65000 {print $1}') nobody dokku $RESTRICTED; do
+  [ "$a" = "$U" ] && continue
+  id "$a" >/dev/null 2>&1 || continue
+  others=$((others + 1))
+  for port in $TERM_PORT $API_PORT; do
+    if sudo -u "$a" curl -s -m 3 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
+      echo "FATAL: the $a account can reach operator console port $port" >&2; exit 1
+    fi
+  done
+done
+echo "   nginx reaches ports $TERM_PORT-$API_PORT; $others other accounts on the box cannot"
+printf '{"at": "bring-up check"}\n' | sudo -u "$U" tee -a "$ALOG" >/dev/null || { echo "FATAL: the agent cannot add to $ALOG" >&2; exit 1; }
+if [ "$APPEND_ONLY" = 1 ]; then
+  if sudo -u "$U" sh -c ": > $ALOG" 2>/dev/null; then echo "FATAL: the agent can empty $ALOG" >&2; exit 1; fi
+  echo "   the agent can add to the action log and cannot empty it"
+fi
+sudo -u "$U" sudo -n true && echo "   $U has passwordless sudo"
+if dokku apps:exists "$APP" >/dev/null 2>&1; then
+  curl -s -o /dev/null -w "   /console-api/status without a session: %{http_code} (want 403)\n" -H "Host: $HOST" -H "X-Forwarded-Proto: https" http://127.0.0.1/console-api/status || true
+fi
+echo "   agent SSH public key (authorize it on other hosts and on your git host as needed):"
+echo "   $(cat "$H/.ssh/id_ed25519.pub")"
+pwd > "$CTRL/kit.dir"
+echo "==> operator console bring-up complete"

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# opsbox-shot <url> [--phone|--tablet|--desktop] [--full] [--out FILE]: a screenshot of a page in a
+# real browser, so the agent can look at what it shipped (open the PNG with the Read tool). The
+# default is a phone, 390x844. A URL under this box's domain is asked of nginx here directly, so it
+# works before the tunnel does. The first run pulls a browser image (about 2 GB).
+set -euo pipefail
+url="" size=phone full=0 out=""
+usage() { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --phone|--tablet|--desktop) size=${1#--} ;; --full) full=1 ;; --out) out=$2; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+[ -n "$url" ] || { usage; exit 2; }
+case "$url" in http://*|https://*) ;; *) url="https://$url" ;; esac
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env 2>/dev/null || true
+D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
+img=opsbox-pagecheck:1.49.0
+D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')
+if [ -z "$out" ]; then
+  # Inside the agent's work folder, so looking at the picture needs no permission to read elsewhere.
+  dir="${SHOT_DIR:-${OPSBOX_WORK:-$HOME/work}/.shots}"
+  out="$dir/$(printf '%s' "$url" | sed -E 's#^https?://##; s#[^A-Za-z0-9]+#-#g; s#-$##')-$size.png"
+fi
+mkdir -p "$(dirname "$out")"
+outdir=$(cd "$(dirname "$out")" && pwd)
+tmpname=".shot-$$.png"
+local_host=""
+case "$host" in *".${OPSBOX_DOMAIN:-_none_}") local_host=$host ;; esac
+D run --rm --network host -e URL="$url" -e SIZE="$size" -e FULL="$full" -e LOCAL_HOST="$local_host" \
+  -e OUT="/out/$tmpname" -e OWNER="$(id -u):$(id -g)" -v "$outdir:/out" "$img" python -c '
+import os
+from playwright.sync_api import sync_playwright
+S = {"phone": (390, 844, 2, True), "tablet": (820, 1180, 2, True), "desktop": (1440, 900, 1, False)}[os.environ["SIZE"]]
+local = os.environ["LOCAL_HOST"]
+url = os.environ["URL"]
+args = []
+if local:
+    # Ask nginx on this box, the same server the tunnel hands requests to.
+    args = ["--host-resolver-rules=MAP %s 127.0.0.1" % local]
+    url = url.replace("https://", "http://", 1)
+with sync_playwright() as p:
+    b = p.chromium.launch(args=args)
+    c = b.new_context(viewport={"width": S[0], "height": S[1]}, device_scale_factor=S[2], is_mobile=S[3], has_touch=S[3],
+                      extra_http_headers={"X-Forwarded-Proto": "https"} if local else {})
+    pg = c.new_page()
+    pg.goto(url, wait_until="networkidle", timeout=45000)
+    pg.wait_for_timeout(400)
+    pg.screenshot(path=os.environ["OUT"], full_page=os.environ["FULL"] == "1")
+    b.close()
+uid, gid = os.environ["OWNER"].split(":")
+os.chown(os.environ["OUT"], int(uid), int(gid))
+'
+mv "$outdir/$tmpname" "$out"
+echo "$out"

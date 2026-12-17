@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# opsbox-canary: for every app shipped with opsbox-app-deploy (a record in /var/lib/opsbox/blessed:
+# "<sha> <url>"), check that the live page still serves build-<sha>. Runs from cron every 15 minutes,
+# outside any agent: an agent can claim anything, this only believes the page. A mismatch or an
+# unreachable page is written to /var/lib/opsbox/canary/<app>.last and, when /etc/opsbox/ntfy.env is
+# set, sent as a notification (at most one per app every 6 hours).
+#   opsbox-canary          check everything (quiet)
+#   opsbox-canary status   print the last result for each app
+set -u
+BLESSED=/var/lib/opsbox/blessed
+STATE=/var/lib/opsbox/canary
+if [ "${1:-}" = status ]; then
+  for f in "$STATE"/*.last; do [ -f "$f" ] && printf '%s: %s\n' "$(basename "$f" .last)" "$(cut -d' ' -f2- "$f")"; done
+  exit 0
+fi
+# shellcheck disable=SC1091
+[ -f /etc/opsbox/opsbox.env ] && . /etc/opsbox/opsbox.env
+# shellcheck disable=SC1091
+[ -f /etc/opsbox/ntfy.env ] && . /etc/opsbox/ntfy.env
+mkdir -p "$STATE"
+now=$(date +%s)
+for f in "$BLESSED"/*; do
+  [ -f "$f" ] || continue
+  app=$(basename "$f")
+  read -r sha url < "$f" || continue
+  { [ -n "$sha" ] && [ -n "$url" ]; } || continue
+  flag="/var/lib/opsbox/canary/${app:?}.alerted"
+  # Until the tunnel is proven the public address answers nothing, so the page is asked of nginx on
+  # this box, the server the tunnel hands requests to. Afterwards it is asked the way a visitor would.
+  host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')
+  if [ "${OPSBOX_TUNNEL:-0}" != 1 ] && [ "${host%".${OPSBOX_DOMAIN:-_}"}" != "$host" ]; then
+    body=$(curl -s --max-time 45 -H "Host: $host" -H "X-Forwarded-Proto: https" "http://127.0.0.1/" 2>/dev/null)
+  else
+    body=$(curl -sL -A 'Mozilla/5.0 (opsbox-canary)' --max-time 45 "$url" 2>/dev/null)
+  fi
+  if printf '%s' "$body" | grep -q "build-$sha"; then
+    [ -f "$flag" ] && unlink "$flag"
+    echo "$now OK build-$sha $url" > "$STATE/$app.last"
+    continue
+  fi
+  served=$(printf '%s' "$body" | grep -o 'build-[0-9a-f]\{7,\}' | head -1)
+  msg="$app: the live page is not the shipped build-$sha (it serves: ${served:-nothing, or it is unreachable}) $url"
+  echo "$now FAIL $msg" > "$STATE/$app.last"
+  last=0
+  [ -f "$flag" ] && last=$(cat "$flag" 2>/dev/null || echo 0)
+  if [ $((now - last)) -ge 21600 ]; then
+    echo "$now" > "$flag"
+    if [ -n "${NTFY_URL:-}" ] && [ -n "${NTFY_TOPIC:-}" ]; then
+      curl -s -m 15 ${NTFY_TOKEN:+-H "Authorization: Bearer $NTFY_TOKEN"} -H "Title: Canary: $app" -H "Priority: high" \
+        -d "$msg" "${NTFY_URL%/}/$NTFY_TOPIC" >/dev/null
+    fi
+  fi
+done
+exit 0

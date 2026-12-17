@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# opsbox-doctor: check every part of this installation and say plainly what is right, what is wrong
+# and what is waiting on a person. Read-only. Exit status 0 only when nothing is wrong (things
+# waiting on a person do not fail it unless --strict).
+#   sudo opsbox-doctor            the checks that cost nothing
+#   sudo opsbox-doctor --live     also one real request to Claude with the stored token and model
+#   sudo opsbox-doctor --strict   a pending human step counts as a failure
+set -u
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+LIVE=0 STRICT=0
+for a in "$@"; do case "$a" in --live) LIVE=1 ;; --strict) STRICT=1 ;; -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac; done
+bad=0 pending=0
+ok()   { printf '  ok       %s\n' "$*"; }
+fail() { printf '  WRONG    %s\n' "$*"; bad=$((bad + 1)); }
+wait_() { printf '  PENDING  %s\n' "$*"; pending=$((pending + 1)); }
+info() { printf '  ·        %s\n' "$*"; }
+sec()  { printf '%s\n' "$*"; }
+
+sec "settings"
+CONF=/etc/opsbox/opsbox.env
+if [ ! -r "$CONF" ]; then fail "$CONF is missing: nothing is installed (install/10-base.sh)"; echo; echo "1 wrong"; exit 1; fi
+# shellcheck disable=SC1090
+. "$CONF"
+APP="${OPSBOX_OPS_APP:-ops}"; HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"; U="${OPSBOX_AGENT_USER:-opsagent}"
+OPERATOR="${OPSBOX_OPERATOR:-operator}"; TP="${OPSBOX_TERM_PORT:-7795}"; AP="${OPSBOX_API_PORT:-7796}"
+ok "domain $OPSBOX_DOMAIN · console https://$HOST · agent $U · operator '$OPERATOR' · model ${OPSBOX_MODEL:-?}"
+info "opsbox commands from commit $(cat /usr/local/share/opsbox/VERSION 2>/dev/null || echo '?')"
+page() { local p=$1; shift; curl -s -m 10 "$@" -H "Host: $HOST" -H "X-Forwarded-Proto: https" "http://127.0.0.1$p"; }
+
+sec "box"
+if command -v dokku >/dev/null 2>&1; then ok "$(dokku version) · $(docker --version | cut -d, -f1)"; else fail "dokku is not installed (install/10-base.sh)"; fi
+if systemctl is-active -q nginx; then ok "nginx running"; else fail "nginx is not running"; fi
+if systemctl is-active -q docker; then ok "docker running"; else fail "docker is not running"; fi
+df_pct=$(df --output=pcent / | tail -1 | tr -dc 0-9)
+if [ "${df_pct:-0}" -ge 90 ]; then fail "the system disk is ${df_pct}% full"; else ok "system disk ${df_pct}% used"; fi
+if [ "${OPSBOX_FIREWALL:-ufw}" = ufw ]; then
+  if ufw status 2>/dev/null | grep -q "Status: active"; then ok "ufw active"; else fail "ufw is not active (install/10-base.sh)"; fi
+fi
+code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Host: no-such-app.$OPSBOX_DOMAIN" http://127.0.0.1/ 2>/dev/null); code=${code:-000}
+case "$code" in 000|444) ok "a host name no app has claimed gets no answer" ;; *) fail "an unclaimed host name is answered with HTTP $code (some app is the default server)" ;; esac
+
+sec "agent"
+if id "$U" >/dev/null 2>&1; then
+  ok "account $U exists"
+  if sudo -u "$U" sudo -n true 2>/dev/null; then ok "$U has passwordless sudo"; else fail "$U cannot sudo without a password"; fi
+  if id -nG "$U" | tr ' ' '\n' | grep -qx docker; then ok "$U is in the docker group"; else fail "$U is not in the docker group"; fi
+  [ -s "/home/$U/work/CLAUDE.md" ] && ok "brief installed (/home/$U/work/CLAUDE.md)" || fail "the agent's brief is missing"
+  [ -s "/home/$U/work/BOX.md" ] && ok "box notes present (/home/$U/work/BOX.md)" || fail "/home/$U/work/BOX.md is missing"
+  [ -d "/home/$U/work/opsbox/.git" ] && ok "the agent's checkout of this kit: /home/$U/work/opsbox ($(sudo -u "$U" git -C "/home/$U/work/opsbox" rev-parse --short=7 HEAD 2>/dev/null))" || fail "the agent has no checkout of opsbox (install/40-console.sh)"
+else
+  fail "account $U does not exist (install/40-console.sh)"
+fi
+if command -v claude >/dev/null 2>&1; then
+  v=$(claude --version 2>/dev/null | awk '{print $1}')
+  if [ "$v" = "${OPSBOX_CLAUDE_VERSION:-$v}" ]; then ok "claude CLI $v (the pinned version)"; else fail "claude CLI is $v but OPSBOX_CLAUDE_VERSION is ${OPSBOX_CLAUDE_VERSION}: run the checks, then update the setting (docs/RUNBOOK.md)"; fi
+else
+  fail "the claude CLI is not installed (install/30-agent.sh install)"
+fi
+if grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat' /etc/opsbox/claude.env; then
+  perm=$(stat -c '%a %U' /etc/opsbox/claude.env)
+  [ "$perm" = "600 root" ] && ok "subscription token stored, root only" || fail "/etc/opsbox/claude.env is '$perm', want '600 root'"
+  if [ "$LIVE" = 1 ]; then
+    d=$(mktemp -d); chown nobody "$d"
+    out=$(cd "$d" && set -a && . /etc/opsbox/claude.env && set +a && runuser -u nobody -- env HOME="$d" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" DISABLE_AUTOUPDATER=1 \
+      timeout 120 claude -p "Reply with the single word READY." --model "${OPSBOX_MODEL:-fable}" --effort low --tools "" --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
+    rm -rf "${d:?}"
+    if printf '%s' "$out" | grep -q READY; then ok "Claude answered with ${OPSBOX_MODEL}"; else fail "Claude did not answer: $(printf '%s' "$out" | tail -1 | cut -c1-160)"; fi
+  else
+    info "not asked of Claude (run with --live for one real request)"
+  fi
+else
+  wait_ "no subscription token yet: a person runs \`claude setup-token\`, then sudo install/30-agent.sh token (docs/HUMAN-STEPS.md step 3)"
+fi
+
+sec "console services"
+for s in opsbox-tmux opsbox-termd opsbox-api; do
+  if systemctl is-active -q "$s"; then ok "$s running"; else fail "$s is not running: journalctl -u $s -n 30"; fi
+done
+c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TP/healthz"); [ "$c" = 200 ] && ok "terminal bridge healthy (:$TP)" || fail "terminal bridge /healthz answered ${c:-nothing}"
+c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AP/status"); [ "$c" = 403 ] && ok "control plane refuses a request with no signed-in operator (:$AP)" || fail "control plane answered ${c:-nothing} to an anonymous request (want 403)"
+if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ":($TP|$AP)$" | grep -vq '^127\.0\.0\.1:'; then fail "a console port listens beyond loopback"; else ok "console ports listen on loopback only"; fi
+if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$AP/" 2>/dev/null; then fail "another account on the box can reach the console's ports (opsbox-firewall.service)"; else ok "other accounts on the box are refused the console's ports"; fi
+ALOG=/var/log/opsbox/actions.jsonl
+if [ -e "$ALOG" ]; then
+  if lsattr "$ALOG" 2>/dev/null | cut -d' ' -f1 | grep -q a; then ok "action log is append-only ($(wc -l < "$ALOG") lines)"; else fail "the action log can be rewritten: $ALOG is not append-only"; fi
+  grep -qs 'tool-log.py' "/home/$U/.claude/settings.json" && ok "the agent's actions are logged (hook installed)" || fail "the action-log hook is missing from /home/$U/.claude/settings.json"
+  [ -n "${OPSBOX_ACTION_LOG_COPY:-}" ] && ok "action log copied to $OPSBOX_ACTION_LOG_COPY every 5 minutes" || info "the action log is not copied off the box (OPSBOX_ACTION_LOG_COPY)"
+else
+  fail "there is no action log at $ALOG (install the kit again)"
+fi
+if systemctl show opsbox-tmux -p Environment 2>/dev/null | grep -q 'CC_CLAUDE_FLAGS='; then
+  info "agent permission mode: $(systemctl show opsbox-tmux -p Environment | tr ' ' '\n' | grep -A2 'CC_CLAUDE_FLAGS=' | tr '\n' ' ' | sed 's/.*CC_CLAUDE_FLAGS=//; s/"//g' | cut -c1-60)"
+fi
+
+sec "console app"
+if dokku apps:exists "$APP" >/dev/null 2>&1; then
+  stamp=$(page / | grep -o 'build-[0-9a-f]*' | head -1)
+  [ -n "$stamp" ] && ok "front page served by nginx here: $stamp" || fail "the console's front page does not answer on this box (sudo dokku logs $APP -n 40)"
+  c=$(page /studio/console/ -o /dev/null -w '%{http_code}'); case "$c" in 302) ok "the console sends a stranger to the sign-in" ;; *) fail "/studio/console/ answered ${c:-nothing} to a stranger (want 302)" ;; esac
+  c=$(page /console-api/status -o /dev/null -w '%{http_code}'); [ "$c" = 403 ] && ok "/console-api/ refuses a stranger" || fail "/console-api/status answered ${c:-nothing} to a stranger (want 403)"
+  c=$(page /console-ws/ -o /dev/null -w '%{http_code}'); [ "$c" = 403 ] && ok "/console-ws/ refuses a stranger" || fail "/console-ws/ answered ${c:-nothing} to a stranger (want 403)"
+  if [ "$(dokku config:get "$APP" APP_HOST 2>/dev/null)" = "$HOST" ]; then ok "app configured for $HOST"; else fail "the app's APP_HOST is not $HOST"; fi
+  db=/var/lib/dokku/data/storage/$APP/db.sqlite3
+  if [ -s "$db" ] && command -v sqlite3 >/dev/null 2>&1; then
+    pw=$(sqlite3 "file:$db?mode=ro" "select password from auth_user where username='$OPERATOR'" 2>/dev/null)
+    case "$pw" in
+      "") fail "there is no operator account '$OPERATOR' in the console's database (OPERATOR_USERNAME changed after the first start?)" ;;
+      '!'*) wait_ "the operator has no console password yet: sudo install/40-console.sh password (docs/HUMAN-STEPS.md step 4)" ;;
+      *) ok "the operator '$OPERATOR' has a password"
+         if [ "$(sqlite3 "file:$db?mode=ro" "select count(*) from studio_secondstep where confirmed=1" 2>/dev/null)" = 1 ]; then ok "the sign-in has its second step (an authenticator code)"
+         else wait_ "the sign-in is a password alone: set up the second step at https://$HOST/studio/console/second-step/ (docs/HUMAN-STEPS.md step 5)"; fi ;;
+    esac
+  fi
+else
+  fail "the dokku app '$APP' does not exist (install/40-console.sh)"
+fi
+
+sec "tunnel"
+if systemctl is-active -q cloudflared 2>/dev/null; then
+  ok "cloudflared running"
+  local_stamp=$(page / | grep -o 'build-[0-9a-f]*' | head -1)
+  pub=$(curl -s -m 20 "https://$HOST/" 2>/dev/null | grep -o 'build-[0-9a-f]*' | head -1)
+  if [ -n "$local_stamp" ] && [ "$pub" = "$local_stamp" ]; then
+    ok "https://$HOST/ serves $pub through Cloudflare, the same build as this box"
+    [ "${OPSBOX_TUNNEL:-0}" = 1 ] || fail "the tunnel works but OPSBOX_TUNNEL is not 1 in $CONF, so deploys skip the public check (sudo install/20-tunnel.sh verify sets it)"
+  else
+    fail "https://$HOST/ does not serve this box's build (public: ${pub:-nothing}, here: ${local_stamp:-nothing}); docs/CLOUDFLARE.md 'When the public name does not answer'"
+  fi
+else
+  wait_ "no tunnel yet: the box answers only on this machine and network (docs/HUMAN-STEPS.md step 2)"
+fi
+
+sec "repositories and apps"
+if [ -d /srv/git/opsbox.git ]; then ok "/srv/git/opsbox.git ($(git --git-dir=/srv/git/opsbox.git rev-parse --short=7 main 2>/dev/null))"; else fail "/srv/git/opsbox.git is missing (install/40-console.sh)"; fi
+for r in /srv/git/*.git; do
+  [ -d "$r" ] || continue
+  [ -x "$r/hooks/pre-receive" ] || fail "$r has no credential check on pushes (opsbox-mirror $(basename "$r" .git) adds it)"
+done
+info "apps: $(dokku apps:list 2>/dev/null | grep -v '=====' | tr '\n' ' ')"
+for f in /var/lib/opsbox/canary/*.last; do
+  [ -f "$f" ] || continue
+  if grep -q ' OK ' "$f"; then ok "canary: $(basename "$f" .last) serves its shipped build"; else fail "canary: $(cut -d' ' -f3- "$f")"; fi
+done
+
+sec "keeping it honest"
+[ -f /etc/cron.d/opsbox-canary ] && ok "canary scheduled (every 15 minutes)" || fail "the canary is not scheduled (install/50-extras.sh)"
+if [ -n "${OPSBOX_BACKUP_DEST:-}" ]; then
+  newest=$(ls -1d "$OPSBOX_BACKUP_DEST"/2* 2>/dev/null | tail -1)
+  if [ -z "$newest" ]; then wait_ "backups go to $OPSBOX_BACKUP_DEST but none has run yet (sudo opsbox-backup)"
+  elif [ -n "$(find "$newest" -maxdepth 0 -mtime -2 2>/dev/null)" ]; then ok "newest backup: $newest"
+  else fail "the newest backup is more than two days old: $newest (tail /var/log/opsbox-backup.log)"; fi
+else
+  wait_ "no backups: app data exists only on this box (set OPSBOX_BACKUP_DEST in $CONF, then install/50-extras.sh)"
+fi
+[ -s /etc/opsbox/ntfy.env ] && ok "notifications configured" || info "notifications off (optional)"
+
+echo
+if [ "$bad" = 0 ] && [ "$pending" = 0 ]; then echo "everything checks out"; exit 0; fi
+echo "$bad wrong, $pending waiting on a person"
+[ "$bad" = 0 ] && [ "$STRICT" = 0 ] && exit 0
+exit 1

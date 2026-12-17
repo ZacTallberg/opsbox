@@ -1,0 +1,7 @@
+{% extends "app/base.html" %}
+{% block body %}
+<h1>__APP__</h1>
+<p>__ABOUT__</p>
+<p class="muted">This is the starting page from the template. Replace it with the app.</p>
+{% if user.is_authenticated %}<p class="muted">Signed in as {{ user.get_username }}.</p>{% endif %}
+{% endblock %}

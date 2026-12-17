@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# opsbox-app-deploy: put the app whose checkout you are in live, provisioning it first if it is new.
+# Run as the agent account (or anyone with sudo), inside the app's git checkout.
+#
+#   opsbox-app-deploy [--app NAME] [--port N] [--postgres] [--redis] [options passed on to ship]
+#
+#   1. provision, only what is missing: the dokku app, its host name <app>.<domain>, the port map,
+#      persistent storage at /app/data, a SECRET_KEY and APP_HOST; with --postgres / --redis a linked
+#      database (DATABASE_URL / REDIS_URL). With OPSBOX_DNS=per-app, the DNS record too.
+#   2. `ship <app>`: build from a clean export of HEAD, hand the image to dokku, and pass only when
+#      the live page serves build-<this commit>; the previous image is put back if it does not.
+#
+# Once an app exists, `ship <app>` alone does the same job. Options for ship (see `ship` with no
+# arguments): --no-stamp for an app that cannot show its build, --stamp-file, --url, --check.
+# The app listens on $PORT (5000 unless --port). docs/APPS.md has the contract in full.
+set -euo pipefail
+APP="" PORT=5000 PG=0 REDIS=0; pass=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --app) APP=$2; shift ;; --port) PORT=$2; shift ;; --postgres) PG=1 ;; --redis) REDIS=1 ;;
+    --no-stamp) pass+=("$1") ;; --stamp-file|--url|--check|--commit|--keep) pass+=("$1" "$2"); shift ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option $1 (see -h)" >&2; exit 2 ;;
+  esac
+  shift
+done
+. /etc/opsbox/opsbox.env
+S=""; [ "$(id -u)" = 0 ] || S=sudo
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "run this inside the app's git checkout" >&2; exit 2; }
+cd "$top"
+APP="${APP:-$(basename "$top")}"
+printf '%s' "$APP" | grep -Eq '^[a-z][a-z0-9-]{1,30}$' || { echo "'$APP' is not a usable app name (lowercase letters, digits, -); pass --app" >&2; exit 2; }
+[ "$APP" != "${OPSBOX_OPS_APP:-ops}" ] || { echo "the console ships with tools/ship-console.sh in the opsbox repository" >&2; exit 2; }
+[ -f Dockerfile ] || { echo "no Dockerfile at the top of this repository" >&2; exit 2; }
+HOST="$APP.$OPSBOX_DOMAIN"
+[ -z "$(git status --porcelain)" ] || echo "NOTE: uncommitted changes are not shipped; this builds HEAD"
+echo "==> provision $APP (https://$HOST)"
+$S dokku apps:exists "$APP" >/dev/null 2>&1 || { $S dokku apps:create "$APP" >/dev/null; echo "   created the app"; }
+$S dokku domains:report "$APP" 2>/dev/null | grep -q "vhosts:.*\b$HOST\b" || $S dokku domains:set "$APP" "$HOST" >/dev/null 2>&1
+$S dokku ports:report "$APP" 2>/dev/null | grep -q "Ports map:.*http:80:$PORT\b" || $S dokku ports:set "$APP" "http:80:$PORT" >/dev/null 2>&1
+if ! $S dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
+  $S install -d -m 755 "/var/lib/dokku/data/storage/$APP"
+  $S dokku storage:mount "$APP" "/var/lib/dokku/data/storage/$APP:/app/data" >/dev/null 2>&1
+  echo "   persistent storage: /var/lib/dokku/data/storage/$APP -> /app/data"
+fi
+$S dokku config:get "$APP" SECRET_KEY >/dev/null 2>&1 || $S dokku config:set --no-restart "$APP" "SECRET_KEY=$(openssl rand -hex 32)" >/dev/null
+[ "$($S dokku config:get "$APP" APP_HOST 2>/dev/null || true)" = "$HOST" ] || $S dokku config:set --no-restart "$APP" "APP_HOST=$HOST" "PORT=$PORT" >/dev/null
+plugin() { $S dokku plugin:list 2>/dev/null | grep -q "^ *$1 " || { echo "   installing the dokku $1 plugin"; $S dokku plugin:install "https://github.com/dokku/dokku-$1.git" "$1" >/dev/null; }; }
+if [ "$PG" = 1 ]; then
+  plugin postgres
+  $S dokku postgres:exists "$APP-db" >/dev/null 2>&1 || $S dokku postgres:create "$APP-db" >/dev/null
+  $S dokku postgres:linked "$APP-db" "$APP" >/dev/null 2>&1 || $S dokku postgres:link "$APP-db" "$APP" --no-restart >/dev/null
+  echo "   postgres: $APP-db linked (the app reads DATABASE_URL)"
+fi
+if [ "$REDIS" = 1 ]; then
+  plugin redis
+  $S dokku redis:exists "$APP-redis" >/dev/null 2>&1 || $S dokku redis:create "$APP-redis" >/dev/null
+  $S dokku redis:linked "$APP-redis" "$APP" >/dev/null 2>&1 || $S dokku redis:link "$APP-redis" "$APP" --no-restart >/dev/null
+  echo "   redis: $APP-redis linked (the app reads REDIS_URL)"
+fi
+if [ "${OPSBOX_DNS:-wildcard}" = per-app ] && [ "${OPSBOX_TUNNEL:-0}" = 1 ]; then
+  getent hosts "$HOST" >/dev/null 2>&1 || { echo "   DNS record for $HOST"; $S /usr/local/bin/opsbox-route "$HOST" || echo "   WARN: add a CNAME for $HOST to the tunnel in the Cloudflare dashboard" >&2; }
+fi
+
+exec ship "$APP" "$top" "${pass[@]}"

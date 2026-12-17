@@ -1,0 +1,13 @@
+# This box
+
+Facts about this installation that every conversation should start with. The agent keeps this file
+current; installing a new kit never overwrites it.
+
+## Apps
+<!-- one line per app: name · what it is · where its repository lives · anything unusual about shipping it -->
+
+## Other hosts
+<!-- hosts this box's SSH key is authorized on, and what each is for -->
+
+## Standing preferences of the operator
+<!-- things they have asked for that apply to every request -->
