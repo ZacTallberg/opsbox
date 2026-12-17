@@ -68,11 +68,16 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 
 ## What it was proven on
 
-On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB): the installer ran end to end; a browser-like client signed
-in through nginx and drove a chat; a real Claude chat through the fresh console created an app from the
-template, deployed it and checked its live build; `opsbox-doctor` reported nothing wrong. The console's
-own checks (`tools/check-console.sh`) run before every ship: about 150 assertions, including the page in
-a real browser at phone size.
+On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
+
+- The installer ran end to end in under 8 minutes, and `opsbox-doctor` reported nothing wrong.
+- The console's own checks (`tools/check-console.sh`, run before every ship) passed on that machine:
+  about 250 assertions without the browser, 300 with the page in a real browser at phone size.
+- Signed in through nginx like a browser, one sentence to a real Claude chat ("Start a small app called
+  hello from the template and put it live") had the app live with its build stamp checked 2 minutes 30
+  seconds later. The chat said plainly that the public address could not be checked without a tunnel.
+- `opsbox-update` took a later commit from upstream, ran the checks, shipped the app and the kit, and
+  kept every open chat.
 
 Not proven by that run, because they need your accounts: the Cloudflare login and DNS record
 (`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
