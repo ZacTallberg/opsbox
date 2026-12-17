@@ -52,4 +52,6 @@ anything docs/ARCHITECTURE.md "What protects it" describes to get past a problem
 Once the console is installed you rarely need this prompt again: the agent in the console has the
 repository as its own (`~/work/opsbox`, mirrored at `/srv/git/opsbox.git`) and a brief that tells it how
 to change and ship every part. To take improvements from where you cloned this, ask it in the console:
-"fetch upstream for opsbox, tell me what changed, and merge it".
+"what has upstream got that we have not?" and then "update yourself from upstream". It runs
+`opsbox-update`, which checks everything before it ships and puts the previous version back if the
+new one does not work.
