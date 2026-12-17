@@ -3,7 +3,7 @@
 # and what is waiting on a person. Read-only. Exit status 0 only when nothing is wrong (things
 # waiting on a person do not fail it unless --strict).
 #   sudo opsbox-doctor            the checks that cost nothing
-#   sudo opsbox-doctor --live     also one real request to Claude with the stored token and model
+#   sudo opsbox-doctor --live     also one real request to Claude with the stored token and model, and whether upstream has improvements
 #   sudo opsbox-doctor --strict   a pending human step counts as a failure
 set -u
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
@@ -90,7 +90,7 @@ else
   fail "there is no action log at $ALOG (install the kit again)"
 fi
 if systemctl show opsbox-tmux -p Environment 2>/dev/null | grep -q 'CC_CLAUDE_FLAGS='; then
-  info "agent permission mode: $(systemctl show opsbox-tmux -p Environment | tr ' ' '\n' | grep -A2 'CC_CLAUDE_FLAGS=' | tr '\n' ' ' | sed 's/.*CC_CLAUDE_FLAGS=//; s/"//g' | cut -c1-60)"
+  info "agent permission mode: $(systemctl show opsbox-tmux -p Environment | tr ' ' '\n' | grep -A2 'CC_CLAUDE_FLAGS=' | tr '\n' ' ' | sed 's/.*CC_CLAUDE_FLAGS=//; s/"//g; s/ --add-dir.*//' | cut -c1-60)"
 fi
 
 sec "console app"
@@ -133,6 +133,14 @@ fi
 
 sec "repositories and apps"
 if [ -d /srv/git/opsbox.git ]; then ok "/srv/git/opsbox.git ($(git --git-dir=/srv/git/opsbox.git rev-parse --short=7 main 2>/dev/null))"; else fail "/srv/git/opsbox.git is missing (install/40-console.sh)"; fi
+if [ "$LIVE" = 1 ] && command -v opsbox-update >/dev/null 2>&1; then
+  upd=$(opsbox-update --check 2>&1); code=$?
+  case "$code" in
+    0) ok "nothing upstream that this box does not have" ;;
+    10) info "$(printf '%s' "$upd" | head -1) Run opsbox-update, or ask the console to update itself." ;;
+    *) info "upstream was not asked: $(printf '%s' "$upd" | tail -1)" ;;
+  esac
+fi
 for r in /srv/git/*.git; do
   [ -d "$r" ] || continue
   [ -x "$r/hooks/pre-receive" ] || fail "$r has no credential check on pushes (opsbox-mirror $(basename "$r" .git) adds it)"
