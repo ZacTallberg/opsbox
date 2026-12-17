@@ -2,7 +2,7 @@
 
 Paste everything in the box below into Claude Code running **on the machine that will become the box**
 (or on your own computer if you would rather it work over SSH: say so in the first line and give it the
-SSH address). Replace the three things in CAPITALS first.
+SSH address). Replace the two things in CAPITALS first.
 
 ```
 Set up an "opsbox" on this machine: a self-hosted app platform with a browser console where I can ask
