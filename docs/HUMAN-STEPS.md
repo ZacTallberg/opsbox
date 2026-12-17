@@ -125,6 +125,8 @@ Set in `/etc/opsbox/opsbox.env` as `OPSBOX_CLAUDE_FLAGS`, then install the kit a
 
 - `--permission-mode auto` (the default): Claude Code runs what it judges safe without asking and
   blocks what it judges risky. When it does stop to ask, the console shows a card with **Allow**.
+  Expect one early on: the first time the agent opens a file outside its work folder, Claude Code asks
+  whether reads outside it are allowed. Allow answers "yes, and keep allowing".
 - `--dangerously-skip-permissions`: it never asks. The first chat then shows a notice, in the console,
   that you accept responsibility for what it runs; nothing is delivered until you accept. This is how
   the setup this came from runs: the point of the console is that you approve nothing.

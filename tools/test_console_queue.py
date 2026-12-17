@@ -39,6 +39,12 @@ for name, pane in cases.items():
     bad += not ok
     print(("ok  " if ok else "FAIL"), f"classify {name}: {got}")
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-read-outside.txt"), encoding="utf-8") as f:
+    READ_OUTSIDE = f.read()
+got = (c._classify(PROMPT + "\n" + READ_OUTSIDE), c._dialog(PROMPT + "\n" + READ_OUTSIDE))
+ok = got == ("needs-you", {"approve": True})
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"auto mode's question about reading outside the work folder is a yes/no the page can answer: {got}")
 ok = c._dialog(DIALOG) == {"approve": True} and c._permission_prompt(DIALOG)["command"] == "touch probe.txt" \
     and c._dialog(cases["needs-you (a dialog that is not a yes/no)"]) == {"approve": False} \
     and c._dialog(cases["idle (prompt and status wording in its output)"]) is None

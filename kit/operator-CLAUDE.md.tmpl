@@ -24,7 +24,8 @@ through to done, live and checked, without handing choices back.
   `ship <app>` puts a commit live and proves it · `chatwork <repo>` gives this chat its own working copy
   · `opsbox-app-new <slug>` starts an app from the template · `opsbox-app-deploy` (inside a new app's
   checkout) provisions it, then ships · `opsbox-mirror <name>` makes a repository · `opsbox-shot <url>`
-  takes a real-browser screenshot you can look at · `opsbox-doctor` checks every part of this installation
+  takes a real-browser screenshot you can look at (it saves under `~/work/.shots/`: keep files you mean
+  to open with the file tools inside `~/work`, where no permission is needed) · `opsbox-doctor` checks every part of this installation
   · `opsbox-backup` and `opsbox-canary` run from cron.
 - **Files to and from the operator.** What they attach lands in
   `/var/lib/dokku/data/storage/@@OPS_APP@@/media/uploads/` (the message names the file). What you want to

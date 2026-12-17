@@ -81,7 +81,9 @@ _ERR = re.compile(r"^\s*(?:⎿\s*)?(?:API Error\b|Claude (?:AI )?usage limit rea
                   r"Invalid API key|Please run /login|OAuth token (?:has )?expired)", re.I | re.M)
 _DIALOG_HINT = re.compile(r"Esc to cancel|Enter to confirm|Tab to amend", re.I)
 _DIALOG_YES = re.compile(r"^\s*❯\s*1\.\s*Yes\b")
-_DIALOG_ASK = re.compile(r"^\s*(Do you want[^?]*\?|Would you like[^?]*\?|.*requires confirmation.*)\s*$", re.I)
+# "Allow this read outside the working directories?" is what auto mode asks the first time a file
+# tool reaches outside the work folder (captured in tools/fixtures/claude-2.1.322-read-outside.txt).
+_DIALOG_ASK = re.compile(r"^\s*(Do you want[^?]*\?|Would you like[^?]*\?|Allow this [^?]*\?|.*requires confirmation.*)\s*$", re.I)
 _CHROME = re.compile(r"bypass permissions|shift\+tab|for shortcuts|auto-?accept|"
                      r"^\?|^/|esc to (cycle|undo)|tokens used|ctrl\+", re.I)
 
