@@ -7,7 +7,7 @@ SSH address). Replace the three things in CAPITALS first.
 ```
 Set up an "opsbox" on this machine: a self-hosted app platform with a browser console where I can ask
 a Claude agent to build, change and deploy apps on my own domain. Everything you need is in the
-repository REPOSITORY-URL. Clone it to ~/opsbox and work from it.
+repository https://github.com/ZacTallberg/opsbox. Clone it to ~/opsbox and work from it.
 
 My domain is MY-DOMAIN (its DNS is on Cloudflare, or will be: check, and walk me through moving it if
 not). I want to sign in to the console as MY-USERNAME.
