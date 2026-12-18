@@ -1,0 +1,7 @@
+{% extends "app/base.html" %}
+{% block title %}{% if ok %}Message sent{% else %}Not sent{% endif %}{% endblock %}
+{% block body %}
+{% if ok %}<h1>Thank you.</h1><p class="lede">Your message was sent.</p>
+{% else %}<h1>That did not go through.</h1><p class="lede err">{{ why }}</p>{% endif %}
+<p><a href="{{ back }}">Back</a></p>
+{% endblock %}

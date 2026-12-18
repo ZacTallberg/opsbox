@@ -1,0 +1,52 @@
+/* The look of this site, set once. Change a colour or a typeface here and every page follows. */
+:root {
+  --paper: #fbf8f3;        /* the page */
+  --card: #ffffff;         /* panels and fields */
+  --ink: #1f1b18;          /* text */
+  --soft: #6b625b;         /* quieter text */
+  --line: #e4dbd0;         /* rules and borders */
+  --accent: #9a4f3a;       /* links and the main button */
+  --accent-ink: #ffffff;   /* text on the accent */
+  --good: #1f8a58;
+  --bad: #c2463d;
+  --display: Georgia, "Iowan Old Style", "Times New Roman", serif;   /* headings */
+  --text: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --measure: 40rem;        /* how wide a column of text runs */
+  --radius: 14px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #171412; --card: #201c19; --ink: #f3ece4; --soft: #a99d92; --line: #3a322c; --accent: #e3a48f; --accent-ink: #2a120b; --good: #6fd39a; --bad: #f0817a; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 var(--text); }
+a { color: var(--accent); text-underline-offset: 3px; }
+img, video { max-width: 100%; height: auto; }
+.wrap { max-width: var(--measure); margin: 0 auto; padding: 0 1.25rem; }
+.site-head { border-bottom: 1px solid var(--line); }
+.site-head .wrap { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-top: 1.1rem; padding-bottom: 1rem; }
+.site-name { font-family: var(--display); font-style: italic; font-size: 1.35rem; color: var(--ink); text-decoration: none; }
+.site-head nav { display: flex; gap: 1.1rem; flex-wrap: wrap; font-size: .95rem; }
+.site-head nav a { color: var(--soft); text-decoration: none; }
+.site-head nav a:hover, .site-head nav a[aria-current] { color: var(--ink); }
+main { padding: 2.4rem 0 3rem; }
+h1 { font-family: var(--display); font-weight: 400; font-size: clamp(2.1rem, 8vw, 3.2rem); line-height: 1.06; letter-spacing: -.01em; margin: 0 0 1rem; text-wrap: balance; }
+h2 { font-family: var(--display); font-weight: 400; font-size: 1.6rem; line-height: 1.2; margin: 2.2rem 0 .6rem; }
+p { margin: 0 0 1.1rem; }
+.lede { font-size: 1.15rem; color: var(--soft); }
+.muted { color: var(--soft); }
+.label { font-size: .7rem; letter-spacing: .11em; text-transform: uppercase; font-weight: 650; color: var(--soft); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.2rem; margin: 0 0 1rem; }
+.button, button { font: inherit; font-weight: 650; display: inline-block; padding: .8rem 1.3rem; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); text-decoration: none; cursor: pointer; }
+form.plain { display: grid; gap: .9rem; }
+form.plain label { display: grid; gap: .3rem; font-size: .7rem; letter-spacing: .11em; text-transform: uppercase; font-weight: 650; color: var(--soft); }
+form.plain input, form.plain textarea { font: inherit; font-size: 1rem; letter-spacing: 0; text-transform: none; font-weight: 400; width: 100%; padding: .8rem .9rem; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+form.plain textarea { min-height: 8rem; resize: vertical; }
+form.plain .website { position: absolute; left: -100vw; width: 1px; height: 1px; overflow: hidden; }
+.ok { color: var(--good); } .err { color: var(--bad); }
+.site-foot { border-top: 1px solid var(--line); color: var(--soft); font-size: .9rem; }
+.site-foot .wrap { padding-top: 1.2rem; padding-bottom: 2rem; }
+.site-foot:has(.wrap:empty) { display: none; }   /* a page with nothing to say there has no footer */
+.msg { border-top: 1px solid var(--line); padding: .9rem 0; }
+.msg p { margin: 0 0 .3rem; white-space: pre-wrap; overflow-wrap: anywhere; }

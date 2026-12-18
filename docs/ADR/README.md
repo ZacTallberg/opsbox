@@ -32,8 +32,12 @@ what it costs, what was turned down. Code comments cite these by number.
 
 The numbers are the upstream console's, so a comment in a file made there finds its decision here.
 0020 is about that box's own disk and is not carried.
+- [0028](0028-keys-are-typed-on-their-own-page-and-used-without-being-seen.md) Keys to other services are typed on their own page, and used without being seen
+- [0029](0029-what-the-full-scope-review-found-in-the-console.md) What a full-scope security review found in the console
 
 Decisions of this kit's own carry a K:
 - [K001](K001-an-existing-site-is-rebuilt-and-proven-page-by-page.md) An existing site is rebuilt here, and proven page by page
 - [K002](K002-the-comparison-asks-this-box-by-name-links-included.md) The comparison asks this box for a rebuilt site by name, its links included (a whole rebuild failed on every page before the tunnel existed)
 - [K003](K003-an-app-is-made-from-a-sentence-and-used-before-it-is-called-done.md) An app is made from a sentence, used before it is called done, and can reach its owner's phone (six real apps on a fresh machine, and what a second agent's review found in the first answer)
+- [K004](K004-what-the-full-scope-review-found-in-the-kit.md) What a full-scope security review found in the kit's own files
+- [K005](K005-releases-are-signed-and-your-box.md) Releases are signed; Your box, the template's look and form, and taking the kit out

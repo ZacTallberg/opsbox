@@ -14,11 +14,11 @@
 # DIR/result.json, prints one line per page, and exits 1 while any page fails. How the pages LOOK is
 # for eyes: open the report, or the two screenshots of a page, and compare them.
 set -euo pipefail
-cap="" new="" out="" text=0.95 left=""
+cap="" new="" out="" text=0.95 left="" local=0
 usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out) out=$2; shift ;; --text) text=$2; shift ;; --left-out) left=$2; shift ;;
+    --out) out=$2; shift ;; --text) text=$2; shift ;; --left-out) left=$2; shift ;; --local) local=1 ;;
     -h|--help) usage; exit 0 ;;
     *) if [ -z "$cap" ]; then cap=$1; else new=$1; fi ;;
   esac
@@ -38,7 +38,9 @@ cap=$(cd "$cap" && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 leftdir=$(mktemp -d)
-trap 'rm -f "$leftdir/left-out.txt"; rmdir "$leftdir"' EXIT
+# The browser runs as nobody with no privileges and writes into a folder of its own (docs/SECURITY.md).
+stage=$(mktemp -d); chmod 777 "$stage"
+trap 'rm -rf "${stage:?}" "${leftdir:?}" 2>/dev/null || true' EXIT
 if [ -n "$left" ]; then cp "$left" "$leftdir/left-out.txt"; else : > "$leftdir/left-out.txt"; fi
 chmod 755 "$leftdir"; chmod 644 "$leftdir/left-out.txt"
 host=$(printf '%s' "$new" | sed -E 's#^https?://([^/:]+).*#\1#')
@@ -47,15 +49,19 @@ case "$host" in *".${OPSBOX_DOMAIN:-_none_}") local_host=$host ;; esac
 # A site under this box's own domain is asked of nginx here, and the container is told so by name:
 # the links and the old addresses are asked for without the browser, which the browser's own host
 # rule below does not reach, and before the tunnel exists the name resolves nowhere (docs/ADR/K002).
-addhost=()
-[ -z "$local_host" ] || addhost=(--add-host "$local_host:127.0.0.1")
+# Only then, or with --local for a site served on this machine, is the browser on the box's network.
+net=()
+[ -z "$local_host" ] || net=(--network host --add-host "$local_host:127.0.0.1")
+[ "$local" = 0 ] || net=(--network host)
 rc=0
-D run --rm -i --network host ${addhost[@]+"${addhost[@]}"} -e NEW="$new" -e TEXT="$text" -e LOCAL_HOST="$local_host" -e OWNER="$(id -u):$(id -g)" \
-  -v "$cap:/cap:ro" -v "$out:/out" -v "$leftdir:/left:ro" "$img" python - <<'PY' || rc=$?
-import html, json, os, re, sys
+D run --rm -i --init ${net[@]+"${net[@]}"} --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+  --memory 2g --pids-limit 768 --shm-size 512m --stop-timeout 5 -e HOME=/tmp -e NEW="$new" -e TEXT="$text" -e LOCAL_HOST="$local_host" \
+  -v "$cap:/cap:ro" -v "$stage:/out" -v "$leftdir:/left:ro" "$img" python - <<'PY' || rc=$?
+import html, ipaddress, json, os, re, socket, sys
 from urllib.parse import urljoin, urlsplit
 from playwright.sync_api import sync_playwright
 
+os.umask(0)  # what is written here is copied out by another account
 NEW, NEED, LOCAL = os.environ["NEW"].rstrip("/"), float(os.environ["TEXT"]), os.environ["LOCAL_HOST"]
 man = json.load(open("/cap/manifest.json"))
 hk = lambda h: h.lower().removeprefix("www.")
@@ -71,6 +77,44 @@ for line in open("/left/left-out.txt", encoding="utf-8"):
         (left_forms if m.group(1) == "form" else left_pages).add(m.group(2).rstrip("/") or "/")
     else:
         left_words.add(squash(line))
+
+
+_seen_hosts = {}
+NEW_NAME = urlsplit(NEW).hostname or ""
+
+
+def inward(host):
+    """True for an address on this machine, a private network, or a cloud's metadata service."""
+    if host not in _seen_hosts:
+        try:
+            addrs = {a[4][0] for a in socket.getaddrinfo(host, None)}
+        except (OSError, UnicodeError):
+            addrs = set()
+        bad = not addrs
+        for a in addrs:
+            ip = ipaddress.ip_address(a.split("%")[0])
+            bad = bad or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified \
+                or ip in ipaddress.ip_network("100.64.0.0/10")
+        _seen_hosts[host] = bad
+    return _seen_hosts[host]
+
+
+def guard(route):
+    """The new site itself may be anywhere, this machine included; nothing else it asks for may be inward."""
+    s = urlsplit(route.request.url)
+    try:
+        if route.request.resource_type == "ping":
+            route.abort()
+        elif s.scheme in ("data", "blob", "about") or (s.scheme in ("http", "https") and s.hostname and (s.hostname == NEW_NAME or not inward(s.hostname))):
+            route.continue_()
+        else:
+            route.abort()
+    except Exception:  # noqa: BLE001  the page went away
+        pass
+
+
+def whole(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
 def lines_of(text):
@@ -139,20 +183,20 @@ with sync_playwright() as p:
     for c in ctxs.values():
         c.on("response", on_response)
         c.on("requestfailed", on_failed)
+        c.route("**/*", guard)
 
     def visit(pg, path):
         try:
-            resp = pg.goto(base + path, wait_until="networkidle", timeout=45000)
-        except Exception:  # noqa: BLE001
+            resp = pg.goto(base + path, wait_until="load", timeout=45000)
+        except Exception as e:  # noqa: BLE001
+            return None, str(e).splitlines()[0][:160]
+        for step in (None, SCROLL):
             try:
-                resp = pg.goto(base + path, wait_until="load", timeout=45000)
-            except Exception as e:  # noqa: BLE001
-                return None, str(e).splitlines()[0][:160]
-        try:
-            pg.evaluate(SCROLL)
-            pg.wait_for_load_state("networkidle", timeout=8000)
-        except Exception:  # noqa: BLE001
-            pass
+                if step:
+                    pg.evaluate(step)
+                pg.wait_for_load_state("networkidle", timeout=6000)
+            except Exception:  # noqa: BLE001
+                pass
         return resp, ""
 
     for old in man["pages"]:
@@ -188,12 +232,17 @@ with sync_playwright() as p:
             # Still reachable, so not a failure; but search engines and links knew the old spelling.
             res["notes"].append(f"the old site answered at this address; here it sends visitors on to {landed}")
         f = pgs["desktop"].evaluate(FACTS)
+        f = f if isinstance(f, dict) else {}
+        f = {"title": str(f.get("title") or "")[:300], "text": str(f.get("text") or "")[:1_500_000], "big": whole(f.get("big")), "forms": whole(f.get("forms")),
+             "height": whole(f.get("height")), "broken": [str(x)[:300] for x in (f.get("broken") or [])[:50] if isinstance(x, str)],
+             "links": [x for x in (f.get("links") or [])[:3000] if isinstance(x, str)]}
         pgs["desktop"].screenshot(path=os.path.join(d, "desktop.png"), full_page=True)
         ptext, pheight = "", 0
         r2, _ = visit(pgs["phone"], path)
         if r2 is not None and r2.status < 400:
             ptext = pgs["phone"].evaluate("() => document.body ? document.body.innerText : ''")
-            pheight = pgs["phone"].evaluate("() => document.documentElement.scrollHeight")
+            ptext = ptext[:1_500_000] if isinstance(ptext, str) else ""
+            pheight = whole(pgs["phone"].evaluate("() => document.documentElement.scrollHeight"))
             pgs["phone"].screenshot(path=os.path.join(d, "phone.png"), full_page=True)
         # Words: every line the old page showed (at either size) must be somewhere on the new one.
         old_text = open(os.path.join("/cap/pages", old["name"], "text.txt"), encoding="utf-8").read()
@@ -209,7 +258,7 @@ with sync_playwright() as p:
         missing = [l for l in want if l not in blob]
         share = 1.0 if not want else 1 - len(missing) / len(want)
         res.update(words_share=round(share, 3), missing=missing[:40], missing_count=len(missing), left_out=dropped,
-                   height=[old.get("height", 0), f["height"]], phone_height=[old.get("phone_height", 0), pheight])
+                   height=[whole(old.get("height")), whole(f["height"])], phone_height=[whole(old.get("phone_height")), whole(pheight)])
         if share < NEED:
             res["fails"].append(f"{len(missing)} of {len(want)} lines of the old page's words are not here ({share:.0%} are; {NEED:.0%} must be)")
         if not f["title"].strip():
@@ -220,7 +269,7 @@ with sync_playwright() as p:
             res["fails"].append("files of its own that do not load: " + ", ".join(sorted(watch["bad"])[:5]))
         if watch["old"]:
             res["fails"].append(f"{len(watch['old'])} file(s) are still fetched from the old site, such as {sorted(watch['old'])[0][:120]}")
-        old_big = len([i for i in old.get("images", []) if i["w"] >= 48 and i["h"] >= 48]) + len(old.get("backgrounds", []))
+        old_big = len([i for i in old.get("images", []) if isinstance(i, dict) and whole(i.get("w")) >= 48 and whole(i.get("h")) >= 48]) + len(old.get("backgrounds", []))
         res["pictures"] = [old_big, f["big"]]
         if old_big >= 3 and f["big"] < 0.7 * old_big:
             res["fails"].append(f"the old page shows {old_big} pictures, this one {f['big']}")
@@ -286,10 +335,10 @@ for r in results:
     if r.get("notes"):
         H.append("<p class=small>" + e("; ".join(r["notes"])) + "</p>")
     if "words_share" in r:
-        H.append(f"<p class=small>Words here: {r['words_share']:.0%}. Pictures: {r['pictures'][0]} on the old page, {r['pictures'][1]} here. "
-                 f"Length: {r['height'][0]} px then, {r['height'][1]} now; on a phone {r['phone_height'][0]} then, {r['phone_height'][1]} now.</p>")
+        H.append(e(f"Words here: {r['words_share']:.0%}. Pictures: {whole(r['pictures'][0])} on the old page, {whole(r['pictures'][1])} here. "
+                   f"Length: {whole(r['height'][0])} px then, {whole(r['height'][1])} now; on a phone {whole(r['phone_height'][0])} then, {whole(r['phone_height'][1])} now.").join(("<p class=small>", "</p>")))
     if r.get("missing"):
-        H.append(f"<details><summary>{r['missing_count']} line(s) of the old page not found here</summary><ul class=small>" + "".join(f"<li>{e(x[:200])}</li>" for x in r["missing"]) + "</ul></details>")
+        H.append(f"<details><summary>{whole(r['missing_count'])} line(s) of the old page not found here</summary><ul class=small>" + "".join(f"<li>{e(x[:200])}</li>" for x in r["missing"]) + "</ul></details>")
     if r.get("left_out"):
         H.append(f"<details><summary>{len(r['left_out'])} line(s) left out on purpose</summary><ul class=small>" + "".join(f"<li>{e(x[:200])}</li>" for x in r["left_out"]) + "</ul></details>")
     for size, s in (r.get("shots") or {}).items():
@@ -300,12 +349,11 @@ for r in results:
     r.pop("shots", None)
 open("/out/report.html", "w", encoding="utf-8").write("\n".join(H) + "\n")
 json.dump({"old": man["start"], "new": NEW, "whole": len(results) - len(failed), "of": len(results), "results": results}, open("/out/result.json", "w"), indent=1)
-uid, gid = (int(x) for x in os.environ["OWNER"].split(":"))
-for root, dirs, files in os.walk("/out"):
-    for n in dirs + files:
-        os.chown(os.path.join(root, n), uid, gid)
 print(f"{len(results) - len(failed)} of {len(results)} addresses are whole" + ("" if not failed else f"; {len(failed)} are not yet"))
 sys.exit(1 if failed else 0)
 PY
+[ -s "$stage/report.html" ] || { echo "the comparison did not finish (exit $rc)" >&2; exit "${rc:-1}"; }
+cp -r "$stage/." "$out/"
+chmod -R u+rwX,go+rX,go-w "$out"
 echo "$out/report.html"
 exit "$rc"

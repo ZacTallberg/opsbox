@@ -59,6 +59,7 @@ SOCK = _env("TERM_TMUX_SOCKET", "claude")
 SESSION = _env("TERM_TMUX_SESSION", "ops")
 LIVE_DIR = os.path.expanduser("~/claude-control/live")
 SIGNOUT_MARK = os.environ.get("CONSOLE_SIGNOUT_MARK", "")
+TERM_MAX_AGE = int(os.environ.get("CONSOLE_TERM_MAX_AGE", str(12 * 3600)))
 DEF_COLS, DEF_ROWS = 100, 30
 # The shared tmux window is a FIXED size (window-size manual), independent of any browser
 # client, so the CLI never wraps its "esc to interrupt" footer that the control plane reads.
@@ -229,12 +230,20 @@ async def handler(ws):
         opened = time.time()
         while True:
             await asyncio.sleep(15)
-            try:
-                if SIGNOUT_MARK and os.path.getmtime(SIGNOUT_MARK) > opened:
-                    await ws.close(1008, "signed out")
-                    return
-            except OSError:
-                pass
+            # A terminal is checked against the sign-in only when it opens. So it also ends when any
+            # sign-out or a change of password happens after it opened (the app touches the second
+            # file for those), and after half a day whatever happened: a page that is still signed
+            # in opens it again by itself, and one that is not cannot.
+            if time.time() - opened > TERM_MAX_AGE:
+                await ws.close(1008, "open too long")
+                return
+            for mark in ((SIGNOUT_MARK, SIGNOUT_MARK + ".terms") if SIGNOUT_MARK else ()):
+                try:
+                    if os.path.getmtime(mark) > opened:
+                        await ws.close(1008, "signed out")
+                        return
+                except OSError:
+                    pass
 
     out_task = loop.create_task(pump_out())
     in_task = loop.create_task(pump_in())

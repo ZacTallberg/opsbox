@@ -1,0 +1,5 @@
+/* The console's two typefaces, served from the console itself (ADR 0041): Inter for words, Playfair
+   Display for the display type. Latin only, variable weight; both under the SIL Open Font License. */
+@font-face { font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap; src:url("inter.woff2") format("woff2"); }
+@font-face { font-family:"playfair"; font-style:normal; font-weight:400 900; font-display:swap; src:url("playfair.woff2") format("woff2"); }
+@font-face { font-family:"playfair"; font-style:italic; font-weight:400 900; font-display:swap; src:url("playfair-italic.woff2") format("woff2"); }

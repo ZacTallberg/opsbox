@@ -1,19 +1,20 @@
-<!doctype html>
+{% load static %}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="build" content="build-{{ build_sha }}">
 <title>{% block title %}__APP__{% endblock %}</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem; }
-  h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
-  .muted { opacity: .7; }
-</style>
+<meta name="description" content="{% block description %}{% filter force_escape %}__ABOUT__{% endfilter %}{% endblock %}">
+<link rel="stylesheet" href="{% static 'app/site.css' %}">
+{% block head %}{% endblock %}
 </head>
 <body>
-<main>{% block body %}{% endblock %}</main>
+<header class="site-head"><div class="wrap">
+  <a class="site-name" href="/">{% block site_name %}__APP__{% endblock %}</a>
+  <nav>{% block nav %}{% endblock %}</nav>
+</div></header>
+<main><div class="wrap">{% block body %}{% endblock %}</div></main>
+<footer class="site-foot"><div class="wrap">{% block foot %}{% endblock %}</div></footer>
 </body>
 </html>

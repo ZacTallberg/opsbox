@@ -1,0 +1,10 @@
+{% extends "app/base.html" %}
+{% block title %}Messages{% endblock %}
+{% block body %}
+<p class="label">Only you see this page</p>
+<h1>Messages</h1>
+{% for m in messages_list %}
+<div class="msg"><p><b>{{ m.name }}</b> · {{ m.contact }}</p><p>{{ m.body }}</p><p class="muted">{{ m.at|date:"j F Y, H:i" }}{% if m.page %} · from {{ m.page }}{% endif %}</p></div>
+{% empty %}<p class="muted">Nothing has been sent yet.</p>
+{% endfor %}
+{% endblock %}

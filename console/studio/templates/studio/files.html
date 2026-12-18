@@ -1,0 +1,602 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Files</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#161012" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#faf4ee" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="{% url 'studio-console-manifest' %}">
+<link rel="icon" type="image/svg+xml" href="{% static 'studio/icons/icon.svg' %}">
+<link rel="icon" type="image/png" sizes="32x32" href="{% static 'studio/icons/favicon-32.png' %}">
+<link rel="apple-touch-icon" href="{% static 'studio/icons/apple-touch-icon.png' %}">
+<script nonce="{{ csp_nonce }}">(function () { var d = document.documentElement, t = ''; try { t = localStorage.getItem('con.theme') || ''; } catch (e) {}
+  d.setAttribute('data-theme', t || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')); d.classList.add('js'); })();</script>
+<link rel="stylesheet" href="{% static 'studio/fonts/fonts.css' %}">
+<style>
+  /* The console's own tokens (console.html): this page is a room of the same house. */
+  :root {
+    --bg:#141013; --bg2:#0f0c0e; --panel:#1c1619; --panel2:#251d21; --raised:#2c2328;
+    --line:#3a2e34; --line2:#4a3b42; --ink:#f6eef0; --ink2:#d8c9ce; --muted:#a3929a;
+    --accent:#f0a9a9; --accent2:#e48f8f; --accent-ink:#2a0e10; --accent-soft:rgba(240,169,169,.13);
+    --good:#6fd39a; --bad:#f0817a; --gold:#c6a96b;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.55);
+    --shadow-lg:0 12px 40px -12px rgba(0,0,0,.6);
+    --glass:rgba(28,22,25,.72); --chip:rgba(255,255,255,.06);
+    --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
+    --font:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --display:"playfair",Georgia,"Times New Roman",serif;
+    color-scheme:dark;
+  }
+  :root[data-theme="light"] {
+    --bg:#faf4ee; --bg2:#f3ebe3; --panel:#ffffff; --panel2:#fbf6f1; --raised:#ffffff;
+    --line:#ead9d2; --line2:#dcc6bd; --ink:#2a1d20; --ink2:#4b3a3f; --muted:#7d6a70;
+    --accent:#b05656; --accent2:#964444; --accent-ink:#ffffff; --accent-soft:rgba(176,86,86,.10);
+    --good:#1f9d63; --bad:#cf4f47; --gold:#a8873f;
+    --shadow:0 1px 2px rgba(30,40,45,.08),0 10px 26px -14px rgba(30,40,45,.28);
+    --shadow-lg:0 16px 44px -16px rgba(30,40,45,.32);
+    --glass:rgba(255,255,255,.74); --chip:rgba(60,30,35,.06);
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: light) { :root:not([data-theme]) {
+    --bg:#faf4ee; --bg2:#f3ebe3; --panel:#ffffff; --panel2:#fbf6f1; --raised:#ffffff;
+    --line:#ead9d2; --line2:#dcc6bd; --ink:#2a1d20; --ink2:#4b3a3f; --muted:#7d6a70;
+    --accent:#b05656; --accent2:#964444; --accent-ink:#ffffff; --accent-soft:rgba(176,86,86,.10);
+    --good:#1f9d63; --bad:#cf4f47; --gold:#a8873f; --glass:rgba(255,255,255,.74); --chip:rgba(60,30,35,.06);
+    --shadow:0 1px 2px rgba(30,40,45,.08),0 10px 26px -14px rgba(30,40,45,.28); --shadow-lg:0 16px 44px -16px rgba(30,40,45,.32);
+    color-scheme:light; } }
+  [hidden] { display:none !important; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { height:100%; -webkit-text-size-adjust:100%; }
+  body { min-height:100%; margin:0; color:var(--ink); font-family:var(--font); -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+    background:radial-gradient(120% 60% at 50% -10%, color-mix(in srgb,var(--accent) 8%,transparent), transparent 60%) fixed, var(--bg); }
+  button { font:inherit; cursor:pointer; color:inherit; -webkit-appearance:none; appearance:none; }
+  a { color:var(--accent); text-underline-offset:2px; }
+  ::selection { background:color-mix(in srgb,var(--accent) 35%,transparent); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:8px; }
+
+  /* ============ the bar: the way back, and where you are ============ */
+  .bar { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:10px; min-height:calc(56px + var(--safe-t)); padding:calc(8px + var(--safe-t)) 14px 8px;
+    background:var(--glass); -webkit-backdrop-filter:saturate(1.4) blur(14px); backdrop-filter:saturate(1.4) blur(14px); border-bottom:1px solid var(--line); }
+  .bar::after { content:''; position:absolute; left:0; right:0; bottom:-1px; height:1px; pointer-events:none; opacity:.55;
+    background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 70%,transparent) 30%,color-mix(in srgb,var(--gold) 70%,transparent) 70%,transparent); }
+  .back { display:inline-flex; align-items:center; gap:5px; min-height:40px; margin-left:-8px; padding:0 12px 0 8px; border:0; border-radius:11px; background:transparent;
+    color:var(--ink2); font-size:.86rem; font-weight:500; text-decoration:none; white-space:nowrap; flex:0 0 auto; }
+  .back::before { content:''; width:8px; height:8px; border-left:1.8px solid currentColor; border-bottom:1.8px solid currentColor; transform:rotate(45deg); margin:0 1px 0 3px; }
+  .back:hover, .back:active { background:var(--chip); color:var(--ink); }
+  .bar .here { font-family:var(--display); font-style:italic; font-size:1.14rem; letter-spacing:.005em; margin-left:auto; color:var(--ink); }
+
+  /* ============ the shelf ============ */
+  #shelf { max-width:760px; margin:0 auto; padding:22px 18px calc(40px + var(--safe-b)); }
+  .tally:empty { display:none; }
+  .count { display:flex; align-items:baseline; gap:11px; min-width:0; }
+  .count b { font-family:var(--display); font-weight:500; font-size:3.1rem; line-height:.95; letter-spacing:-.02em; font-variant-numeric:lining-nums; }
+  .count .lbl { font-size:.68rem; letter-spacing:.13em; text-transform:uppercase; font-weight:600; color:var(--muted); white-space:nowrap; }
+  .strip { flex:1 1 auto; min-width:0; height:30px; display:flex; align-items:flex-end; justify-content:flex-end; gap:3px; overflow:hidden; align-self:center; }
+  .strip i { flex:0 1 5px; min-width:1px; border-radius:1.5px; background:var(--line2); }
+  @media (max-width:420px) { .strip { gap:2px; } }
+  .strip i.k-page { background:var(--accent); } .strip i.k-pdf { background:var(--gold); } .strip i.k-picture { background:var(--good); }
+  .tally .sub { margin:9px 0 0; font-size:.8rem; color:var(--muted); }
+
+  .find { margin:18px 0 2px; display:flex; flex-direction:column; gap:11px; }
+  html:not(.js) .find { display:none; }
+  .find input { width:100%; min-height:46px; padding:0 16px; border:1px solid var(--line2); border-radius:14px; background:var(--panel); color:var(--ink);
+    font:inherit; font-size:16px; box-shadow:var(--shadow); -webkit-appearance:none; appearance:none; }
+  .find input::placeholder { color:var(--muted); }
+  .find input:focus { outline:none; border-color:var(--accent); }
+  .find input::-webkit-search-cancel-button { -webkit-appearance:none; appearance:none; width:22px; height:22px; margin:0 -4px 0 8px; cursor:pointer; background:var(--muted);
+    -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M6 6l10 10M16 6L6 16' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M6 6l10 10M16 6L6 16' stroke='%23000' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat; }
+  #list.narrow .dayh span { display:none; }
+  .kinds { display:flex; flex-wrap:wrap; gap:7px; }
+  .kinds:empty { display:none; }
+  .pill { display:inline-flex; align-items:center; gap:6px; min-height:34px; padding:0 13px; border:1px solid var(--line2); border-radius:99px; background:transparent;
+    color:var(--ink2); font-size:.8rem; font-weight:500; text-decoration:none; white-space:nowrap; transition:background .15s,border-color .15s; }
+  .pill:hover, .pill:active { background:var(--chip); border-color:var(--muted); }
+  .pill small { font-size:.72rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .pill[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--ink); }
+  .pill[aria-pressed="true"] small { color:var(--accent); }
+  .pill.pri { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:640; }
+  .pill.danger { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 45%,transparent); }
+  .pill[disabled] { opacity:.5; }
+
+  .dayh { display:flex; align-items:center; gap:12px; margin:24px 0 2px; font:inherit; }
+  .dayh b, .dayh span { font-size:.66rem; letter-spacing:.13em; text-transform:uppercase; font-weight:600; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .dayh b { color:var(--ink2); } .dayh span { color:var(--muted); font-weight:500; }
+  .dayh::after { content:''; order:1; flex:1 1 auto; height:1px; background:var(--line); }
+  .dayh span { order:2; }
+
+  .thing { position:relative; display:flex; align-items:flex-start; margin:0 -10px; border-radius:16px; }
+  .thing > .open { flex:1 1 auto; min-width:0; display:flex; gap:14px; padding:11px 0 11px 10px; color:inherit; text-decoration:none; border-radius:16px; }
+  .thing:hover, .thing.on { background:var(--chip); }
+  .thing.on { box-shadow:inset 2px 0 0 var(--accent); }
+  .cover { flex:0 0 auto; position:relative; width:69px; height:92px; overflow:hidden; border-radius:6px; background:var(--panel); border:1px solid var(--line2);
+    box-shadow:var(--shadow); }
+  .cover .mini { position:absolute; left:0; top:0; width:390px; height:520px; border:0; transform:scale(.177); transform-origin:0 0; pointer-events:none; background:#fff; }
+  .cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .cover .greek { position:absolute; left:0; top:0; width:312px; height:416px; padding:30px 28px; transform:scale(.2212); transform-origin:0 0; overflow:hidden;
+    font:500 13.5px/1.55 var(--font); color:var(--ink2); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .cover .greek::after { content:''; position:absolute; left:0; right:0; bottom:0; height:120px; background:linear-gradient(transparent,var(--panel)); }
+  .cover .plate { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; }
+  .cover .plate b { font-family:var(--display); font-style:italic; font-weight:500; font-size:1.35rem; color:var(--ink2); letter-spacing:.01em; }
+  .cover .plate i { font-style:normal; font-size:.54rem; letter-spacing:.12em; text-transform:uppercase; font-weight:600; color:var(--muted); }
+  .cover.k-pdf { border-top:2px solid var(--gold); } .cover.k-page { border-color:var(--line2); }
+  .words { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:4px; padding-top:1px; }
+  .eye { font-size:.64rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .newmark { display:none; font-style:normal; color:var(--accent); margin-right:.7em; }
+  .newmark::before { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--accent); margin-right:.5em; vertical-align:.08em; }
+  .thing.new .newmark { display:inline; }
+  .title { font-family:var(--display); font-style:italic; font-weight:500; font-size:1.17rem; line-height:1.26; letter-spacing:-.005em; color:var(--ink); text-wrap:pretty;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .peek { font-size:.83rem; line-height:1.45; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .from { font-size:.76rem; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
+  .from b { font-weight:560; color:var(--ink2); }
+  .more { flex:0 0 auto; width:44px; height:44px; margin:8px 0 0; border:0; border-radius:12px; background:transparent; display:grid; place-items:center; }
+  html:not(.js) .more { display:none; }
+  .more i { width:4px; height:4px; border-radius:50%; background:var(--muted); box-shadow:-7px 0 0 var(--muted), 7px 0 0 var(--muted); }
+  .more:hover, .more:active { background:var(--chip); } .more:hover i { background:var(--ink); box-shadow:-7px 0 0 var(--ink), 7px 0 0 var(--ink); }
+  html.js #list:not(.all) .later { display:none; }
+  #list.all .showall { display:none; }
+  .showall { display:flex; align-items:baseline; gap:9px; width:100%; margin:22px 0 0; padding:14px 2px 4px; border:0; border-top:1px dashed var(--line2); background:transparent; text-align:left; }
+  html:not(.js) .showall { display:none; }
+  .showall b { font-family:var(--display); font-weight:500; font-size:1.7rem; line-height:1; font-variant-numeric:lining-nums; }
+  .showall { font-size:.68rem; letter-spacing:.13em; text-transform:uppercase; font-weight:600; color:var(--muted); }
+  .showall b { letter-spacing:-.01em; color:var(--ink); }
+  .showall span { margin-left:auto; color:var(--accent); letter-spacing:.06em; }
+  .empty, .nomatch { padding:44px 4px; }
+  .empty b, .nomatch b { display:block; font-family:var(--display); font-style:italic; font-weight:500; font-size:1.5rem; margin:0 0 8px; }
+  .empty p, .nomatch p { margin:0; max-width:34em; font-size:.9rem; line-height:1.55; color:var(--muted); }
+  .gone { margin:34px 0 0; border-top:1px solid var(--line); padding-top:6px; }
+  .gone summary { display:flex; align-items:baseline; gap:8px; min-height:44px; padding:12px 0; cursor:pointer; list-style:none; font-size:.68rem; letter-spacing:.13em; text-transform:uppercase; font-weight:600; color:var(--muted); }
+  .gone summary::-webkit-details-marker { display:none; }
+  .gone summary b { color:var(--ink2); } .gone summary span { margin-left:auto; letter-spacing:.04em; text-transform:none; font-weight:400; font-size:.76rem; }
+  .grow { display:flex; align-items:center; gap:12px; padding:9px 0; }
+  .grow > div { flex:1 1 auto; min-width:0; }
+  .grow b { display:block; font-weight:560; font-size:.9rem; color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .grow span { display:block; font-size:.74rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* ============ the reader: one file, open ============ */
+  #reader { position:fixed; inset:0; z-index:30; display:flex; flex-direction:column; background:var(--bg); }
+  #reader .bar { position:relative; flex:0 0 auto; }
+  .rt { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; line-height:1.2; }
+  .rt b { font-family:var(--display); font-style:italic; font-weight:400; font-size:1.06rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rt span { font-size:.62rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:3px; font-variant-numeric:tabular-nums; }
+  .rforms { display:none; gap:6px; flex:0 0 auto; }
+  .ract { display:none; flex:0 0 auto; }
+  #reader .more { margin:0 -6px 0 0; }
+  #rbody { flex:1 1 auto; min-height:0; position:relative; overflow:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
+  #rbody:focus { outline:none; } #rbody:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:0; }
+  #rbody > iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#fff; }
+  #rbody > .pic { min-height:100%; display:grid; place-items:center; padding:18px; background:var(--bg2); }
+  #rbody > .pic img { max-width:100%; height:auto; border-radius:6px; box-shadow:var(--shadow-lg); }
+  .read { max-width:720px; margin:0 auto; padding:26px 20px calc(60px + var(--safe-b)); }
+  .read.plain { font-size:1rem; line-height:1.62; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .read.mono { max-width:none; font-family:var(--mono); font-size:.8rem; line-height:1.55; white-space:pre; overflow-x:auto; }
+  .read .cut { margin-top:24px; padding:12px 14px; border:1px dashed var(--line2); border-radius:12px; font:400 .82rem/1.5 var(--font); color:var(--muted); white-space:normal; }
+  .wait { padding:60px 20px; text-align:center; font-family:var(--display); font-style:italic; font-size:1.1rem; color:var(--muted); }
+  .doc { font-size:1rem; line-height:1.62; overflow-wrap:anywhere; }
+  .doc > :first-child { margin-top:0; }
+  .doc p { margin:0 0 .8em; }
+  .doc h1, .doc h2 { font-family:var(--display); font-weight:500; letter-spacing:-.01em; line-height:1.2; text-wrap:balance; }
+  .doc h1 { font-style:italic; font-size:1.9rem; margin:0 0 .6em; } .doc h2 { font-size:1.38rem; margin:1.7em 0 .5em; padding-top:.9em; border-top:1px solid var(--line); }
+  .doc h3, .doc h4, .doc h5, .doc h6 { font-weight:650; line-height:1.3; margin:1.4em 0 .4em; }
+  .doc h3 { font-size:1.06rem; } .doc h4, .doc h5, .doc h6 { font-size:.7rem; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
+  .doc strong, .doc b { font-weight:650; }
+  .doc ul, .doc ol { margin:.2em 0 .9em; padding-left:1.35em; } .doc li { margin:.25em 0; } .doc li::marker { color:var(--muted); } .doc li > p { margin:0 0 .3em; }
+  .doc blockquote { margin:1em 0; padding:2px 0 2px 15px; border-left:2px solid var(--accent); color:var(--ink2); } .doc blockquote > :last-child { margin-bottom:0; }
+  .doc hr { border:0; border-top:1px solid var(--line); margin:1.8em 0; }
+  .doc a { color:var(--accent); text-decoration-thickness:1px; }
+  .doc code { background:var(--chip); padding:.08em .3em; border-radius:4px; font-family:var(--mono); font-size:.84em; }
+  .doc pre { background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; margin:0 0 1em; }
+  .doc pre code { background:none; padding:0; font-size:.8rem; line-height:1.55; }
+  .doc .tablewrap { margin:.9em 0 1.1em; overflow-x:auto; }
+  .doc table { border-collapse:collapse; width:100%; font-size:.88rem; line-height:1.45; overflow-wrap:normal; }
+  .doc th { text-align:left; font-weight:600; color:var(--ink2); padding:7px 12px 7px 0; border-bottom:1px solid var(--line2); white-space:nowrap; }
+  .doc td { padding:7px 12px 7px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  .doc img { max-width:100%; border-radius:8px; }
+  .doc .tick { display:inline-block; width:.8em; height:.8em; margin-right:.55em; border:1.5px solid var(--muted); border-radius:3px; vertical-align:-.06em; }
+  .doc .tick.on { background:var(--accent); border-color:var(--accent); }
+  .doc li:has(> .tick), .doc li:has(> p:first-child > .tick) { list-style:none; margin-left:-1.25em; }
+  .stand { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:34px 24px calc(34px + var(--safe-b)); text-align:center; }
+  .stand .cover { width:132px; height:176px; border-radius:10px; flex:0 0 auto; }
+  .stand .cover .plate b { font-size:2.2rem; } .stand .cover .plate i { font-size:.62rem; }
+  .stand h3 { margin:6px 0 0; font-family:var(--display); font-style:italic; font-weight:500; font-size:1.5rem; line-height:1.25; max-width:min(22em,100%); text-wrap:balance; overflow-wrap:anywhere; }
+  .stand p { overflow-wrap:anywhere; margin:0; max-width:30em; font-size:.88rem; line-height:1.5; color:var(--muted); }
+  .stand .acts { display:flex; flex-wrap:wrap; justify-content:center; gap:9px; margin-top:4px; }
+  .stand .pill { min-height:44px; padding:0 20px; font-size:.9rem; }
+
+  /* ============ the sheet: everything about one thing ============ */
+  dialog#sheet { width:100%; max-width:560px; max-height:calc(100dvh - 34px - var(--safe-t)); margin:auto auto 0; padding:0; border:1px solid var(--line); border-bottom:0;
+    border-radius:22px 22px 0 0; background:var(--bg); color:var(--ink); box-shadow:var(--shadow-lg); overflow:auto; }
+  dialog#sheet[open] { animation:sheetup .3s cubic-bezier(.2,.8,.2,1); }
+  dialog#sheet::backdrop { background:rgba(8,5,7,.58); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); }
+  @keyframes sheetup { from { transform:translateY(40px); opacity:0; } }
+  .sh { padding:8px 20px calc(22px + var(--safe-b)); }
+  .sh .grab { width:38px; height:4px; border-radius:9px; background:var(--line2); margin:0 auto 16px; }
+  .sh .eye { display:block; }
+  .sh h3 { margin:6px 0 0; font-family:var(--display); font-style:italic; font-weight:500; font-size:1.5rem; line-height:1.24; letter-spacing:-.005em; text-wrap:pretty; overflow-wrap:anywhere; }
+  .sh .said { margin:9px 0 0; font-size:.88rem; line-height:1.5; color:var(--ink2); display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+  .sh .form { margin:18px 0 0; padding:15px 0 0; border-top:1px solid var(--line); }
+  .sh .form .eye b { color:var(--ink2); font-weight:650; }
+  .sh .fname { display:block; margin:4px 0 11px; font-family:var(--mono); font-size:.78rem; color:var(--ink2); overflow-wrap:anywhere; }
+  .sh .acts { display:flex; flex-wrap:wrap; gap:8px; }
+  .sh .acts .pill { min-height:40px; padding:0 15px; font-size:.84rem; }
+  .sh .chat { display:flex; align-items:baseline; gap:8px; width:100%; margin:18px 0 0; padding:15px 0 0; border:0; border-top:1px solid var(--line); background:transparent; text-align:left;
+    font-size:.86rem; color:var(--muted); }
+  .sh .chat b { color:var(--ink); font-family:var(--display); font-style:italic; font-weight:500; font-size:1.02rem; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sh .chat span { margin-left:auto; color:var(--accent); white-space:nowrap; font-size:.8rem; }
+  .sh .last { display:flex; align-items:center; gap:12px; margin:18px 0 0; padding:15px 0 0; border-top:1px solid var(--line); }
+  .sh .last p { flex:1 1 auto; margin:0; font-size:.76rem; line-height:1.45; color:var(--muted); }
+
+  .toast { position:fixed; left:50%; bottom:calc(26px + var(--safe-b)); z-index:80; transform:translateX(-50%) translateY(8px); display:flex; align-items:center; gap:14px;
+    max-width:92vw; padding:11px 17px; border:1px solid var(--line2); border-radius:12px; background:var(--panel); color:var(--ink); font-size:.86rem; font-weight:500;
+    box-shadow:var(--shadow-lg); opacity:0; visibility:hidden; pointer-events:none; transition:opacity .25s,transform .25s,visibility 0s .25s; white-space:nowrap; }
+  .toast.show { opacity:1; visibility:visible; transform:translateX(-50%); pointer-events:auto; transition-delay:0s; }
+  .toast span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .toast button { border:0; border-radius:9px; background:var(--accent); color:var(--accent-ink); font-weight:640; padding:8px 14px; min-height:36px; margin:-4px -9px -4px 0; }
+
+  /* ============ a wide screen: the shelf on the left, the open file beside it ============ */
+  @media (min-width:1000px) {
+    html.js, html.js body { height:100%; overflow:hidden; }
+    html.js body { display:grid; grid-template-columns:minmax(400px,460px) 1fr; grid-template-rows:auto 1fr; }
+    html.js body > .bar { grid-column:1; grid-row:1; position:relative; }
+    html.js #shelf { grid-column:1; grid-row:2; overflow-y:auto; margin:0; max-width:none; padding:22px 22px 40px; border-right:1px solid var(--line); }
+    html.js #reader { position:relative; inset:auto; grid-column:2; grid-row:1 / span 2; z-index:1; min-width:0; }
+    html.js #reader[hidden] { display:flex !important; }
+    html.js #reader .back { display:none; }
+    html.js #reader .bar { padding-left:22px; min-height:56px; }
+    html.js .rforms, html.js .ract { display:flex; }
+    html.js #reader.none .bar { visibility:hidden; }
+    dialog#sheet { margin:auto; border-radius:22px; border-bottom:1px solid var(--line); }
+    .sh .grab { visibility:hidden; margin-bottom:6px; }
+    .toast { left:230px; max-width:420px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+</style>
+</head>
+<body data-csrf="{{ csrf }}" data-open="{{ open_name }}">
+<header class="bar" id="top"><a class="back" id="back" href="/studio/console/">Console</a><span class="here">Files</span></header>
+<main id="shelf">
+  {% include "studio/files_list.html" %}
+</main>
+<section id="reader" class="none" hidden aria-label="The open file">
+  <div class="bar"><button class="back" id="rback" type="button">Files</button>
+    <div class="rt"><b id="rtitle"></b><span id="rsub"></span></div>
+    <div class="rforms" id="rforms"></div>
+    <a class="pill ract" id="rdown" href="#">Download</a>
+    <button class="more" id="rmore" type="button" aria-label="More about this file"><i></i></button></div>
+  <div id="rbody" tabindex="0"></div>
+</section>
+<dialog id="sheet" aria-label="About this file"><div class="sh" id="sh"></div></dialog>
+<div class="toast" id="toast" role="status"><span id="toastt"></span><button id="toastb" type="button" hidden></button></div>
+<script src="{% static 'studio/vendor/marked.min.js' %}"></script>
+<script src="{% static 'studio/vendor/purify.min.js' %}"></script>
+<script nonce="{{ csp_nonce }}">
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var all = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+  var csrf = document.body.dataset.csrf, HOME = '/studio/console/files/';
+  var wide = matchMedia('(min-width:1000px)');
+  // (Kept by name in objects with nothing inherited: a file may be called anything, "constructor" included.)
+  var things = Object.create(null), order = [], chats = null, kind = '', seen = 0, now = Math.floor(Date.now() / 1000);
+  var open = null;  // { t: the thing, f: the form of it that is shown }
+  try { seen = +localStorage.getItem('files.seen') || 0; } catch (e) {}
+
+  // ---- the list ----
+  function scan() {
+    things = Object.create(null); order = [];
+    all('.thing').forEach(function (el) {
+      var t; try { t = JSON.parse(el.dataset.thing); } catch (e) { return; }
+      t.el = el; t.search = el.dataset.search || ''; t.kinds = (el.dataset.kinds || '').trim().split(/\s+/);
+      things[t.key] = t; order.push(t);
+      // New: made since this page was last looked at. The first look marks nothing.
+      el.classList.toggle('new', !!seen && t.at > seen);
+      el.querySelector('.more').onclick = function () { sheet(t); };
+      el.querySelector('.open').onclick = function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+        var f = t.forms[0];
+        if (!readable(f)) return;  // a PDF on a phone, or a kind a browser does not show: the link itself is right
+        e.preventDefault(); read(t, f, true);
+      };
+    });
+    var sa = $('showall'); if (sa) sa.onclick = function () { $('list').classList.add('all', 'opened'); };
+    all('[data-restore]').forEach(function (b) { b.onclick = function () { b.disabled = true; putBack(b.dataset.restore); }; });
+    $('find').hidden = !order.length;
+    // The list was drawn again: what is open is now the new list's thing of that name, if it is still there.
+    if (open && things[open.t.key]) { var same = things[open.t.key]; open = { t: same, f: same.forms.filter(function (x) { return x.name === open.f.name; })[0] || same.forms[0] }; }
+    paintKinds(); paintChats(); filter(); mark();
+  }
+  function paintKinds() {
+    var counts = {}, words = { page: 'Pages', pdf: 'PDFs', text: 'Text', picture: 'Pictures', other: 'Other' }, box = $('kinds');
+    order.forEach(function (t) { t.kinds.forEach(function (k, i) { if (t.kinds.indexOf(k) === i) counts[k] = (counts[k] || 0) + 1; }); });
+    var have = Object.keys(words).filter(function (k) { return counts[k]; });
+    if (kind && !counts[kind]) kind = '';
+    box.innerHTML = have.length < 2 ? '' : '<button type="button" class="pill" data-k="" aria-pressed="' + (!kind) + '">All <small>' + order.length + '</small></button>'
+      + have.map(function (k) { return '<button type="button" class="pill" data-k="' + k + '" aria-pressed="' + (kind === k) + '">' + words[k] + ' <small>' + counts[k] + '</small></button>'; }).join('');
+    all('button', box).forEach(function (b) { b.onclick = function () { kind = b.dataset.k; paintKinds(); filter(); }; });
+  }
+  function filter() {
+    var q = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
+    order.forEach(function (t) {
+      var hay = t.search + ' ' + (t.chatName || '').toLowerCase() + ' ' + (index[t.key] || '');
+      var ok = (!kind || t.kinds.indexOf(kind) !== -1) && q.every(function (w) { return hay.indexOf(w) !== -1; });
+      t.el.hidden = !ok; shown += ok;
+    });
+    all('#list .day').forEach(function (d) { d.hidden = !d.querySelector('.thing:not([hidden])'); });
+    var narrowed = !!(kind || q.length);
+    // A search looks through everything, whatever was folded away.
+    $('list').classList.toggle('all', narrowed || $('list').classList.contains('opened'));
+    $('list').classList.toggle('narrow', narrowed);
+    $('nomatch').hidden = !(narrowed && !shown && order.length);
+  }
+  function mark() { order.forEach(function (t) { t.el.classList.toggle('on', !!open && open.t.key === t.key); }); }
+  // Every file's own words, asked for once the page is drawn: the box finds by a name and the first
+  // lines at once, and by anything a file says a moment later, with no request per letter typed.
+  var index = Object.create(null);
+  function loadIndex() {
+    return fetch(HOME + '?as=json&text=1', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d || !d.things) return;
+      index = Object.create(null); d.things.forEach(function (x) { index[x.key] = x.text || ''; });
+      if ($('q').value.trim()) filter();
+    }).catch(function () {});
+  }
+
+  // ---- which chat made it ----
+  function paintChats() {
+    if (!chats) return;
+    order.forEach(function (t) {
+      var c = t.chat && chats.filter(function (x) { return x.id === t.chat || x.id.indexOf(t.chat) === 0; })[0], el = t.el.querySelector('.from');
+      t.chatName = c ? c.title || 'a chat' : ''; t.chatId = c ? c.id : '';
+      el.hidden = !c; if (c) el.innerHTML = 'From <b>' + esc(t.chatName) + '</b>';
+    });
+  }
+  fetch('/console-api/conversations', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    if (d && d.conversations) { chats = d.conversations; paintChats(); }
+  }).catch(function () {});
+
+  // ---- reading one ----
+  function readable(f) { return f.opens && (f.kind !== 'pdf' || (navigator.pdfViewerEnabled && wide.matches)); }
+  function when(t) { return (t.day === 'Today' || t.day === 'Yesterday' ? t.day.toLowerCase() : t.day) + ' ' + t.clock; }
+  function stand(t, f, why) {
+    var box = document.createElement('div'); box.className = 'stand';
+    box.innerHTML = '<span class="cover k-' + f.kind + '"><span class="plate"><b>' + esc(f.word) + '</b>' + (f.pages ? '<i>' + f.pages + ' page' + (f.pages === 1 ? '' : 's') + '</i>' : '') + '</span></span>'
+      + '<h3>' + esc(t.title) + '</h3><p>' + esc(why) + '</p><div class="acts">'
+      + (f.opens ? '<a class="pill pri" href="' + f.href + '?open=1&amp;bare=1">Open the ' + esc(f.word) + '</a>' : '')
+      + '<a class="pill' + (f.opens ? '' : ' pri') + '" href="' + f.href + '">Download</a></div>';
+    return box;
+  }
+  var MD_CLEAN = { USE_PROFILES: { html: true }, ALLOW_DATA_ATTR: false, FORBID_ATTR: ['style', 'id', 'name', 'form', 'formaction', 'srcset', 'action'],
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'label', 'fieldset', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'svg', 'math', 'video', 'audio', 'dialog', 'marquee'] };
+  var CUT = 600000;
+  if (window.marked && window.DOMPurify) {
+    marked.setOptions({ gfm: true, breaks: false });
+    marked.use({ renderer: { html: function (h) { return esc(typeof h === 'string' ? h : ((h && (h.raw || h.text)) || '')); } } });
+  }
+  function words(f, text) {
+    var box = document.createElement('div'), cut = text.length > CUT;
+    if (cut) text = text.slice(0, CUT);
+    if (f.md && window.marked && window.DOMPurify) {
+      // A file the agent wrote is words, never page: raw markup in it is shown as the characters it is (set up above).
+      box.className = 'read doc';
+      // A task list's boxes are drawn as marks: the cleaner takes every form control out.
+      var html = marked.parse(text).replace(/<input\b[^>]{0,200}>/gi, function (m) {
+        return /type="?checkbox/i.test(m) ? '<span class="tick' + (/\schecked\b/i.test(m) ? ' on" aria-label="done"' : '" aria-label="not done"') + ' role="img"></span>' : m; });
+      // It is made in a template, where nothing is fetched and nothing runs, and put on the page
+      // only when what may not be there is gone: a picture that is not inside the file would
+      // otherwise have been asked for, of this site, with his session.
+      var tpl = document.createElement('template');
+      tpl.innerHTML = DOMPurify.sanitize(html, MD_CLEAN);
+      all('a[href]', tpl.content).forEach(function (a) {
+        if (!/^https?:/i.test(a.getAttribute('href'))) { a.replaceWith(document.createTextNode(a.textContent)); return; }
+        a.target = '_blank'; a.rel = 'noopener noreferrer';
+      });
+      all('img', tpl.content).forEach(function (im) { if (!/^data:image\/(png|jpeg|gif|webp);/i.test(im.getAttribute('src') || '')) im.replaceWith(document.createTextNode(im.alt || '')); });
+      all('table', tpl.content).forEach(function (tb) { var w = document.createElement('div'); w.className = 'tablewrap'; tb.parentNode.insertBefore(w, tb); w.appendChild(tb); });
+      box.appendChild(tpl.content);
+    } else { box.className = 'read ' + (f.mono ? 'mono' : 'plain'); box.textContent = text; }
+    if (cut) { var n = document.createElement('div'); n.className = 'cut'; n.textContent = 'This is the first part. The whole file is in the download.'; box.appendChild(n); }
+    return box;
+  }
+  var reading = 0;
+  function show(t, f) {
+    var body = $('rbody'), src = f.href + '?open=1&bare=1', mine = ++reading;
+    var was = open;
+    open = { t: t, f: f };
+    $('reader').hidden = false; $('reader').classList.remove('none'); cover();
+    // On a phone the reader is the whole screen: the keyboard starts at its way back.
+    if (!wide.matches && !was) $('rback').focus();
+    $('rtitle').textContent = t.title;
+    $('rsub').textContent = f.word + ' · ' + f.size + (f.pages ? ' · ' + f.pages + ' page' + (f.pages === 1 ? '' : 's') : '') + ' · ' + when(t);
+    $('rdown').href = f.href; $('rdown').setAttribute('download', f.name);
+    $('rforms').innerHTML = t.forms.length < 2 ? '' : t.forms.map(function (x, i) { return '<button type="button" class="pill" data-i="' + i + '" aria-pressed="' + (x === f) + '">' + esc(x.word) + '</button>'; }).join('');
+    all('button', $('rforms')).forEach(function (b) { b.onclick = function () { read(t, t.forms[+b.dataset.i], false); }; });
+    body.innerHTML = ''; body.scrollTop = 0;
+    document.title = t.title + ' · Files';
+    mark();
+    if (!f.opens) return body.appendChild(stand(t, f, 'A browser does not show this kind of file. Download it to open it.'));
+    if (f.kind === 'pdf' && !(navigator.pdfViewerEnabled && wide.matches)) return body.appendChild(stand(t, f, 'A PDF opens in this device’s own reader.'));
+    if (f.kind === 'page' || f.kind === 'pdf') {
+      var fr = document.createElement('iframe'); fr.title = t.title;
+      // Paper: the page gets no scripts and no origin from its own policy, and none from this frame either; a link in it that asks for a new tab may open one. A PDF is the browser's reader, which a sandbox would stop.
+      if (f.kind === 'page') fr.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+      fr.src = src; return body.appendChild(fr);
+    }
+    if (f.kind === 'picture') { var p = document.createElement('div'); p.className = 'pic'; var im = document.createElement('img'); im.alt = t.title; im.src = src; p.appendChild(im); return body.appendChild(p); }
+    body.innerHTML = '<div class="wait">Opening…</div>';
+    fetch(src, { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw 0; return r.text(); }).then(function (text) {
+      if (mine !== reading) return; body.innerHTML = ''; body.appendChild(words(f, text));
+    }).catch(function () { if (mine !== reading) return; body.innerHTML = ''; body.appendChild(stand(t, f, 'It could not be opened here just now.')); });
+  }
+  // The address and the window's history. An entry that shows a file says which (its state names
+  // the thing and the form); an entry with no state is the list. So Back and Forward always show
+  // what the address says. `pushed` marks an entry this page put on top of its own list: closing
+  // such a file is a step back, and closing one that was landed on from a link leaves the list here.
+  function held() { var s = history.state; return s && s.key ? s : null; }
+  function addr(t, f, push) {
+    var cur = held(), st = { key: t.key, name: f.name, pushed: cur ? !!cur.pushed : !!push };
+    try { if (push && !cur) history.pushState(st, '', f.href + '?view=1'); else history.replaceState(st, '', f.href + '?view=1'); } catch (e) {}
+  }
+  function read(t, f, push) { show(t, f); addr(t, f, push); }
+  // On a phone the open file covers the list: nothing under it takes the keyboard.
+  function cover() { var on = !!open && !wide.matches; $('shelf').inert = on; $('top').inert = on; }
+  function shut() {
+    var was = open;
+    reading++; open = null; $('rbody').innerHTML = ''; document.title = 'Files'; mark();
+    $('reader').classList.add('none'); $('reader').hidden = true; $('rtitle').textContent = ''; $('rsub').textContent = ''; $('rforms').innerHTML = '';
+    cover();
+    if (was && !wide.matches && things[was.t.key]) { try { things[was.t.key].el.querySelector('.open').focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function close() {
+    if (held() && held().pushed) return history.back();
+    try { history.replaceState(null, '', HOME); } catch (e) {}
+    shut(); landWide();
+  }
+  window.addEventListener('popstate', function (e) {
+    var st = e.state, t = st && st.key && things[st.key], f = t && (t.forms.filter(function (x) { return x.name === st.name; })[0] || t.forms[0]);
+    if (f) return show(t, f);
+    // (An entry for a thing that has since been removed is the list.)
+    if (st && st.key) { try { history.replaceState(null, '', HOME); } catch (x) {} }
+    shut(); landWide();
+  });
+  // On a wide screen the newest thing that can be read is open beside the list, so the page never
+  // shows an empty half. It is the list's own view (the address stays the list's).
+  function landWide() {
+    if (!wide.matches || open || held()) return;
+    var t = order.filter(function (x) { return !x.el.hidden && !x.going && readable(x.forms[0]); })[0];
+    if (t) show(t, t.forms[0]);
+  }
+  $('rback').onclick = close;
+  $('rmore').onclick = function () { if (open) sheet(open.t); };
+  wide.addEventListener('change', function () {
+    // A file the wide screen opened by itself is not one a phone was asked for.
+    if (!wide.matches && open && !held()) shut();
+    else if (open) show(open.t, open.f);
+    landWide(); cover();
+  });
+
+  // ---- the sheet ----
+  // (A file fetched to be shared is that version of it: a file rewritten under its name is fetched again.)
+  var blobs = Object.create(null);
+  function blob(f, t) { var k = f.name + '\n' + f.bytes + '\n' + t.at; return blobs[k] || (blobs[k] = fetch(f.href, { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw 0; return r.blob(); }).catch(function (e) { delete blobs[k]; throw e; })); }
+  function canShare(f) { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], f.name, { type: f.share })] })); } catch (e) { return false; } }
+  function sheet(t) {
+    var h = '<div class="grab"></div><span class="eye">' + esc(t.words) + ' · ' + esc(when(t)) + '</span><h3>' + esc(t.title) + '</h3>' + (t.peek ? '<p class="said">' + esc(t.peek) + '</p>' : '');
+    t.forms.forEach(function (f, i) {
+      h += '<div class="form"><span class="eye"><b>' + esc(f.word) + '</b> · ' + esc(f.size) + (f.pages ? ' · ' + f.pages + ' page' + (f.pages === 1 ? '' : 's') : '') + '</span><span class="fname">' + esc(f.name) + '</span><div class="acts">'
+        + (f.opens ? '<a class="pill pri" data-read="' + i + '" href="' + f.href + (readable(f) ? '?view=1' : '?open=1&amp;bare=1') + '">' + (f.kind === 'pdf' ? 'Open' : 'Read') + '</a>' : '')
+        + '<a class="pill" href="' + f.href + '" download="' + esc(f.name) + '">Download</a>'
+        + (canShare(f) ? '<button type="button" class="pill" data-share="' + i + '">Share</button>' : '')
+        + '<button type="button" class="pill" data-copy="' + i + '">Copy link</button></div></div>';
+    });
+    if (t.chatId) h += '<button type="button" class="chat" id="shchat">From <b>' + esc(t.chatName) + '</b><span>Open the chat</span></button>';
+    h += '<div class="last"><p>Removing takes ' + (t.forms.length > 1 ? 'all ' + t.forms.length + ' files' : 'it') + ' off this list. It can be put back for {{ keep_days }} days.</p><button type="button" class="pill danger" id="shremove">Remove</button></div>';
+    $('sh').innerHTML = h;
+    all('[data-read]', $('sh')).forEach(function (a) { a.onclick = function (e) { var f = t.forms[+a.dataset.read]; $('sheet').close(); if (!readable(f) || e.metaKey || e.ctrlKey) return; e.preventDefault(); read(t, f, true); }; });
+    all('[data-share]', $('sh')).forEach(function (b) {
+      var f = t.forms[+b.dataset.share];
+      // The file is fetched when the sheet opens: a share has to follow the tap at once, and cannot wait for a download.
+      if (f.bytes < 30 * 1024 * 1024) blob(f, t).catch(function () {});
+      b.onclick = function () {
+        b.disabled = true;
+        blob(f, t).then(function (bl) { return navigator.share({ files: [new File([bl], f.name, { type: f.share })], title: t.title }); })
+          .catch(function (e) { if (!e || e.name !== 'AbortError') toast('It could not be shared from here. Download it instead.'); }).then(function () { b.disabled = false; });
+      };
+    });
+    all('[data-copy]', $('sh')).forEach(function (b) { b.onclick = function () {
+      var f = t.forms[+b.dataset.copy], url = location.origin + f.href + (f.opens ? '?open=1' : '');
+      (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast('Link copied. It opens for you, signed in.'); }, function () { toast('This browser would not copy it.'); });
+    }; });
+    if ($('shchat')) $('shchat').onclick = function () { location.href = '/studio/console/#chat=' + encodeURIComponent(t.chatId); };
+    $('shremove').onclick = function () { $('sheet').close(); remove(t); };
+    if (!$('sheet').open) $('sheet').showModal();
+    $('sheet').scrollTop = 0;
+  }
+  $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) $('sheet').close(); });
+
+  // ---- taking away, putting back ----
+  function post(body) {
+    return fetch('/studio/console/files-act', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false }; }); });
+  }
+  function redraw() {
+    return fetch(HOME + '?part=list', { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw 0; return r.text(); }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html'), was = $('list').classList.contains('opened'), gone = !!document.querySelector('.gone[open]');
+      ['tally', 'list', 'gone'].forEach(function (id) { var from = doc.getElementById(id); if (from) $(id).replaceWith(document.importNode(from, true)); });
+      if (was) $('list').classList.add('all', 'opened');
+      if (gone && document.querySelector('.gone')) document.querySelector('.gone').open = true;
+      scan(); loadIndex();
+      if (open && !things[open.t.key]) close();
+    });
+  }
+  function remove(t) {
+    if (t.going) return;
+    // It is gone from the page at the tap, the open file with it; the box is told after.
+    t.going = true; t.el.hidden = true;
+    if (open && open.t.key === t.key) close();
+    function stays(why) { t.going = false; t.el.hidden = false; filter(); toast(why || 'It could not be removed just now.'); }
+    post({ action: 'remove', names: t.forms.map(function (f) { return f.name; }) }).then(function (d) {
+      if (!d.ok) return stays(d.error);
+      toast('Removed “' + t.title + '”', 'Undo', function () { putBack(d.token); }, 9000);
+      redraw().catch(function () {});
+    }, function () { stays(); });
+  }
+  function putBack(token) {
+    function again() { all('[data-restore]').forEach(function (b) { b.disabled = false; }); }
+    post({ action: 'restore', token: token }).then(function (d) {
+      toast(d.ok ? 'It is back on the list' : (d.error || 'It could not be put back just now.'));
+      redraw().then(function () {
+        // Back on the list means in sight: an older thing is behind the fold otherwise.
+        var t = d.ok && order.filter(function (x) { return x.forms.some(function (f) { return (d.names || []).indexOf(f.name) !== -1; }); })[0];
+        if (!t) return;
+        if (t.el.classList.contains('later')) $('list').classList.add('all', 'opened');
+        if (t.el.offsetParent !== null) t.el.scrollIntoView({ block: 'nearest' });
+      }).catch(again);
+    }, function () { again(); toast('It could not be put back just now.'); });
+  }
+  var toastTimer = 0;
+  function untoast() { $('toast').classList.remove('show'); $('toastb').hidden = true; $('toastb').onclick = null; }
+  function toast(text, act, fn, ms) {
+    $('toastt').textContent = text; $('toastb').hidden = !act; $('toastb').textContent = act || '';
+    $('toastb').onclick = function () { untoast(); if (fn) fn(); };
+    $('toast').classList.add('show'); clearTimeout(toastTimer);
+    toastTimer = setTimeout(untoast, ms || 3200);
+  }
+
+  // ---- the rest ----
+  $('q').addEventListener('input', filter);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !$('sheet').open) { if ($('q').value && document.activeElement === $('q')) { $('q').value = ''; filter(); } else if (open && !wide.matches) close(); }
+    if (e.key === '/' && !$('sheet').open && !$('shelf').inert && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '')) { e.preventDefault(); $('q').focus(); }
+  });
+  // On a wide screen the arrow keys walk the list, the open file following. Not while he is in the
+  // file itself (a click in it puts the keyboard there): then they scroll what he is reading.
+  document.addEventListener('keydown', function (e) {
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !wide.matches || $('sheet').open || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    var at = document.activeElement;
+    if (at && (/^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName || '') || $('reader').contains(at))) return;
+    var seen = order.filter(function (t) { return !t.el.hidden && t.el.offsetParent !== null; });
+    var i = open ? seen.indexOf(things[open.t.key]) : -1, next = seen[i + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    e.preventDefault(); read(next, next.forms[0], false);
+    next.el.scrollIntoView({ block: 'nearest' });
+  });
+  // The way back. The console opens this page beside itself, so going back is closing this one;
+  // where the browser will not close it (it was reached some other way) the link goes to the console.
+  $('back').onclick = function (e) {
+    e.preventDefault();
+    try { window.close(); } catch (x) {}
+    setTimeout(function () { location.href = '/studio/console/'; }, 150);
+  };
+  scan(); loadIndex();
+  var first = document.body.dataset.open, hit = null;
+  if (first) order.forEach(function (t) { t.forms.forEach(function (f) { if (f.name === first) hit = { t: t, f: f }; }); });
+  if (hit) read(hit.t, hit.f, false); else landWide();
+  try { localStorage.setItem('files.seen', String(now)); } catch (e) {}
+})();
+</script>
+</body>
+</html>

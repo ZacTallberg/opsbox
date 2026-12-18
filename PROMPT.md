@@ -31,7 +31,9 @@ How to work:
    the console password, setting up the second sign-in step. docs/HUMAN-STEPS.md has each one. When
    you reach one, stop, tell me exactly what to click or type and what I should see, and wait. Never
    ask me to paste a password or token into this chat: the scripts read them from the terminal, hidden.
-   Give me commands to run myself as `! <command>` where a step needs my own keyboard.
+   A step that takes a secret (the Claude token, the console password) I run in my own SSH session on
+   the box, never through this chat and never as `! <command>`: what runs that way is kept in this
+   conversation. `! <command>` is only for a step with nothing secret in it (the tunnel's login link).
 
 5. Before you call anything done, check it yourself and show me the evidence: `sudo opsbox-doctor
    --live` at the end, and the public URL of the console answering through Cloudflare. If something
@@ -53,5 +55,5 @@ Once the console is installed you rarely need this prompt again: the agent in th
 repository as its own (`~/work/opsbox`, mirrored at `/srv/git/opsbox.git`) and a brief that tells it how
 to change and ship every part. To take improvements from where you cloned this, ask it in the console:
 "what has upstream got that we have not?" and then "update yourself from upstream". It runs
-`opsbox-update`, which checks everything before it ships and puts the previous version back if the
-new one does not work.
+`opsbox-update`, which shows what would change and takes exactly that version, checks everything
+before it ships, and puts the previous version back if the new one does not work.

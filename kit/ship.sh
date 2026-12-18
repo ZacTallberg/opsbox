@@ -41,7 +41,10 @@ fetch_default() {
 }
 FETCH=${SHIP_FETCH:-fetch_default}
 STATE=${CONSOLE_STATE_DIR:-$HOME/claude-control}; LEDGER=${SHIP_LEDGER:-$STATE/live/ships.tsv}
-LOCKS=${SHIP_LOCKS:-/run/lock}
+# Where only this account writes: in a folder every account can write, anyone could hold the lock
+# and no ship would start.
+LOCKS=${SHIP_LOCKS:-$HOME/claude-control/live}
+[ -d "$LOCKS" ] && [ -w "$LOCKS" ] || LOCKS=/run/lock
 
 if [ "${1:-}" = --log ]; then tail -n "${2:-15}" "$LEDGER" 2>/dev/null | column -t -s $'\t' || true; exit 0; fi
 app="${1:-}"; [ -n "$app" ] && [ "${app#-}" = "$app" ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }

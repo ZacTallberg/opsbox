@@ -21,6 +21,8 @@ load_conf() {
 # set_conf KEY VALUE: replace or append one setting, keeping the comments around it.
 set_conf() {
   local k=$1 v=$2 q
+  # This file is read as shell by root, every time: a value may not carry anything the shell acts on.
+  case "$v" in *'$'*|*'`'*|*'"'*|*'\'*|*$'\n'*) die "the value for $k may not contain \$, a backtick, a double quote, a backslash or a line break" ;; esac
   case "$v" in *[!A-Za-z0-9._:/@%+=,-]*|"") q="\"$v\"" ;; *) q=$v ;; esac
   if grep -q "^$k=" "$CONF"; then
     local tmp; tmp=$(mktemp)

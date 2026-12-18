@@ -28,6 +28,25 @@ JUMP=(OUTPUT -o lo -p tcp -m multiport --dports "$FIRST:$LAST" -j "$CHAIN")
   echo "COMMIT"
 } | iptables-restore --noflush
 iptables -C "${JUMP[@]}" 2>/dev/null || iptables -I "${JUMP[@]}"
+
+# Who may ANSWER on these ports (CONSOLE_FW_SERVE, the accounts the services run as). The rule above
+# says who may call; it does not stop another account from listening on a port while its service is
+# restarting, and nginx would then hand that account the operator's requests. An answer from any
+# other account's socket is refused, so such a listener is never heard.
+if [ -n "${CONSOLE_FW_SERVE:-}" ]; then
+  SJUMP=(OUTPUT -o lo -p tcp -m multiport --sports "$FIRST:$LAST" -j "${CHAIN}S")
+  {
+    echo "*filter"
+    echo ":${CHAIN}S - [0:0]"
+    echo "-A ${CHAIN}S -m owner ! --socket-exists -j RETURN"
+    for who in $CONSOLE_FW_SERVE; do
+      if id "$who" >/dev/null 2>&1; then echo "-A ${CHAIN}S -m owner --uid-owner $(id -u "$who") -j RETURN"; fi
+    done
+    echo "-A ${CHAIN}S -p tcp -j REJECT --reject-with tcp-reset"
+    echo "COMMIT"
+  } | iptables-restore --noflush
+  iptables -C "${SJUMP[@]}" 2>/dev/null || iptables -I "${SJUMP[@]}"
+fi
 # The rules from before this one named two accounts to keep out; the chain covers them. Rules that
 # belong to another unit (a site studio's own firewall) are left for that unit: CONSOLE_FW_KEEP_OLD=1.
 [ "${CONSOLE_FW_KEEP_OLD:-}" = 1 ] && exit 0

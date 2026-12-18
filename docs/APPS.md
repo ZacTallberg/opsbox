@@ -45,7 +45,8 @@ keep the three promises.
    static site that is a three-line Dockerfile on `nginx` or `caddy` and a stamp in `index.html`.
 3. `cd "$(chatwork <name>)" && opsbox-app-deploy`.
 4. Data: copy it into `/var/lib/dokku/data/storage/<name>/` (the app sees `/app/data`), or restore a
-   database dump into the linked service. Settings and secrets: `sudo dokku config:set <name> KEY=value`.
+   database dump into the linked service. Settings: `sudo dokku config:set <name> KEY=value`. A secret never goes that way (sudo writes the whole
+   command into the system log): `sudo opsbox-app-secret <name> KEY` asks for it hidden, or `--random` makes one.
 5. A custom domain: [CLOUDFLARE.md](CLOUDFLARE.md) "A second domain".
 
 ## What `ship` guarantees

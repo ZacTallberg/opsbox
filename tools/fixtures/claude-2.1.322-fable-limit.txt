@@ -1,0 +1,14 @@
+● Read 2 files (ctrl+o to expand)
+
+✻ Worked for 7m 24s · done 7:05 PM
+
+❯ Continue from where you stopped. (Sent by the console: the last step ended before the work was finished.)
+  ⎿  You've reached your Fable limit. /model to switch models.
+     /usage-credits to finish what you’re working on.
+
+✻ Cooked for 0s · done 7:07 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage

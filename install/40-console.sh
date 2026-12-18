@@ -26,6 +26,9 @@ kit=/opt/opsbox-kit-bootstrap
 rm -rf "${kit:?}" && mkdir -p "$kit" && cp -r "$OPSBOX_REPO/kit" "$kit/kit" && chown -R root:root "$kit"
 bash "$kit/kit/bringup.sh" 2>&1 | sed 's/^/    /' || die "the kit's bring-up failed: the lines above say where"
 
+# Who may sign a release of this kit: put in place once, by this install, and never replaced by an
+# update (an update is what it is there to check).
+[ -s /etc/opsbox/release-signers ] || install -o root -g root -m 644 "$OPSBOX_REPO/install/release-signers" /etc/opsbox/release-signers
 say "this repository becomes the agent's: /srv/git/opsbox.git and ~$AGENT/work/opsbox"
 git config --system --get-all safe.directory 2>/dev/null | grep -qx "$OPSBOX_REPO" || git config --system --add safe.directory "$OPSBOX_REPO"
 [ -d /srv/git/opsbox.git ] || opsbox-mirror opsbox >/dev/null
@@ -56,9 +59,10 @@ if ! dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
   dokku storage:mount "$APP" "$STORAGE:/app/data" >/dev/null 2>&1
 fi
 cfg() { [ "$(dokku config:get "$APP" "$1" 2>/dev/null || true)" = "$2" ] || dokku config:set --no-restart "$APP" "$1=$2" >/dev/null; }
-dokku config:get "$APP" SECRET_KEY >/dev/null 2>&1 || dokku config:set --no-restart "$APP" "SECRET_KEY=$(openssl rand -hex 32)" >/dev/null
+opsbox-app-secret "$APP" SECRET_KEY --random 32 --keep >/dev/null
 cfg APP_HOST "$HOST"
 cfg OPERATOR_USERNAME "$OPERATOR"
+cfg CONSOLE_NAME "${OPSBOX_NAME:-Operator}"
 cfg HOST_MEDIA_DIR "$STORAGE/media"
 cfg TIME_ZONE "${OPSBOX_TIME_ZONE:-UTC}"
 # The agent's own folders exist before the app's container first writes beside them.

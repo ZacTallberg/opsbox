@@ -81,8 +81,9 @@ verify() {
   say "the public name"
   # The console's front page carries its build stamp; the same stamp through Cloudflare proves the whole path.
   local_stamp=$(curl -s -m 10 -H "Host: $HOST" -H "X-Forwarded-Proto: https" http://127.0.0.1/ | grep -o 'build-[0-9a-f]*' | head -1 || true)
-  code=$(curl -s -m 20 -o /tmp/opsbox-tunnel-check.$$ -w '%{http_code}' "https://$HOST/" || true)
-  pub_stamp=$(grep -o 'build-[0-9a-f]*' /tmp/opsbox-tunnel-check.$$ 2>/dev/null | head -1 || true); rm -f /tmp/opsbox-tunnel-check.$$
+  seen=$(mktemp)
+  code=$(curl -s -m 20 -o "$seen" -w '%{http_code}' "https://$HOST/" || true)
+  pub_stamp=$(grep -o 'build-[0-9a-f]*' "$seen" 2>/dev/null | head -1 || true); rm -f "$seen"
   if [ -n "$local_stamp" ] && [ "$pub_stamp" = "$local_stamp" ]; then
     note "https://$HOST/ serves $pub_stamp, the same build nginx serves here: the tunnel reaches this box"
     set_conf OPSBOX_TUNNEL 1
@@ -150,8 +151,32 @@ case "$cmd" in
     [ "${#tok}" -gt 40 ] || die "that does not look like a tunnel token"
     systemctl disable -q --now cloudflared.service 2>/dev/null || true
     cloudflared service uninstall >/dev/null 2>&1 || true
-    cloudflared service install "$tok" >/dev/null
+    # The token goes into a file only root reads and reaches cloudflared in its environment: never on
+    # a command line or in a unit file, where every account on the box could read it.
+    install -d -o root -g root -m 755 "$CF"
+    ( umask 077; printf 'TUNNEL_TOKEN=%s\n' "$tok" > "$CF/tunnel-token.env" )
+    chown root:root "$CF/tunnel-token.env"; chmod 600 "$CF/tunnel-token.env"
     unset tok
+    cat > /etc/systemd/system/cloudflared.service <<UNIT
+[Unit]
+Description=cloudflared tunnel (run by its token -> nginx on this box)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+TimeoutStartSec=15
+Type=notify
+EnvironmentFile=$CF/tunnel-token.env
+ExecStart=$(command -v cloudflared) --no-autoupdate tunnel run
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable -q cloudflared.service
+    systemctl restart cloudflared.service
     note "connector installed. In the dashboard the tunnel needs a public hostname: *.$OPSBOX_DOMAIN -> http://localhost:80"
     sleep 6
     verify || true ;;

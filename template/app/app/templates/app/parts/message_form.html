@@ -1,0 +1,10 @@
+{# A form whose messages reach the owner. Put it on any page: {% include "app/parts/message_form.html" %} #}
+<form class="plain" method="post" action="{% url 'app:message' %}">
+  {% csrf_token %}
+  <input type="hidden" name="page" value="{{ request.path }}">
+  <label>Your name <input name="name" autocomplete="name" maxlength="120" required></label>
+  <label>Email or phone <input name="contact" autocomplete="email" maxlength="200" required></label>
+  <label>Message <textarea name="body" maxlength="5000" required></textarea></label>
+  <label class="website" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>
+  <div><button>Send</button></div>
+</form>

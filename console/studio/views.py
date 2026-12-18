@@ -12,20 +12,23 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
+from django.templatetags.static import static
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.views import redirect_to_login
 from django.core.cache import caches
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
+from django.shortcuts import redirect
 from django.template.loader import render_to_string
 from django.views.decorators.clickjacking import xframe_options_exempt, xframe_options_sameorigin
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from . import second
+from . import console_attach, members, second
 from .middleware import HINT
 
 log = logging.getLogger(__name__)
@@ -59,10 +62,21 @@ background:#b05656;color:#fff;text-decoration:none;font-weight:600}</style></hea
 <p>Sign in to the operator console to use it here.</p><a href="/" target="_top">Sign in</a></div></body></html>"""
 
 
-def _admin_only(request):
-    """Superusers only. Signing in is only ever the site's modal: a page load goes to the
-    homepage with the modal open, the embedded panel offers a button that does that for the whole
-    page, and a background request is simply refused."""
+def needs_second_step(user):
+    """Where the console is set to require it, a sign-in with no second step set up reaches only
+    the page that sets one up."""
+    return bool(getattr(settings, "REQUIRE_SECOND_STEP", False)) and is_operator(user) and not second.is_on(user)
+
+
+def may_use(user):
+    """The operator, or a member the operator added (ADR 0049)."""
+    return is_operator(user) or members.is_member(user)
+
+
+def _admin_only(request, enrolling=False, operator=False):
+    """The operator and members (`operator`: the operator alone). Signing in is only ever the
+    site's modal: a page load goes to the homepage with the modal open, the embedded panel offers
+    a button that does that for the whole page, and a background request is simply refused."""
     u = request.user
     if not u.is_authenticated:
         if request.method != "GET":
@@ -70,8 +84,11 @@ def _admin_only(request):
         if request.GET.get("embed") == "1":
             return _secure(HttpResponse(SESSION_ENDED))
         return redirect_to_login(request.get_full_path(), login_url=settings.LOGIN_URL)
-    if not is_operator(u):
-        return HttpResponse("This console is for the operator only.", status=403)
+    if not (is_operator(u) if operator else may_use(u)):
+        return HttpResponse("This console is for the operator only." if operator or not may_use(u) else "This page is the operator's.", status=403)
+    if not enrolling and needs_second_step(u):
+        # A password alone does not open a console that has the run of the server (ADR 0029).
+        return redirect("/studio/console/second-step/") if request.method == "GET" else HttpResponse(status=403)
     return None
 
 
@@ -98,9 +115,10 @@ def console(request):
     get_token(request)
     nonce = secrets.token_urlsafe(16)
     html = render_to_string("studio/console_site.html", {
-        "console_name": "Operator", "console_title": "Operator console",
+        "console_name": settings.CONSOLE_NAME, "console_title": settings.CONSOLE_NAME + " console",
         "profile_name": request.user.get_username(), "csp_nonce": nonce, "console_version": CONSOLE_VERSION,
         "embed": request.GET.get("embed") == "1", "second_on": second.is_on(request.user),
+        "is_operator": is_operator(request.user),
     })
     resp = _secure(HttpResponse(html))
     resp["Content-Security-Policy"] = (
@@ -120,7 +138,7 @@ def console(request):
 def console_auth(request):
     """nginx auth_request target for the WebSocket and control-plane routes. The 204 names the
     admin in X-Console-User, which nginx passes on so each admin gets their own studio session."""
-    if is_operator(request.user):
+    if may_use(request.user) and not needs_second_step(request.user):
         resp = HttpResponse(status=204)
         resp["X-Console-User"] = console_user_key(request.user)
         return resp
@@ -136,7 +154,7 @@ def console_user_key(user):
 @require_GET
 def console_version(request):
     """The console template's version, for an open console to tell whether a publish changed it."""
-    if not is_operator(request.user):
+    if not may_use(request.user):
         return HttpResponse(status=403)
     return _secure(JsonResponse({"version": CONSOLE_VERSION}))
 
@@ -176,6 +194,15 @@ def forget_known_devices():
     tmp = f.with_suffix(".tmp")
     tmp.write_text(str(known_gen() + 1))
     tmp.replace(f)
+
+
+def close_terminals():
+    """End every terminal that is open now: the terminal bridge on the host watches this file. A
+    page that is still signed in opens its terminal again by itself."""
+    try:
+        Path(str(_known_gen_file()) + ".terms").write_text(str(int(time.time())))
+    except OSError:
+        log.warning("could not mark open terminals as closed")
 
 
 def known_device(request):
@@ -218,7 +245,7 @@ def site_login(request):
     volume so a ship does not clear it."""
     if request.method == "GET":
         get_token(request)
-        signed_in = is_operator(request.user)
+        signed_in = may_use(request.user)
         return _secure(JsonResponse({"ok": True, "signed_in": signed_in}))
     throttle = caches["throttle"]
     known = known_device(request)
@@ -250,10 +277,40 @@ def site_login(request):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    user = authenticate(request, username=str(data.get("username", ""))[:150], password=str(data.get("password", ""))[:256])
-    if user is None or not is_operator(user):
-        return _secure(JsonResponse({"ok": False, "error": "That username and password didn't match the operator."}, status=400))
-    if second.is_on(user):
+    name, password = str(data.get("username", ""))[:150], str(data.get("password", ""))[:256]
+    # The operator's own name is never read as a member's, however a member's name was written.
+    member = None if name == settings.OPERATOR_USERNAME else members.find(name)
+    if member is not None and members.claimable(member):
+        # A member's first sign-in (ADR 0049): their name, then a password they choose, twice in the
+        # form. Set only if the account still has none, so two first sign-ins cannot both win.
+        new = str(data.get("new_password", ""))[:256]
+        if not new:
+            uncount()
+            return _secure(JsonResponse({"ok": False, "need": "new", "name": member.first_name or member.username}, status=401))
+        from django.contrib.auth.hashers import make_password
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError
+        try:
+            if len(new) < 8:
+                raise ValidationError("Use at least 8 characters.")
+            validate_password(new, member)
+        except ValidationError as e:
+            uncount()
+            return _secure(JsonResponse({"ok": False, "need": "new", "error": " ".join(e.messages)}, status=400))
+        User = type(member)
+        if not User.objects.filter(pk=member.pk, password=member.password).update(password=make_password(new)):
+            return _secure(JsonResponse({"ok": False, "error": "That name was just claimed. Ask whoever set this up."}, status=400))
+        member.refresh_from_db()
+        user = member
+        log.info("member %s chose a password", member.username)
+    else:
+        if not password:
+            uncount()
+            return _secure(JsonResponse({"ok": False, "need": "password", "error": "Type your password too."}, status=400))
+        user = authenticate(request, username=member.username if member is not None else name, password=password)
+        if user is None or not may_use(user):
+            return _secure(JsonResponse({"ok": False, "error": "That name and password didn't match."}, status=400))
+    if is_operator(user) and second.is_on(user):
         code = str(data.get("code", ""))[:40].strip()
         if not code:
             uncount()
@@ -267,44 +324,56 @@ def site_login(request):
     uncount(whole=True)
     resp = _secure(JsonResponse({"ok": True, "next": "/studio/console/"}))
     resp.set_cookie(HINT, "1", max_age=60 * 60 * 24 * 30, samesite="Lax", secure=not settings.DEBUG, httponly=False)
-    return mark_known(resp)
+    # Only the operator's browsers are marked as known: a mark has its own count of tries (ADR 0011).
+    return mark_known(resp) if is_operator(user) else resp
 
 
 @require_POST
 def sign_out(request):
     """Sign this browser out of the console. With `everywhere`, every sign-in of the operator's is
     ended, on every device: for a lost phone."""
-    denied = _admin_only(request)
+    denied = _admin_only(request, enrolling=True)
     if denied:
         return denied
     from django.contrib.auth import SESSION_KEY
     from django.contrib.sessions.models import Session
     from django.http import HttpResponseRedirect
-    if request.POST.get("everywhere") == "1":
+    if request.POST.get("everywhere") == "1" and is_operator(request.user):
         mine = str(request.user.pk)
         for row in Session.objects.all():
             if str(row.get_decoded().get(SESSION_KEY)) == mine:
                 row.delete()
         forget_known_devices()
         log.info("sign-out: every device")
+    everywhere = request.POST.get("everywhere") == "1" and is_operator(request.user)
     logout(request)
+    # A terminal is checked against the sign-in only when it opens: any sign-out closes those open now.
+    close_terminals()
     resp = _secure(HttpResponseRedirect("/"))
     resp.delete_cookie(HINT)
+    if everywhere:
+        # This browser is the operator's own: it keeps a mark of the new generation, so the limit on
+        # wrong tries from browsers nobody has used cannot hold the operator out right after.
+        mark_known(resp)
     return resp
 
 
 SECOND_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
 <title>Sign-in</title><style>
-:root{color-scheme:dark}body{margin:0;background:#141013;color:#f6eef0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:26rem;margin:0 auto;padding:28px 20px 48px}h1{font-size:1.25rem;margin:0 0 6px}p{margin:0 0 14px;color:#d8c9ce}
-.note{color:#a3929a;font-size:.9rem}.err{color:#f0817a}.ok{color:#6fd39a}
-input{font:inherit;width:100%%;padding:12px;border-radius:10px;border:1px solid #4a3b42;background:#1c1619;color:inherit;margin:0 0 10px;box-sizing:border-box}
-button,a.btn{font:inherit;font-weight:650;display:block;width:100%%;padding:12px;border:0;border-radius:10px;background:#f0a9a9;color:#2a0e10;
+:root{--bg:#141013;--panel:#1c1619;--line:#3a2e34;--line2:#4a3b42;--ink:#f6eef0;--ink2:#d8c9ce;--muted:#a3929a;--accent:#f0a9a9;--accent-ink:#2a0e10;--link:#f0b8b8;--good:#6fd39a;--bad:#f0817a;color-scheme:dark}
+@media (prefers-color-scheme: light){:root{--bg:#faf4ee;--panel:#ffffff;--line:#ead9d2;--line2:#dcc6bd;--ink:#2a1d20;--ink2:#4b3a3f;--muted:#7d6a70;--accent:#b05656;--accent-ink:#ffffff;--link:#964444;--good:#1f9d63;--bad:#cf4f47;color-scheme:light}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:26rem;margin:0 auto;padding:28px 20px 48px}
+h1{font-family:"playfair",Georgia,"Times New Roman",serif;font-style:italic;font-weight:400;font-size:2rem;line-height:1.1;letter-spacing:-.01em;margin:0 0 10px}
+p{margin:0 0 14px;color:var(--ink2)}
+.note{color:var(--muted);font-size:.9rem}.err{color:var(--bad)}.ok{color:var(--good)}
+input{font:inherit;width:100%%;padding:12px;border-radius:12px;border:1px solid var(--line2);background:var(--panel);color:inherit;margin:0 0 10px;box-sizing:border-box}
+button,a.btn{font:inherit;font-weight:650;display:block;width:100%%;padding:13px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);
 text-align:center;text-decoration:none;cursor:pointer;margin:0 0 10px;box-sizing:border-box}
-button.quiet{background:transparent;color:#d8c9ce;border:1px solid #4a3b42}
-a{color:#f0b8b8}code{display:block;font:1.05rem/1.7 ui-monospace,Menlo,Consolas,monospace;background:#1c1619;border:1px solid #3a2e34;border-radius:10px;padding:10px 12px;margin:0 0 14px;word-spacing:.35em;overflow-wrap:anywhere}
-ol{padding-left:1.2rem;margin:0 0 14px;color:#d8c9ce}li{margin:6px 0}form{margin:0}hr{border:0;border-top:1px solid #3a2e34;margin:20px 0}
+button.quiet,a.btn.quiet{background:transparent;color:var(--ink2);border:1px solid var(--line2)}
+a{color:var(--link)}code{display:block;font:1.05rem/1.7 ui-monospace,Menlo,Consolas,monospace;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 14px;word-spacing:.35em;overflow-wrap:anywhere}
+ol{padding-left:1.2rem;margin:0 0 14px;color:var(--ink2)}li{margin:6px 0}form{margin:0}hr{border:0;border-top:1px solid var(--line);margin:20px 0}
 </style></head><body><main>%s</main></body></html>"""
 
 
@@ -312,7 +381,7 @@ ol{padding-left:1.2rem;margin:0 0 14px;color:#d8c9ce}li{margin:6px 0}form{margin
 def console_second_step(request):
     """Setting up, renewing and turning off the second step of the sign-in. Operator only; every
     change to something already on needs a current code."""
-    denied = _admin_only(request)
+    denied = _admin_only(request, enrolling=True, operator=True)
     if denied:
         return denied
     from django.middleware.csrf import get_token as token
@@ -369,15 +438,325 @@ def console_second_step(request):
                 '<button name="action" value="confirm">Turn the second step on</button></form>'
                 '<p class="note">Nothing changes until a code is accepted here.</p>' % (escape(second.link(user, row.secret)), escape(key), note, csrf))
     else:
+        if needs_second_step(user):
+            note += '<p class="err">This console cannot be used until a second step is set up.</p>'
         body = ('<h1>Second step: off</h1>%s<p>The password is the only thing in front of this console, and the console has the run of the server. '
                 'A second step asks for a six-digit code from your phone as well.</p>'
                 '<form method="post">%s<button name="action" value="start">Set it up</button></form>'
                 '<p class="note">It takes a minute. You need an authenticator: the phone\'s own Passwords app works.</p>'
-                '<a class="btn quiet" href="/studio/console/" style="background:transparent;color:#d8c9ce;border:1px solid #4a3b42">Back to the console</a>' % (note, csrf))
+                '<a class="btn quiet" href="/studio/console/">Back to the console</a>' % (note, csrf))
     body += ('<hr><form method="post" action="/studio/logout">%s<input type="hidden" name="everywhere" value="1">'
              '<button class="quiet">Sign out every device</button></form>'
              '<p class="note">Ends every sign-in to this console, on every phone and computer, this one included. For a lost device.</p>' % csrf)
     resp = _secure(HttpResponse(SECOND_PAGE % body))
+    resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    return resp
+
+
+KEY_KINDS = [("cloudflare", "Cloudflare"), ("digitalocean", "DigitalOcean"), ("github", "GitHub"), ("other", "Something else")]
+KEY_NAME = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+KEY_VAR = re.compile(r"^[A-Z][A-Z0-9_]{2,60}$")
+
+
+def keys_dir():
+    return Path(settings.KEYS_DIR)
+
+
+def _keys_state():
+    try:
+        d = json.loads((keys_dir() / "state.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _keys_ask(req):
+    """Leave one request where only root on the box reads it (the kit's key-store takes it in
+    within a second and removes it). The key itself is written nowhere else and never shown."""
+    d = keys_dir()
+    name = secrets.token_hex(12) + ".json"
+    tmp = d / "tmp" / name
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(req, f)
+    os.replace(tmp, d / "in" / name)
+
+
+def console_keys(request):
+    """Keys the operator gives this box so the agent can act on another service (ADR 0028): typed
+    here, never in a chat. The page runs no script and never shows a key back."""
+    denied = _admin_only(request, operator=True)
+    if denied:
+        return denied
+    if not (keys_dir() / "in").is_dir():
+        raise Http404
+    from django.middleware.csrf import get_token as token
+    from django.utils.html import escape
+    csrf = '<input type="hidden" name="csrfmiddlewaretoken" value="%s">' % escape(token(request))
+    note = ""
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        kind = request.POST.get("kind", "")
+        name = (request.POST.get("name", "") if kind in ("other", "") else kind).strip().lower()
+        var = request.POST.get("var", "").strip().upper() if kind == "other" else ""
+        value = request.POST.get("value", "").strip()
+        why = ""
+        if not KEY_NAME.match(name):
+            why = "Give it a short name in lowercase letters, digits and dashes, such as mailgun."
+        elif action == "save":
+            if var and not KEY_VAR.match(var):
+                why = "The variable is capital letters, digits and underscores, such as MAILGUN_API_KEY."
+            elif not value or len(value) > 4096 or re.search(r"\s", value):
+                why = "A key is one line with no spaces. Paste it whole."
+        elif action not in ("check", "remove"):
+            why = "That is not something this page does."
+        if not why:
+            try:
+                _keys_ask({"action": action, "name": name, "var": var, "value": value if action == "save" else ""})
+            except OSError:
+                why = "This box could not take that in just now. Nothing was saved."
+        if why:
+            note = '<p class="err">%s</p>' % escape(why)
+        else:
+            log.info("keys: %s %s", action, name)
+            return redirect("/studio/console/keys/?did=%s&name=%s&t=%d&n=0" % (action, name, int(time.time())))
+    state = _keys_state()
+    did, dname = request.GET.get("did", ""), request.GET.get("name", "")
+    waiting = ""
+    if did in ("save", "check", "remove") and KEY_NAME.match(dname):
+        try:
+            asked, tries = int(request.GET.get("t", "0")), int(request.GET.get("n", "0"))
+        except ValueError:
+            asked, tries = 0, 99
+        if int(state.get("at") or 0) < asked and tries < 12:
+            # Root on the box takes it in within a second; the service's own check takes a few more.
+            waiting = '<meta http-equiv="refresh" content="2;url=/studio/console/keys/?did=%s&amp;name=%s&amp;t=%d&amp;n=%d">' % (did, dname, asked, tries + 1)
+            note = '<p class="note">Working on the %s key…</p>' % escape(dname)
+        elif int(state.get("at") or 0) < asked:
+            note = '<p class="err">The box has not answered. The part of the kit that takes keys in may not be running: ask the agent to look.</p>'
+        elif (state.get("refused") or {}).get(dname):
+            note = '<p class="err">Not saved: %s</p>' % escape(str(state["refused"][dname]))
+        elif did == "remove":
+            note = '<p class="ok">The %s key is removed from this box. Revoke it at the service too if it should stop working everywhere.</p>' % escape(dname)
+    rows = ""
+    for k in state.get("keys") or []:
+        n = str(k.get("name", ""))
+        if not KEY_NAME.match(n):
+            continue
+        c = k.get("check") or {}
+        cls = "ok" if c.get("ok") is True else ("err" if c.get("ok") is False else "note")
+        saved = time.strftime("%-d %B %Y", time.gmtime(int(k.get("saved") or 0)))
+        if request.GET.get("remove") == n:
+            rows += ('<div class="key"><h2>Remove the %s key?</h2><p class="note">The agent will no longer be able to use it. This does not revoke it at the service.</p>'
+                     '<form method="post">%s<input type="hidden" name="name" value="%s"><button name="action" value="remove">Yes, remove it</button></form>'
+                     '<a class="btn quiet" href="/studio/console/keys/">Keep it</a></div>' % (escape(n), csrf, escape(n)))
+            continue
+        rows += ('<div class="key"><h2>%s</h2><p class="%s">%s</p><p class="note">Saved %s. The agent uses it as %s.</p>'
+                 '<form method="post" class="two">%s<input type="hidden" name="name" value="%s">'
+                 '<button class="quiet" name="action" value="check">Check it</button>'
+                 '<a class="btn quiet" href="/studio/console/keys/?remove=%s">Remove</a></form></div>'
+                 % (escape(n), cls, escape(str(c.get("text") or "Not checked yet.")), escape(saved),
+                    escape(", ".join(str(v) for v in (k.get("vars") or []))[:200]), csrf, escape(n), escape(n)))
+    kinds = "".join('<option value="%s">%s</option>' % (v, escape(label)) for v, label in KEY_KINDS)
+    body = ('<h1>Keys</h1><p>A key lets the agent act on another service for you: make a server, change a DNS record, publish a site. '
+            'Type it here, never in a chat.</p>%s%s'
+            '<h2 class="add">Add a key</h2><form method="post" autocomplete="off">%s'
+            '<label>Which service<select name="kind">%s</select></label>'
+            '<label>The key<input type="password" name="value" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>'
+            '<details><summary>For "something else"</summary>'
+            '<label>A short name for it<input name="name" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="mailgun"></label>'
+            '<label>The variable programs read it from<input name="var" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="MAILGUN_API_KEY"></label></details>'
+            '<button name="action" value="save">Save the key</button></form>'
+            '<p class="note">It is kept on this box where only root can read it. The agent can use a key but is never shown it, and it is '
+            'struck out of anything a command prints. Saving one with the same name replaces it. Make each key at the service with only the '
+            'permissions the job needs, and revoke it there when the job is done.</p>'
+            '<a class="btn quiet" href="/studio/console/">Back to the console</a>' % (note, rows, csrf, kinds))
+    page = (SECOND_PAGE % body).replace("<title>Sign-in</title>", "<title>Keys</title>" + waiting).replace(
+        "</style>", ".key{border:1px solid var(--line);border-radius:14px;padding:14px 14px 4px;margin:0 0 14px}h2{font-size:1.05rem;margin:0 0 4px}"
+        "h2.add{margin:22px 0 10px}label{display:block;color:var(--ink2);font-size:.92rem;margin:0 0 2px}select{font:inherit;width:100%;padding:12px;border-radius:12px;"
+        "border:1px solid var(--line2);background:var(--panel);color:inherit;margin:4px 0 10px;box-sizing:border-box}label input{margin-top:4px}"
+        "details{margin:0 0 12px;color:var(--muted)}summary{cursor:pointer;margin:0 0 8px}.two{display:flex;gap:10px}.two>*{flex:1}</style>")
+    resp = _secure(HttpResponse(page))
+    resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    return resp
+
+
+def box_dir():
+    return Path(settings.BOX_DIR)
+
+
+def _box_ask(req):
+    """Leave one request where only root on the box reads it; the kit's box-state takes it in."""
+    d = box_dir()
+    name = secrets.token_hex(12) + ".json"
+    tmp = d / "tmp" / name
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(req, f)
+    os.replace(tmp, d / "in" / name)
+
+
+def _ago(at, now):
+    n = max(0, int(now - at))
+    if n < 90:
+        return "just now"
+    if n < 5400:
+        return "%d minutes ago" % round(n / 60)
+    if n < 129600:
+        return "%d hours ago" % round(n / 3600)
+    return "%d days ago" % round(n / 86400)
+
+
+BOX_CSS = (".app{border-top:1px solid var(--line);padding:9px 0 3px}.app .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}"
+           ".app h2{font-family:\"playfair\",Georgia,serif;font-style:italic;font-weight:400;font-size:1.28rem;line-height:1.2;margin:0;overflow-wrap:anywhere}"
+           ".app .at{font-size:.84rem;margin:0 0 6px;overflow-wrap:anywhere}.app .at a{color:var(--muted)}"
+           ".st{font-size:.66rem;letter-spacing:.11em;text-transform:uppercase;font-weight:650;margin:0;text-align:right;flex:0 1 auto}"
+           ".st.live{color:var(--good)}.st.down,.st.other{color:var(--bad)}.st.answers{color:var(--muted)}.sum{font-size:1.05rem;margin:0 0 4px}"
+           "h3{font-size:.68rem;letter-spacing:.11em;text-transform:uppercase;font-weight:650;color:var(--muted);margin:24px 0 8px}"
+           "details{margin:0 0 8px;color:var(--muted)}summary{cursor:pointer;font-size:.84rem}.ver{border-left:2px solid var(--line2);padding:2px 0 2px 12px;margin:10px 0}"
+           ".ver p{margin:0 0 4px}.ver a.btn{width:auto;display:inline-block;padding:8px 14px;font-size:.9rem;margin:2px 0 6px}ul.plain{list-style:none;padding:0;margin:0 0 6px}"
+           "ul.plain li{border-left:2px solid var(--line2);padding:2px 0 2px 12px;margin:0 0 10px;color:var(--ink2)}ul.plain li.wrong{border-color:var(--bad)}"
+           ".card{border:1px solid var(--line2);border-radius:14px;padding:14px 14px 6px;margin:0 0 14px}.card h2{font-size:1.05rem;margin:0 0 6px}</style>")
+
+
+def console_box(request):
+    """"Your box": what runs here and whether it is up, what is waiting on the operator, an update
+    to take, an earlier version of an app to put back (ADR 0034). The app knows none of this itself:
+    root on the box writes what may be shown and takes what is asked, and trusts nothing sent."""
+    denied = _admin_only(request, operator=True)
+    if denied:
+        return denied
+    d = box_dir()
+    if not (d / "in").is_dir():
+        raise Http404
+    from django.middleware.csrf import get_token as token
+    from django.utils.html import escape
+    csrf = '<input type="hidden" name="csrfmiddlewaretoken" value="%s">' % escape(token(request))
+    now = time.time()
+    try:
+        state = json.loads((d / "state.json").read_text(encoding="utf-8"))
+        state = state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        state = {}
+    note = ""
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        to, app = request.POST.get("to", "").strip(), request.POST.get("app", "").strip()
+        req = None
+        if action == "update" and re.fullmatch(r"[0-9a-f]{40}", to):
+            req = {"action": "update", "to": to}
+        elif action == "back" and KEY_NAME.match(app) and re.fullmatch(r"[0-9a-f]{7,40}", to):
+            req = {"action": "back", "app": app, "to": to}
+        elif action == "refresh":
+            req = {"action": "refresh", "update": True}
+        if req:
+            try:
+                _box_ask(req)
+            except OSError:
+                req = None
+        if not req:
+            note = '<p class="err">This box could not take that in. Nothing was changed.</p>'
+        else:
+            log.info("box: %s %s %s", action, app, to[:12])
+            return redirect("/studio/console/box/?t=%d&n=0" % int(now))
+    at = int(state.get("at") or 0)
+    job = state.get("job") if isinstance(state.get("job"), dict) else None
+    working = bool(job) and not job.get("done")
+    head = ""
+    try:
+        asked, tries = int(request.GET.get("t", "0")), int(request.GET.get("n", "0"))
+    except ValueError:
+        asked, tries = 0, 99
+    if request.method == "GET" and not asked and now - at > 180 and not working:
+        # What is shown is old: ask the box to look again, once, and come back for it.
+        try:
+            _box_ask({"action": "refresh"})
+            asked, tries = int(now), 0
+        except OSError:
+            pass
+    if (asked and at < asked and tries < 15) or (working and tries < 400):
+        head = '<meta http-equiv="refresh" content="%d;url=/studio/console/box/?t=%d&amp;n=%d">' % (4 if working else 2, asked or int(now), tries + 1)
+    if working:
+        what = ("Taking the update. This takes ten minutes or so: every check runs first." if job.get("action") == "update"
+                else "Putting %s back on its earlier version." % escape(str(job.get("app", ""))[:40]))
+        note += '<div class="card"><h2>Working</h2><p>%s</p><p class="note">Started %s. This page keeps itself up to date.</p></div>' % (what, _ago(int(job.get("started") or now), now))
+    elif job and now - int(job.get("done") or 0) < 3600:
+        what = "The update" if job.get("action") == "update" else "Putting %s back" % escape(str(job.get("app", ""))[:40])
+        note += '<p class="%s">%s %s. <span class="note">%s</span></p>' % ("ok" if job.get("ok") else "err", what, "is done" if job.get("ok") else "did not go through; nothing was left half done",
+                                                               escape(str(job.get("said") or ""))[:300])
+    refused = state.get("refused") if isinstance(state.get("refused"), dict) else None
+    if refused and now - int(refused.get("at") or 0) < 120:
+        note += '<p class="err">%s</p>' % escape(str(refused.get("text", "")))
+    body = '<h1>Your box</h1>%s' % note
+    doctor = state.get("doctor")
+    if isinstance(doctor, list):
+        wrong = [x for x in doctor if isinstance(x, dict) and x.get("kind") == "wrong"]
+        waiting = [x for x in doctor if isinstance(x, dict) and x.get("kind") == "waiting"]
+        if wrong:
+            body += '<h3>Wrong</h3><ul class="plain">%s</ul>' % "".join('<li class="wrong">%s</li>' % escape(str(x.get("text", ""))) for x in wrong)
+        if waiting:
+            body += '<h3>Waiting on you</h3><ul class="plain">%s</ul>' % "".join("<li>%s</li>" % escape(str(x.get("text", ""))) for x in waiting)
+        if not wrong and not waiting:
+            body += '<p class="ok">Nothing is wrong and nothing is waiting on you.</p>'
+    up = state.get("update") if isinstance(state.get("update"), dict) else None
+    if up and up.get("behind") and re.fullmatch(r"[0-9a-f]{40}", str(up.get("version", ""))) and not working:
+        n = int(up["behind"])
+        lines = "".join("<li>%s</li>" % escape(str(x)) for x in (up.get("lines") or [])[:12])
+        roots = len(up.get("root_files") or [])
+        body += ('<div class="card"><h2>An update is ready</h2><p>%d improvement%s from where this kit came from. In its makers\' words:</p>'
+                 '<ul class="plain">%s</ul><p class="note">%s Every check runs before anything goes live, and a failed update is taken back out. '
+                 'It takes about ten minutes; your chats carry on.</p><form method="post">%s<input type="hidden" name="to" value="%s">'
+                 '<button name="action" value="update">Take this update</button></form></div>'
+                 % (n, "" if n == 1 else "s", lines, ("%d of the changed files run as root on this box." % roots) if roots else "", csrf, escape(up["version"])))
+    elif up and up.get("note"):
+        body += '<p class="note">Could not look for an update: %s</p>' % escape(str(up["note"]))
+    elif up:
+        body += '<p class="note">This kit is up to date.</p>'
+    apps = [a for a in (state.get("apps") or []) if isinstance(a, dict) and KEY_NAME.match(str(a.get("name", "")))]
+    # What needs a look comes first, and the first line says how things stand.
+    order = {"down": 0, "other": 1, "answers": 2, "live": 3}
+    apps.sort(key=lambda a: (order.get(a.get("state"), 2), a["name"]))
+    off = [a for a in apps if a.get("state") in ("down", "other")]
+    if apps:
+        body += '<p class="sum %s">%s</p>' % ("err" if off else "ok", ("%d of %d apps need a look: %s." % (len(off), len(apps), ", ".join(escape(a["name"]) for a in off[:6]))) if off
+                                              else ("All %d apps are up and serving what was shipped." % len(apps) if len(apps) > 1 else "Your app is up and serving what was shipped."))
+    body += "<h3>What runs here</h3>" if apps else '<p class="note">Nothing has been shipped on this box yet. Ask for an app in a chat.</p>'
+    confirm = request.GET.get("back", "")
+    for a in apps:
+        name, url = a["name"], str(a.get("url", ""))
+        shown = re.sub(r"^https://", "", url).rstrip("/")
+        st = a.get("state") if a.get("state") in ("live", "down", "other", "answers") else "answers"
+        link = ('<p class="at"><a href="%s" rel="noopener noreferrer" target="_blank">%s</a></p>' % (escape(url), escape(shown))
+                if re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?/[^\s\"'<>]*", url) else "")
+        body += '<div class="app"><div class="top"><h2>%s</h2><p class="st %s">%s</p></div>%s' % (escape(name), st, escape(str(a.get("words", ""))[:120]), link)
+        vers = [v for v in (a.get("versions") or []) if isinstance(v, dict) and re.fullmatch(r"[0-9a-f]{7,40}", str(v.get("sha", "")))]
+        if confirm.startswith(name + ":") and a.get("can_back"):
+            v = next((v for v in vers if v["sha"] == confirm.split(":", 1)[1] and not v.get("live")), None)
+            if v:
+                body += ('<div class="card"><h2>Put %s back to this version?</h2><p>%s</p><p class="note">The live site goes back to how it was then. Data is not touched. '
+                         'The newer work stays in the app\'s history: tell the agent what was wrong with it, or it comes back with the next change.</p>'
+                         '<form method="post">%s<input type="hidden" name="app" value="%s"><input type="hidden" name="to" value="%s">'
+                         '<button name="action" value="back">Yes, put it back</button></form><a class="btn quiet" href="/studio/console/box/">Leave it</a></div>'
+                         % (escape(name), escape(str(v.get("what") or "(no description)")), csrf, escape(name), escape(v["sha"])))
+        if len(vers) > 1:
+            rows = ""
+            for v in vers:
+                when = escape(str(v.get("at", ""))[:10])
+                act = ('<span class="note">live now</span>' if v.get("live") else
+                       ('<a class="btn quiet" href="/studio/console/box/?back=%s:%s">Put this back</a>' % (escape(name), escape(v["sha"])) if a.get("can_back") and not working else ""))
+                rows += '<div class="ver"><p>%s</p><p class="note">%s</p>%s</div>' % (escape(str(v.get("what") or "(no description)")), when, act)
+            body += "<details%s><summary>Versions</summary>%s</details>" % (" open" if confirm.startswith(name + ":") else "", rows)
+        body += "</div>"
+    notices = [n for n in (state.get("notices") or []) if isinstance(n, dict)]
+    if notices:
+        body += '<h3>Lately from your apps</h3><ul class="plain">%s</ul>' % "".join(
+            '<li><b>%s</b>: %s<br><span class="note">%s · %s</span></li>' % (escape(str(n.get("app", ""))[:40]), escape(str(n.get("title", ""))[:120]),
+                                                                           escape(str(n.get("message", ""))[:300]), _ago(int(n.get("at") or 0), now)) for n in notices[:10])
+    body += ('<hr><form method="post">%s<button class="quiet" name="action" value="refresh">Look again now</button></form>'
+             '<p class="note">%s</p><a class="btn quiet" href="/studio/console/">Back to the console</a>'
+             % (csrf, ("Looked %s." % _ago(at, now)) if at else "This box has not been looked at yet; it will be in a moment."))
+    page = (SECOND_PAGE % body).replace("<title>Sign-in</title>", "<title>Your box</title>" + head).replace("</style>", BOX_CSS)
+    resp = _secure(HttpResponse(page))
     resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     return resp
 
@@ -388,13 +767,16 @@ def upload_dir():
 
 @require_POST
 def console_upload(request):
-    """Files from the browser land on the persistent volume, which the host agent reads directly."""
+    """Files from the browser land on the persistent volume, which the host agent reads directly.
+    A photo may come with a small picture of itself (`thumbs`, named `<its place in files>.jpg`),
+    which is what the chat shows in place of the whole file."""
     denied = _admin_only(request)
     if denied:
         return denied
     files = request.FILES.getlist("files")
     if not files:
         return JsonResponse({"ok": False, "error": "nothing was sent"})
+    thumbs = {t.name: t for t in request.FILES.getlist("thumbs")}
     for f in files:
         suffix = Path(f.name).suffix.lower()
         if suffix not in ALLOWED_SUFFIX:
@@ -406,7 +788,7 @@ def console_upload(request):
     dest.chmod(0o755)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     saved = []
-    for f in files:
+    for i, f in enumerate(files):
         suffix = Path(f.name).suffix.lower()
         base = re.sub(r"[^A-Za-z0-9._-]", "_", Path(f.name).stem)[:60] or "file"
         name = f"{stamp}-{base}{suffix}"
@@ -419,11 +801,23 @@ def console_upload(request):
             for chunk in f.chunks():
                 out.write(chunk)
         target.chmod(0o644)
+        console_attach.keep_thumb(dest, name, thumbs.get(f"{i}.jpg"))
         saved.append(name)
     if not saved:
         return JsonResponse({"ok": False, "error": "nothing was sent"})
     log.info("console upload: %s", ", ".join(saved))
     return JsonResponse({"ok": True, "names": saved, "host_dir": settings.HOST_MEDIA_DIR.rstrip("/") + "/uploads"})
+
+
+@require_GET
+def console_upload_file(request, name):
+    """One file the operator attached, for the operator only (ADR 0036): the chat shows it where it
+    was sent and opens it when tapped. `?thumb=1` is the small picture of a photo, `?download=1`
+    saves it. What is served, and as what, is console_attach's to say."""
+    denied = _admin_only(request)
+    if denied:
+        return denied
+    return console_attach.serve(request, upload_dir(), name)
 
 
 @require_GET
@@ -442,71 +836,11 @@ def console_sso(request, app):
     from django.http import HttpResponseRedirect
     from urllib.parse import quote
     nxt = request.GET.get("next", "/")
-    if not nxt.startswith("/") or nxt.startswith("//"):
+    if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt:
         nxt = "/"
     token = signing.dumps({"u": request.user.get_username(), "n": secrets.token_urlsafe(16), "a": app},
                           key=key, salt=settings.SSO_SALT)
     return _secure(HttpResponseRedirect(f"{target}?t={quote(token)}&next={quote(nxt)}"))
-
-
-def outbox_dir():
-    """Files the agent leaves for the operator (packets, exports, reports). The host side is
-    <settings.HOST_MEDIA_DIR>/outbox; the agent writes there, the operator opens or downloads here."""
-    return Path(settings.MEDIA_ROOT) / "outbox"
-
-
-@require_GET
-def console_files(request):
-    """The outbox: what the agent has left for the operator, newest first."""
-    denied = _admin_only(request)
-    if denied:
-        return denied
-    from urllib.parse import quote
-    from django.utils.html import escape
-    base = outbox_dir()
-    files = sorted((p for p in base.glob("*") if p.is_file()), key=lambda p: p.stat().st_mtime, reverse=True) if base.is_dir() else []
-    def row(p):
-        href = "/studio/console/files/" + escape(quote(p.name))
-        opens = p.suffix.lower() in OPENS_AS
-        return (f'<li><a href="{href}{"?open=1" if opens else ""}">{escape(p.name)}</a>'
-                f' <small>{p.stat().st_size // 1024 + 1} KB · {datetime.fromtimestamp(p.stat().st_mtime):%b %d %H:%M}'
-                + (f' · <a href="{href}">download</a>' if opens else "") + '</small></li>')
-    rows = "".join(row(p) for p in files) or "<li>Nothing here yet.</li>"
-    html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            '<meta name="robots" content="noindex, nofollow"><title>Outbox</title><style>body{font:16px/1.6 system-ui,sans-serif;'
-            'max-width:40rem;margin:2rem auto;padding:0 1rem;background:#141013;color:#f6eef0}a{color:#f0b8b8}small{color:#a99}'
-            'li{margin:.5rem 0}</style></head><body><h1>Outbox</h1><p>Files the agent left for you.</p><ul>' + rows + '</ul></body></html>')
-    return _secure(HttpResponse(html))
-
-
-OPENS_AS = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".pdf": "application/pdf",
-            ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".png": "image/png",
-            ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
-PAGE_AS_PAPER = ("sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
-                 "media-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
-
-
-@require_GET
-def console_file(request, name):
-    """One outbox file, operator only: a download, or with ?open=1 shown in the browser (ADR 0019).
-
-    A page opened this way is paper, not a program: the policy gives it no scripts, no forms, no
-    requests of its own and an origin that is not this site's, so nothing in a file the agent wrote
-    can act with the operator's session."""
-    denied = _admin_only(request)
-    if denied:
-        return denied
-    from django.http import FileResponse, Http404
-    base = outbox_dir().resolve()
-    path = (base / name).resolve()
-    if base not in path.parents or not path.is_file():
-        raise Http404("No such file")
-    shown = OPENS_AS.get(path.suffix.lower()) if request.GET.get("open") == "1" else None
-    resp = FileResponse(open(path, "rb"), as_attachment=not shown, filename=path.name, content_type=shown)
-    resp["X-Content-Type-Options"] = "nosniff"
-    if shown and shown.startswith("text/html"):
-        resp["Content-Security-Policy"] = PAGE_AS_PAPER
-    return _secure(resp)
 
 
 @require_GET
@@ -521,12 +855,16 @@ def console_sw(request):
 @require_GET
 def console_manifest(request):
     return JsonResponse({
-        "name": "Operator console",
-        "short_name": "Operator",
+        "name": settings.CONSOLE_NAME + " console",
+        "short_name": settings.CONSOLE_NAME,
         "start_url": "/studio/console/",
         "scope": "/studio/",
         "display": "standalone",
         "background_color": "#141013",
         "theme_color": "#141013",
-        "icons": [],
+        "icons": [
+            {"src": static("studio/icons/icon-192.png"), "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": static("studio/icons/icon-512.png"), "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": static("studio/icons/maskable-512.png"), "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
     })

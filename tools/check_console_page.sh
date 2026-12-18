@@ -8,6 +8,7 @@
 #   CONSOLE_CHECK_SIGNIN=1   also drive the front page's sign-in form (a console whose front page is one)
 #   CONSOLE_MENU_ROWS=a,b    the menu rows this console adds to the shared page
 #   CONSOLE_CHECK_DEBUG=1    render with DEBUG on (a site whose settings need more than this gives them)
+#   CONSOLE_RENDER_TO=<dir>  only render the page into <dir> and stop (for tools/look_console.sh)
 # Screenshots land in out/ beside this file.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -17,7 +18,7 @@ sudo docker image inspect "$pw" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.co
 tmp="$(mktemp -d)"; trap 'sudo find "$tmp" -depth -delete' EXIT
 mkdir -p "$here/out" "$tmp/page"; chmod 777 "$tmp/page"
 mount=(); [ -z "$src" ] || mount=(-v "$src:/src:ro" --tmpfs /tmp)
-sudo docker run --rm -e SECRET_KEY=check -e DEBUG="${CONSOLE_CHECK_DEBUG:-0}" -e ALLOWED_HOSTS='*' -e CONSOLE_CHECK_SIGNIN="${CONSOLE_CHECK_SIGNIN:-}" -e CONSOLE_CHECK_USER="${CONSOLE_CHECK_USER:-}" \
+sudo docker run --rm -e SECRET_KEY=check -e DEBUG="${CONSOLE_CHECK_DEBUG:-0}" -e ALLOWED_HOSTS='*' -e CONSOLE_CHECK_SIGNIN="${CONSOLE_CHECK_SIGNIN:-}" -e CONSOLE_CHECK_USER="${CONSOLE_CHECK_USER:-}" -e REQUIRE_SECOND_STEP=0 \
   "${mount[@]}" -v "$tmp/page:/page" "$img" sh -c '
 if [ -d /src ]; then cp -r /src /tmp/w && cd /tmp/w; else cd /app; fi
 python - <<PY
@@ -57,5 +58,7 @@ for d in list(getattr(settings, "STATICFILES_DIRS", [])):
         shutil.copytree(str(d), "/page/static", dirs_exist_ok=True)
 PY
 chmod -R a+rX /page'
+# CONSOLE_RENDER_TO=<dir>: stop here and leave the rendered page there (tools/look_console.sh takes pictures of it).
+if [ -n "${CONSOLE_RENDER_TO:-}" ]; then mkdir -p "$CONSOLE_RENDER_TO"; cp -r "$tmp/page/." "$CONSOLE_RENDER_TO/"; exit 0; fi
 sudo docker run --rm --network none -e CONSOLE_MENU_ROWS="${CONSOLE_MENU_ROWS:-}" -v "$here:/tools:ro" -v "$tmp/page:/page:ro" -v "$here/out:/out" "$pw" \
   python /tools/check_console_page.py

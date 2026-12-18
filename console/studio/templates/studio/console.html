@@ -2,7 +2,7 @@
 <html lang="en"{% if embed %} class="embed"{% endif %}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>{{ console_title|default:"Console" }}</title>
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#161012" media="(prefers-color-scheme: dark)">
@@ -12,13 +12,16 @@
 <meta name="apple-mobile-web-app-title" content="{{ console_name|default:"Console" }}">
 <link rel="manifest" href="{% url 'studio-console-manifest' %}">
 <link rel="stylesheet" href="{% static 'studio/xterm/xterm.css' %}">
+<link rel="preload" href="{% static 'studio/fonts/inter.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{% static 'studio/fonts/fonts.css' %}">
 <style>
   /* ============ design tokens — echo the site's own palette, theme-aware ============ */
   :root {
     --bg:#141013; --bg2:#0f0c0e; --panel:#1c1619; --panel2:#251d21; --raised:#2c2328;
     --line:#3a2e34; --line2:#4a3b42; --ink:#f6eef0; --ink2:#d8c9ce; --muted:#a3929a;
     --accent:#f0a9a9; --accent2:#e48f8f; --accent-ink:#2a0e10; --accent-soft:rgba(240,169,169,.13);
-    --work:#f0b165; --work-soft:rgba(240,177,101,.15); --good:#6fd39a; --bad:#f0817a;
+    --work:#f0b165; --work-soft:rgba(240,177,101,.15); --good:#6fd39a; --bad:#f0817a; --warn:#f2cf5b;
+    --work-ink:#2a1606; --bad-ink:#2a0e10;
     --user-grad:linear-gradient(135deg,#f0a9a9,#d98a8a); --user-ink:#2a0e10;
     --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.55);
     --shadow-lg:0 12px 40px -12px rgba(0,0,0,.6);
@@ -35,7 +38,8 @@
     --bg:#faf4ee; --bg2:#f3ebe3; --panel:#ffffff; --panel2:#fbf6f1; --raised:#ffffff;
     --line:#ead9d2; --line2:#dcc6bd; --ink:#2a1d20; --ink2:#4b3a3f; --muted:#7d6a70;
     --accent:#b05656; --accent2:#964444; --accent-ink:#ffffff; --accent-soft:rgba(176,86,86,.10);
-    --work:#c07d1e; --work-soft:rgba(192,125,30,.12); --good:#1f9d63; --bad:#cf4f47;
+    --work:#935a10; --work-soft:rgba(147,90,16,.12); --good:#16794b; --bad:#b23f38; --warn:#856300;
+    --work-ink:#ffffff; --bad-ink:#ffffff;
     --user-grad:linear-gradient(135deg,#b05656,#9a4848); --user-ink:#ffffff;
     --shadow:0 1px 2px rgba(30,40,45,.08),0 10px 26px -14px rgba(30,40,45,.28);
     --shadow-lg:0 16px 44px -16px rgba(30,40,45,.32);
@@ -62,7 +66,7 @@
     border-bottom:1px solid var(--line); flex:0 0 auto; position:relative; z-index:10; }
   .menu { background:transparent; border:0; padding:7px; margin:-7px; border-radius:10px; display:flex; transition:background .15s; position:relative; }
   .mbadge { position:absolute; top:0; right:4px; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:99px;
-    background:var(--work); color:#fff; font-size:.62rem; font-weight:700; line-height:16px; text-align:center; }
+    background:var(--work); color:var(--work-ink); font-size:.62rem; font-weight:700; line-height:16px; text-align:center; }
   .asking { flex:0 0 auto; display:block; width:100%; padding:9px 14px; border:0; border-bottom:1px solid var(--line); background:var(--accent-soft);
     color:var(--ink); font:inherit; font-size:.84rem; line-height:1.35; text-align:left; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .asking[hidden] { display:none; } .asking b { font-weight:640; }
@@ -110,6 +114,69 @@
   .iconhbtn:hover { background:var(--chip); color:var(--ink); }
   .iconhbtn:active { transform:scale(.94); background:var(--chip); }
   .iconhbtn svg { width:19px; height:19px; stroke:currentColor; fill:none; }
+  /* How much of the week is left (ADR 0033): two rings that drain, the week outside and Fable inside.
+     Each wears green, yellow or red by what is left of it; the sheet it opens says the figures. */
+  .usagebtn { background:transparent; border:0; border-radius:10px; width:36px; height:36px; padding:0; flex:0 0 auto;
+    display:flex; align-items:center; justify-content:center; transition:background .15s, opacity .3s; }
+  .usagebtn:hover, .usagebtn:active { background:var(--chip); }
+  .usagebtn.stale { opacity:.45; }
+  .usagebtn svg { width:28px; height:28px; }
+  .urings { transform:rotate(-90deg); fill:none; display:block; }
+  .urings circle { fill:none; }
+  .urings .ut { stroke:var(--line2); }
+  .urings .ua { stroke:var(--muted); transition:stroke-dasharray .6s cubic-bezier(.2,.8,.2,1), stroke .3s; }
+  .urings .g { --tone:var(--good); } .urings .y { --tone:var(--warn); } .urings .r { --tone:var(--bad); }
+  .urings .ua.g, .urings .ua.y, .urings .ua.r { stroke:var(--tone); }
+  .urings .ut.g, .urings .ut.y, .urings .ut.r { stroke:color-mix(in srgb,var(--tone) 24%,transparent); }
+  .usagebtn .ut, .usagebtn .ua { stroke-width:3.4; }
+  /* The sheet the rings open (ADR 0033): every sign-in is a pair of rings. The one in use is drawn
+     large with its two figures set beside it; the ones standing by are small, each with its switch. */
+  #usageSheet .sheet-in { padding:10px 20px calc(26px + var(--safe-b)); }
+  .u-grab { width:38px; height:4px; border-radius:9px; background:var(--line2); margin:0 auto 10px; }
+  .u-head { display:flex; align-items:baseline; gap:12px; }
+  .sheet-in .u-head h3 { flex:1 1 auto; margin:0; font-family:var(--display); font-style:italic; font-weight:400; font-size:1.5rem; letter-spacing:-.005em; }
+  .u-x { flex:0 0 auto; min-height:36px; margin:-6px -8px -6px 0; padding:0 8px; border:0; background:transparent; color:var(--muted); font:inherit; font-size:.82rem; }
+  .u-x:active { color:var(--ink); }
+  .u-eye { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-top:14px; font-size:.64rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; color:var(--ink2); }
+  .u-eye b { font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .u-eye b i { font-style:normal; color:var(--good); }
+  .u-eye span { flex:0 0 auto; letter-spacing:0; text-transform:none; font-size:.76rem; font-weight:500; color:var(--muted); }
+  .u-main { display:flex; align-items:center; gap:22px; margin:12px 0 4px; }
+  .u-big { flex:0 0 auto; width:118px; height:118px; }
+  .u-big .ut, .u-big .ua { stroke-width:9; } .u-big .ua { stroke-linecap:round; }
+  .u-rows { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:10px; }
+  .u-row { display:flex; align-items:center; gap:12px; min-width:0; }
+  .u-fig { flex:0 0 auto; min-width:2.1em; font-family:var(--display); font-size:2.5rem; line-height:1; letter-spacing:-.01em; font-variant-numeric:tabular-nums; color:var(--ink); }
+  .u-fig i { font-style:normal; font-size:1.05rem; color:var(--muted); margin-left:1px; }
+  .u-lab { min-width:0; font-size:.86rem; line-height:1.3; font-weight:600; color:var(--ink); }
+  .u-lab small { display:block; font-size:.74rem; font-weight:400; color:var(--muted); }
+  /* Which ring a figure is: the week's key is a ring, as the outer one; Fable's a dot, as the inner. */
+  .u-lab .u-key { vertical-align:baseline; }
+  .u-row[data-key=week] .u-key { width:10px; height:10px; box-sizing:border-box; background:transparent !important; border:2.5px solid var(--muted); margin-right:5px; position:relative; top:1px; }
+  .u-row[data-key=week] .u-key.g { border-color:var(--good); } .u-row[data-key=week] .u-key.y { border-color:var(--warn); } .u-row[data-key=week] .u-key.r { border-color:var(--bad); }
+  .u-row[data-key=fable] .u-key { width:6px; height:6px; margin:0 7px 1px 2px; }
+  .u-key { display:inline-block; flex:0 0 auto; width:8px; height:8px; margin-right:6px; border-radius:99px; background:var(--muted); }
+  .u-key.g { background:var(--good); } .u-key.y { background:var(--warn); } .u-key.r { background:var(--bad); }
+  .sheet-in p.u-when { margin:0; font-size:.78rem; line-height:1.4; color:var(--muted); }
+  .u-all { margin-top:16px; border-top:1px solid var(--line); }
+  .u-all .u-eye { margin-top:14px; }
+  .u-si { display:grid; grid-template-columns:36px minmax(0,1fr) auto; column-gap:12px; align-items:center; padding:14px 0 0; }
+  .u-si svg { width:36px; height:36px; }
+  .u-si .ut, .u-si .ua { stroke-width:3.4; }
+  .u-sin { min-width:0; }
+  .u-sin b { display:block; font-size:.95rem; font-weight:640; line-height:1.25; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .u-sin span span { display:inline; }
+  .u-sin > span { display:block; font-size:.8rem; line-height:1.35; color:var(--ink2); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .u-sin small { display:block; font-size:.74rem; line-height:1.35; color:var(--muted); }
+  .u-si.armed .u-sin small { color:var(--ink); }
+  .u-use { flex:0 0 auto; min-height:36px; padding:0 15px; border-radius:99px; border:1px solid var(--line2); background:transparent; color:var(--ink); font:inherit; font-size:.82rem; font-weight:600; transition:background .15s, border-color .15s; }
+  .u-use:active { transform:scale(.97); }
+  .u-use.armed { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); }
+  .u-use:disabled { opacity:.55; }
+  .u-note { margin:12px 0 0; font-size:.8rem; line-height:1.4; color:var(--ink2); }
+  .u-note:empty { display:none; }
+  #usageSheet { justify-content:center; } #usageSheet .sheet-in { max-width:440px; max-height:calc(100dvh - 12px); overflow-y:auto; overscroll-behavior:contain; }
+  @media (min-width:760px) { #usageSheet { align-items:center; } #usageSheet .sheet-in { border-radius:20px; border:1px solid var(--line); padding-bottom:20px; animation:sspop .22s cubic-bezier(.2,.8,.2,1); } }
 
   /* ============ stage / chat ============ */
   #stage { flex:1 1 auto; min-height:0; position:relative; display:flex; flex-direction:column; }
@@ -126,24 +193,42 @@
   .entry + .entry { padding-top:20px; border-top:1px solid var(--line); }
   .ask { min-width:0; }
   .ask-t { font-size:.95rem; line-height:1.55; font-weight:600; color:var(--ink); white-space:pre-wrap; word-wrap:break-word; }
+  .ask-w { font-size:.64rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; color:var(--muted); margin:0 0 5px; font-variant-numeric:tabular-nums; }
+  .ask-t.head { font-family:var(--display); font-style:italic; font-weight:500; font-size:1.24rem; line-height:1.34; letter-spacing:-.005em; text-wrap:pretty; }
   .ask-t.clamp { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; cursor:pointer; }
   .ask-more { margin-top:4px; background:none; border:0; padding:0; color:var(--muted); font-size:.76rem; text-decoration:underline; text-underline-offset:3px; }
   .entry.pending .ask-t { color:var(--ink2); }
   .entry .sentnote { font-size:.74rem; color:var(--muted); margin-top:3px; }
 
-  .trail { display:flex; flex-direction:column; gap:6px; padding-left:12px; border-left:2px solid var(--line); min-width:0; }
-  .trail .note { font-size:.83rem; line-height:1.5; color:var(--ink2); opacity:.82; min-width:0; overflow-wrap:anywhere; }
+  /* The work between a request and its answer is a rail: one line down the left, a mark on it for
+     each step, what the agent said along the way set beside it (ADR 0032). */
+  .trail { display:flex; flex-direction:column; gap:0; padding-left:26px; min-width:0; position:relative; }
+  .trail.done { padding-bottom:13px; }
+  .trail.done::after { content:''; position:absolute; left:3px; bottom:2px; width:5px; height:5px; border-radius:50%; background:var(--line2); }
+  .trail.done > .acts.flat:last-child > .steps > .step:last-child::after, .trail.done > .note:last-child::before, .trail.done > .mid:last-child::before,
+  .trail.done > .awayline:last-child::before, .trail.done > details:last-child:not([open]) > summary::before { bottom:-9px; display:block; }
+  .trail.done > details:last-child > .steps { padding-bottom:9px; margin-bottom:-9px; }
+  .trail.done > details:last-child > .steps > .step:last-child::after { bottom:-9px; display:block; }
+  .trail .note, .trail .mid, .trail .step, .trail .acts > summary { position:relative; }
+  .trail .note::before, .trail .mid::before, .trail .step::before, .trail .step::after, .trail .acts > summary::before {
+    content:''; position:absolute; left:-20.5px; top:0; bottom:0; width:1px; background:var(--line2); pointer-events:none; }
+  .trail .note { font-size:.9rem; line-height:1.55; color:var(--ink); padding:7px 0 9px; min-width:0; overflow-wrap:anywhere; }
+  .trail .note::after { content:''; position:absolute; left:-23px; top:.95em; width:6px; height:1px; background:var(--line2); }
   .trail .note pre { overflow-x:auto; max-width:100%; } .trail .note .tablewrap { overflow-x:auto; }
   .trail .note code { overflow-wrap:anywhere; }
   .trail .note p { margin:0 0 4px; } .trail .note > :last-child { margin-bottom:0; }
   .trail .note ul, .trail .note ol { margin:2px 0 4px; padding-left:18px; }
-  .trail .mid { font-size:.84rem; line-height:1.5; color:var(--ink2); white-space:pre-wrap; word-wrap:break-word; }
+  .trail .mid { font-family:var(--display); font-style:italic; font-size:1.04rem; line-height:1.4; color:var(--ink); white-space:pre-wrap; word-wrap:break-word; padding:8px 0 10px; }
+  .trail .mid::after { content:''; position:absolute; left:-24px; top:13px; width:8px; height:8px; border-radius:50%; box-sizing:border-box; border:1.5px solid var(--accent); background:var(--bg); }
   .earlier { align-self:stretch; display:flex; justify-content:center; }
   .earlier button { min-height:38px; padding:0 16px; border:1px solid var(--line2); border-radius:99px; background:transparent; color:var(--ink2); font-size:.8rem; font-weight:600; }
   .earlier button:active { transform:scale(.97); }
-  .awayline { align-self:stretch; font-size:.76rem; line-height:1.4; color:var(--accent); padding:5px 0; border-top:1px dashed var(--line); border-bottom:1px dashed var(--line); text-align:center; text-wrap:balance; }
-  .trail .mid b { font-weight:600; color:var(--muted); margin-right:4px; }
-  .trail .mid .got { display:block; font-size:.72rem; color:var(--muted); white-space:normal; }
+  .awayline { align-self:stretch; font-size:.64rem; line-height:1.5; letter-spacing:.1em; text-transform:uppercase; font-weight:650; color:var(--accent); padding:9px 0; display:flex; align-items:center; gap:10px; text-wrap:balance; font-variant-numeric:tabular-nums; }
+  .awayline::after { content:''; flex:1 1 20px; height:1px; background:linear-gradient(90deg, color-mix(in srgb,var(--accent) 45%,transparent), transparent); }
+  .trail .awayline { position:relative; }
+  .trail .awayline::before { content:''; position:absolute; left:-20.5px; top:0; bottom:0; width:1px; background:color-mix(in srgb,var(--accent) 55%,var(--line2)); }
+  .trail .mid b { display:block; font-family:var(--font); font-style:normal; font-size:.64rem; letter-spacing:.11em; text-transform:uppercase; font-weight:650; color:var(--accent); margin:0 0 1px; }
+  .trail .mid .got { display:block; font-family:var(--font); font-style:normal; font-size:.72rem; color:var(--muted); white-space:normal; margin-top:2px; }
 
   .report { min-width:0; }
   .doc { font-size:.91rem; line-height:1.58; color:var(--ink); min-width:0; word-wrap:break-word; overflow-wrap:anywhere; }
@@ -182,77 +267,132 @@
   @media (hover:none) { .codewrap .copy { opacity:.8; } }
   .doc pre { background:var(--bg2); border:1px solid var(--line); border-radius:8px; padding:11px 13px; overflow-x:auto; margin:0; }
   .doc pre code { background:none; color:var(--ink); padding:0; font-size:.78rem; line-height:1.55; }
-  .docfoot { display:flex; gap:2px; margin:4px 0 0 -6px; }
-  .docfoot button { background:transparent; border:0; border-radius:6px; padding:3px 6px; color:var(--muted); font-size:.72rem;
-    display:inline-flex; align-items:center; gap:5px; opacity:.7; }
-  .docfoot button:hover { background:var(--chip); color:var(--ink2); opacity:1; }
-  .docfoot .fin { margin-left:auto; align-self:center; color:var(--muted); font-size:.72rem; white-space:nowrap; }
+  .docfoot { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin:14px 0 0; }
+  .docfoot button { background:transparent; border:1px solid var(--line2); border-radius:99px; padding:5px 11px 5px 9px; color:var(--ink2); font-size:.74rem;
+    line-height:1.2; display:inline-flex; align-items:center; gap:6px; transition:background .15s, border-color .15s; }
+  .docfoot button:hover, .docfoot button:active { background:var(--chip); border-color:var(--muted); }
+  .docfoot .chg .ti { flex-basis:9px; width:9px; }
+  .docfoot .chg .a { color:var(--good); font-variant-numeric:tabular-nums; } .docfoot .chg .d { color:var(--bad); font-variant-numeric:tabular-nums; }
+  .docfoot .fin { order:-1; flex:1 1 100%; display:flex; align-items:baseline; gap:10px; min-width:0; margin-bottom:3px; }
+  .docfoot .fin .dur { font-family:var(--display); font-weight:500; font-size:1.3rem; line-height:1.1; color:var(--ink); letter-spacing:-.01em; font-variant-numeric:lining-nums tabular-nums; white-space:nowrap; }
+  .docfoot .fin .dur small { font-size:.56em; font-style:italic; color:var(--muted); margin-left:.08em; letter-spacing:0; }
+  .docfoot .fin .when { color:var(--muted); font-size:.64rem; letter-spacing:.1em; text-transform:uppercase; font-weight:600; font-variant-numeric:tabular-nums; }
+  @media (min-width:700px) { .docfoot .fin { order:0; flex:1 1 auto; justify-content:flex-end; margin:0 0 0 auto; } }
   .cutcard { align-self:stretch; display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line)); border-radius:14px; background:var(--panel); font-size:.84rem; line-height:1.35; color:var(--ink2); }
   .cutcard span { flex:1; min-width:0; }
   .cutcard button { flex:0 0 auto; min-height:38px; padding:0 14px; border:0; border-radius:11px; background:var(--accent); color:var(--accent-ink); font-weight:650; font-size:.86rem; }
   .cutcard button:active { transform:scale(.97); }
   .drow .todo { color:var(--accent); font-weight:650; }
   .cutcard button.quiet { background:transparent; color:var(--muted); border:1px solid var(--line2); font-weight:600; }
-  .docfoot svg { width:13px; height:13px; stroke:currentColor; fill:none; stroke-width:2; }
+  .docfoot svg { width:12px; height:12px; stroke:currentColor; fill:none; stroke-width:2; opacity:.8; }
 
-  /* tool activity, grouped and collapsed */
+  /* a run of steps: shown as they are, or folded under a line that counts them and draws them */
   .acts { align-self:stretch; min-width:0; }
-  .acts > summary { list-style:none; display:inline-flex; align-items:center; gap:7px; max-width:100%; cursor:pointer;
-    font-size:.78rem; color:var(--muted); padding:4px 10px 4px 6px; margin-left:-6px; border-radius:9px;
-    user-select:none; -webkit-user-select:none; transition:color .15s,background .15s; }
+  .acts > summary { list-style:none; display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; align-items:baseline; column-gap:7px;
+    cursor:pointer; padding:9px 8px 9px 0; border-radius:10px; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; }
   .acts > summary::-webkit-details-marker { display:none; }
-  .acts > summary:hover { color:var(--ink2); background:var(--chip); }
+  .trail .acts > summary::before { left:-21.5px; width:3px; background:radial-gradient(circle at 50% 50%, var(--line2) 0 1px, transparent 1.4px) 0 1px/3px 6px repeat-y; }
   .acts > summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-  .acts .chev { width:12px; height:12px; flex:0 0 auto; stroke:currentColor; fill:none; stroke-width:2.6; transition:transform .2s; }
+  .acts .an { font-family:var(--display); font-size:1.32rem; line-height:1; font-weight:500; color:var(--ink); font-variant-numeric:lining-nums tabular-nums; letter-spacing:-.01em; }
+  .acts .aw { font-size:.66rem; letter-spacing:.11em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  .acts .sc { align-self:center; justify-self:start; height:16px; max-width:calc(100% - 9px); display:block; margin-left:5px; overflow:visible; }
+  .acts .sc rect { fill:var(--muted); opacity:.42; }
+  .acts .sc .k-read, .acts .sc .k-find, .acts .sc .k-web { opacity:.26; }
+  .acts .sc .k-edit { fill:var(--accent); opacity:1; }
+  .acts .sc .k-agent { fill:var(--gold); opacity:1; }
+  .acts .sc .k-err { fill:var(--bad); opacity:1; }
+  .acts .chev { width:13px; height:13px; align-self:center; stroke:var(--muted); fill:none; stroke-width:2.2; transition:transform .25s cubic-bezier(.3,1.3,.5,1); }
   .acts[open] > summary .chev { transform:rotate(90deg); }
-  .acts .al { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .acts .steps { display:flex; flex-direction:column; gap:1px; min-width:0; }
-  details.acts > .steps { margin:6px 0 2px; padding:5px; background:var(--panel); border:1px solid var(--line);
-    border-radius:14px; max-height:324px; overflow-y:auto; overscroll-behavior:contain; }
-  .acts.flat > .steps { margin-left:-6px; }
-  .step { display:flex; gap:9px; align-items:flex-start; width:100%; min-width:0; text-align:left; background:none; border:0;
-    color:var(--ink2); font:inherit; font-size:.82rem; line-height:1.42; padding:5px 8px 5px 6px; border-radius:9px;
-    -webkit-tap-highlight-color:transparent; transition:background .15s; }
+  .acts .al { grid-column:1 / -1; margin-top:3px; font-size:.78rem; line-height:1.4; color:var(--muted); min-width:0; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .acts .al .bad { color:var(--bad); }
+  .acts > summary:hover .an, .acts > summary:hover .al { color:var(--ink); }
+  .acts .steps { display:flex; flex-direction:column; gap:0; min-width:0; }
+  details.acts > .steps { margin:0 0 4px -26px; padding:0 0 0 26px; max-height:336px; overflow-y:auto; overscroll-behavior:contain; }
+  /* a long run scrolls inside itself; its foot fades while there is more below (where the browser can tell) */
+  @property --more { syntax:'<length>'; inherits:false; initial-value:0px; }
+  @supports (animation-timeline: scroll()) {
+    details.acts > .steps { -webkit-mask:linear-gradient(#000 calc(100% - var(--more)), transparent); mask:linear-gradient(#000 calc(100% - var(--more)), transparent);
+      animation:morebelow linear both; animation-timeline:scroll(self); }
+    @keyframes morebelow { from { --more:26px; } 96% { --more:26px; } to { --more:0px; } }
+  }
+  .step { --p:6px; display:flex; gap:10px; align-items:flex-start; width:100%; min-width:0; text-align:left; background:none; border:0;
+    color:var(--ink2); font:inherit; font-size:.86rem; line-height:1.42; padding:var(--p) 8px var(--p) 0; border-radius:10px;
+    -webkit-tap-highlight-color:transparent; transition:background .15s, color .15s; }
+  @media (pointer:coarse) { .step { --p:8px; } }
+  .trail .step, .steps.boxed .step { position:relative; margin-left:-8px; width:calc(100% + 8px); padding-left:8px; }
+  .trail .step::before, .trail .step::after, .steps.boxed .step::before, .steps.boxed .step::after { left:-12.5px; }
+  .steps.boxed .step::before, .steps.boxed .step::after { content:''; position:absolute; width:1px; top:0; bottom:0; background:var(--line2); pointer-events:none; }
+  .trail .step::before, .steps.boxed .step::before { bottom:auto; height:calc(var(--p) + 2px); }
+  .trail .step::after, .steps.boxed .step::after { top:calc(var(--p) + 17px); }
+  .steps.boxed .step:first-child::before, .steps.boxed .step:last-child::after { display:none; }
+  .trail > :last-child > .steps > .step:last-child::after { display:none; }
   button.step { cursor:pointer; }
-  button.step:hover, button.step:active { background:var(--chip); }
+  button.step:hover, button.step:active { background:var(--chip); color:var(--ink); }
   button.step:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-  @media (pointer:coarse) { .step { padding-top:7px; padding-bottom:7px; } }
-  .step .ti { flex:0 0 auto; width:15px; height:15px; margin-top:2px; color:var(--muted); }
-  .step .ti svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+  /* the mark: what kind of step it was and how it went, drawn and not pictured */
+  .ti { flex:0 0 11px; width:11px; height:11px; display:grid; place-items:center; color:var(--muted); }
+  .step .ti { margin-top:.36em; }
+  .trail .step .ti, .steps.boxed .step .ti { position:absolute; left:-18px; top:calc(var(--p) + 4px); margin:0; }
+  .ti i { display:block; box-sizing:border-box; width:5px; height:5px; border-radius:50%; background:currentColor; opacity:.72; }
+  .ti[data-m="read"] i, .ti[data-m="find"] i, .ti[data-m="web"] i { width:7px; height:7px; background:none; border:1.5px solid currentColor; }
+  .ti[data-m="edit"], .ti[data-m="turn"] { color:var(--accent); }
+  .ti[data-m="edit"] i, .ti[data-m="turn"] i { width:7px; height:7px; border-radius:1.5px; transform:rotate(45deg); opacity:1; }
+  .ti[data-m="agent"] { color:var(--gold); }
+  .ti[data-m="agent"] i { width:11px; height:11px; border:1.5px solid currentColor; background:radial-gradient(circle, currentColor 0 1.6px, transparent 2.1px); opacity:1; }
+  .ti[data-m="err"] { color:var(--bad); }
+  .ti[data-m="err"] i { width:9px; height:9px; border-radius:0; opacity:1;
+    background:linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, currentColor 42% 58%, transparent 58%); }
+  .ti[data-m="ask"] { color:var(--accent); }
+  .ti[data-m="ask"] i { width:9px; height:9px; opacity:1; animation:askpulse 1.8s ease-out infinite; }
+  @keyframes askpulse { 0% { box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 55%,transparent); } 80%, 100% { box-shadow:0 0 0 8px transparent; } }
+  .ti[data-m="now"] { color:var(--work); }
+  .ti[data-m="now"] i { width:9px; height:9px; border:2px solid currentColor; background:none; opacity:1; }
   .step .tl { flex:1 1 auto; min-width:0; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
-  .step .tm { flex:0 0 auto; display:flex; align-items:center; gap:6px; margin-top:2px; font-size:.7rem; color:var(--muted);
+  .step .tl .vb { color:var(--muted); }
+  .step .tl .fn { font-weight:600; color:var(--ink); letter-spacing:-.005em; }
+  .step .tl .hp { font-size:.66rem; letter-spacing:.11em; text-transform:uppercase; font-weight:650; color:var(--gold); margin-right:4px; }
+  .step .tm { flex:0 0 auto; display:flex; align-items:center; gap:6px; margin-top:.2em; font-size:.72rem; color:var(--muted);
     font-variant-numeric:tabular-nums; white-space:nowrap; }
   .step .tm .a { color:var(--good); } .step .tm .d { color:var(--bad); }
-  .step .tm .bad { color:var(--bad); font-weight:600; }
-  .step .tm .go { width:11px; height:11px; stroke:currentColor; fill:none; stroke-width:2.6; opacity:.5; stroke-linecap:round; stroke-linejoin:round; }
-  .step.cmd .ti { color:var(--accent); }
-  .step.edit .ti { color:var(--work); }
+  .step .tm .bad { color:var(--bad); font-weight:650; font-size:.64rem; letter-spacing:.1em; text-transform:uppercase; }
+  .step .tm .el:empty { display:none; }
+  .steps.boxed { padding:0 0 0 26px; position:relative; }
   .step.now .tl { color:var(--ink); }
-  .step.now .ti { color:var(--work); animation:stepnow 1.6s ease-in-out infinite; }
-  @keyframes stepnow { 50% { opacity:.35; } }
+  .step.now .tm .el { color:var(--work); }
+  @media (prefers-reduced-motion:reduce) { .ti[data-m="ask"] i { animation:none; } }
 
-  /* live "working" indicator */
-  .chatact { align-self:stretch; display:none; align-items:flex-start; gap:10px; color:var(--muted); font-size:.86rem; padding:2px 0; min-width:0; }
+  /* the working card: where the rail ends while the chat is at work */
+  .chatact { align-self:stretch; display:none; align-items:flex-start; gap:15px; color:var(--muted); padding:2px 0 4px; min-width:0; position:relative; }
   .chatact.show { display:flex; }
-  .chatact .orb { margin-top:2px; }
-  .chatact .cbody { min-width:0; display:flex; flex-direction:column; gap:2px; }
-  .chatact .line1 { display:flex; align-items:baseline; gap:8px; }
-  .chatact .tm { font-variant-numeric:tabular-nums; font-size:.76rem; opacity:.8; }
-  .chatact .stp { font-size:.8rem; color:var(--ink2); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
-  .chatact .stp:empty { display:none; }
-  .chatact .cnt { font-size:.74rem; opacity:.8; font-variant-numeric:tabular-nums; }
-  .chatact .cnt:empty, .chatact .slow:empty, .chatact .note:empty { display:none; }
-  .chatact .slow { font-size:.78rem; color:var(--muted); }
-  .chatact .note { font-size:.84rem; opacity:.82; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-  .chatact.job .orb { animation-duration:2.8s; opacity:.6; }
+  .chatact .cbody { min-width:0; flex:1 1 auto; display:flex; flex-direction:column; gap:3px; }
+  .chatact .line1 { display:flex; align-items:baseline; gap:10px; min-width:0; }
+  .chatact .tm { font-family:var(--display); font-size:1.72rem; line-height:1.05; font-weight:500; color:var(--ink); letter-spacing:-.015em;
+    font-variant-numeric:lining-nums tabular-nums; white-space:nowrap; }
+  .chatact .tm small { font-size:.52em; font-style:italic; color:var(--muted); margin:0 .22em 0 .06em; letter-spacing:0; }
+  .chatact .tm:empty { display:none; }
+  .chatact .cnt { font-size:.66rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .chatact .txt { font-family:var(--display); font-style:italic; font-size:1.02rem; line-height:1.35; color:var(--ink2); position:relative; overflow:hidden; align-self:flex-start; max-width:100%; }
+  .chatact .stp { font-size:.88rem; line-height:1.45; color:var(--ink); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+  .chatact .stp.said { display:none; }
+  .chatact .stp:empty, .chatact .cnt:empty, .chatact .slow:empty, .chatact .note:empty { display:none; }
+  .chatact .slow { font-size:.78rem; line-height:1.45; color:var(--muted); }
+  .chatact .note { font-size:.86rem; line-height:1.45; color:var(--ink2); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
   .trouble { margin:0 0 8px; padding:10px 14px; border-radius:14px; font-size:.88rem; line-height:1.45;
     background:color-mix(in srgb, var(--work) 16%, var(--bg)); border:1px solid color-mix(in srgb, var(--work) 45%, transparent); }
-  .chatact .orb { width:15px; height:15px; border-radius:99px; flex:0 0 auto; position:relative;
-    background:conic-gradient(from 0deg,transparent,var(--accent)); -webkit-mask:radial-gradient(circle 5px at center,transparent 96%,#000); mask:radial-gradient(circle 5px at center,transparent 96%,#000);
-    animation:spin .9s linear infinite; }
-  .chatact .txt { position:relative; overflow:hidden; }
+  .chatact .orb { flex:0 0 11px; width:11px; height:11px; margin-top:.62rem; border-radius:50%; background:var(--work); position:relative; }
+  .chatact .orb::before { content:''; position:absolute; inset:0; border-radius:50%; background:var(--work); animation:sonar 2s cubic-bezier(.2,.6,.3,1) infinite; }
+  .chatact.railed .orb::after { content:''; position:absolute; left:5px; bottom:calc(100% + 5px); width:1px; height:14px; background:linear-gradient(transparent, var(--line2)); }
+  .chatact.stuck .orb::after { left:3px; bottom:calc(100% + 7px); }
+  .chatact.job .orb { background:none; border:2px solid var(--work); }
+  .chatact.job .orb::before { animation-duration:3.4s; opacity:.6; }
+  .chatact.stuck .orb { background:none; border:2px solid var(--bad); }
+  .chatact.stuck .orb::before { display:none; }
+  .chatact.stuck .txt::after { display:none; }
+  @keyframes sonar { 0% { transform:scale(1); opacity:.55; } 75%, 100% { transform:scale(3.1); opacity:0; } }
   .chatact .txt::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--bg) 70%,transparent),transparent);
     transform:translateX(-100%); animation:shimmer 1.8s ease-in-out infinite; }
+  @media (prefers-reduced-motion:reduce) { .chatact .orb::before, .chatact .txt::after { animation:none; } }
   @keyframes shimmer { to { transform:translateX(120%); } }
   @keyframes spin { to { transform:rotate(360deg); } }
 
@@ -273,12 +413,31 @@
   .starters button small { color:var(--muted); font-size:.74rem; }
   .starters button:hover { border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); box-shadow:var(--shadow); transform:translateY(-1px); }
   .starters button:active { transform:scale(.98); }
+  /* How it works, for a console given to someone new (SITE.intro, SITE.tour) */
+  .intro { list-style:none; margin:0 0 14px; padding:0; display:grid; gap:2px; background:var(--panel); border:1px solid var(--line);
+    border-radius:18px; overflow:hidden; counter-reset:step; }
+  .intro li { counter-increment:step; display:grid; grid-template-columns:34px 1fr; gap:2px 12px; padding:12px 14px; align-items:start; }
+  .intro li + li { border-top:1px solid var(--line); }
+  .intro li::before { content:counter(step); grid-row:span 2; width:30px; height:30px; border-radius:99px; display:grid; place-items:center;
+    background:var(--accent-soft); color:var(--accent); font-family:var(--display); font-style:italic; font-size:1rem; }
+  .intro b { color:var(--ink); font-size:.92rem; } .intro span { color:var(--muted); font-size:.84rem; line-height:1.45; }
+  #tourgo { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; margin:0 0 14px; padding:12px 16px; border-radius:14px;
+    border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line)); background:transparent; color:var(--accent); font-weight:600; font-size:.9rem; cursor:pointer; }
+  #tourgo small { color:var(--muted); font-weight:400; }
+  .tourspot { position:fixed; z-index:90; border-radius:16px; pointer-events:none; box-shadow:0 0 0 3px var(--accent),0 0 0 9999px rgba(10,6,12,.62);
+    transition:all .35s cubic-bezier(.2,.8,.2,1); }
+  .tourtip { position:fixed; z-index:91; left:16px; right:16px; max-width:380px; margin:0 auto; background:var(--panel); color:var(--ink); border-radius:18px;
+    padding:16px 16px 12px; box-shadow:var(--shadow-lg); animation:rise .3s ease both; }
+  .tourtip p { margin:0 0 12px; font-size:.95rem; line-height:1.5; } .tourtip p b { font-family:var(--display); font-style:italic; font-weight:500; font-size:1.15rem; display:block; margin-bottom:3px; }
+  .tourtip .tf { display:flex; align-items:center; gap:8px; } .tourtip .tn { color:var(--muted); font-size:.78rem; margin-right:auto; }
+  .tourtip button { border:0; border-radius:99px; padding:8px 16px; font-weight:600; font-size:.85rem; cursor:pointer; background:var(--accent); color:var(--accent-ink); }
+  .tourtip button.quiet { background:transparent; color:var(--muted); }
 
   /* permission card */
   .permcard { align-self:stretch; background:var(--panel); border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line)); border-radius:16px;
     padding:14px 16px; box-shadow:var(--shadow-lg),0 0 0 4px var(--accent-soft); animation:rise .3s ease both; }
-  .permcard .pt { font-weight:650; margin-bottom:3px; display:flex; align-items:center; gap:8px; }
-  .permcard .pt svg { width:18px; height:18px; stroke:var(--accent); fill:none; }
+  .permcard .pt { font-family:var(--display); font-style:italic; font-weight:500; font-size:1.18rem; line-height:1.3; color:var(--ink); margin-bottom:7px; display:flex; align-items:center; gap:11px; }
+  .permcard .pq { color:var(--ink); font-weight:600; font-size:.92rem; }
   .permcard .pr { color:var(--ink2); font-size:.88rem; }
   .permcard .pc { font-family:var(--mono); font-size:.78rem; color:var(--ink); background:var(--bg2);
     border:1px solid var(--line); border-radius:9px; padding:9px 11px; margin:10px 0; overflow:auto; white-space:pre; max-height:160px; }
@@ -373,6 +532,65 @@
   .qx:hover { background:var(--chip); color:var(--ink); }
   .send.stop svg { display:none; }
   .send.stop::after { content:''; width:11px; height:11px; border-radius:3px; background:var(--bg); }
+
+  /* ============ attachments: in the box before sending, in the message after, whole when tapped ============ */
+  .atts { display:flex; gap:8px; padding:6px 4px 2px; overflow-x:auto; scrollbar-width:none; }
+  .atts::-webkit-scrollbar { display:none; }
+  .atts[hidden] { display:none; }
+  .att { position:relative; flex:0 0 auto; height:72px; border-radius:14px; background:var(--panel2); border:1px solid var(--line2); overflow:hidden; }
+  .att-o { display:block; height:100%; padding:0; border:0; background:none; color:inherit; text-align:left; }
+  .att.pic .att-o { width:72px; }
+  .att.pic img { width:72px; height:72px; object-fit:cover; display:block; }
+  .att.up img { opacity:.5; }
+  .att.bad { border-color:var(--bad); }
+  .att-rm { position:absolute; top:0; right:0; width:30px; height:30px; border:0; background:none; padding:0; display:grid; place-items:center; }
+  .att-rm::before { content:'\00d7'; width:20px; height:20px; border-radius:50%; background:rgba(12,8,10,.72); color:#fff; font:600 14px/20px var(--font); text-align:center; }
+  .att-p { position:absolute; left:0; right:0; bottom:0; height:4px; background:rgba(12,8,10,.4); }
+  .att-p i { display:block; width:0; height:100%; background:var(--accent); transition:width .2s linear; }
+  /* A file that is not a picture, or a picture this browser cannot draw, is its kind in type and its name. */
+  .af-t { display:none; flex-direction:column; justify-content:center; gap:5px; height:100%; min-width:0; }
+  .af-t b { font:700 1.02rem/1 var(--font); letter-spacing:.05em; color:var(--accent); }
+  .af-t span { font-size:.74rem; line-height:1.2; color:var(--ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .att.file .af-t, .att.noimg .af-t { display:flex; width:auto; min-width:96px; max-width:190px; padding:0 34px 0 12px; }
+  .att.bad .af-t span { color:var(--bad); }
+  .att.noimg img, .af.noimg img { display:none; }
+  .ask-f { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 2px; }
+  .af { position:relative; flex:0 0 auto; padding:0; border:1px solid var(--line2); border-radius:14px; background:var(--panel2); overflow:hidden; color:inherit; text-align:left; transition:transform .12s; }
+  .af:active { transform:scale(.97); }
+  .af.pic { width:104px; height:104px; }
+  .ask-f.one .af.pic { width:176px; height:176px; }
+  .af.pic img { width:100%; height:100%; object-fit:cover; display:block; }
+  .af.file, .ask-f .af.pic.noimg, .ask-f.one .af.pic.noimg { width:auto; height:64px; min-width:104px; max-width:min(100%,240px); }
+  .af.file .af-t, .af.noimg .af-t { display:flex; padding:0 14px; }
+  .trail .mid .ask-f { margin:6px 0 4px; font-family:var(--font); font-style:normal; white-space:normal; }
+  .qt .qf { color:var(--muted); }
+  .viewer { position:fixed; inset:0; z-index:67; display:none; flex-direction:column; background:#0c090b; color:#f6eef0;
+    padding:var(--safe-t) 0 var(--safe-b); }
+  .viewer.open { display:flex; animation:vwin .16s ease-out; }
+  .viewer:focus { outline:none; }
+  @keyframes vwin { from { opacity:0; } }
+  .vw-top { flex:0 0 auto; display:flex; align-items:center; gap:10px; padding:10px 10px 8px 16px; }
+  .vw-tt { flex:1 1 auto; min-width:0; }
+  .vw-kind { font-size:.64rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; color:#a3929a; font-variant-numeric:tabular-nums; }
+  .vw-top h3 { margin:2px 0 0; font-size:.98rem; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .vw-x { flex:0 0 auto; width:40px; height:40px; border-radius:99px; border:0; background:rgba(255,255,255,.1); color:#f6eef0; display:grid; place-items:center; }
+  .vw-x svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:2.4; stroke-linecap:round; }
+  .vw-stage { flex:1 1 auto; min-height:0; display:flex; align-items:center; justify-content:center; overflow:auto; overscroll-behavior:contain; }
+  .vw-stage img { max-width:100%; max-height:100%; object-fit:contain; cursor:zoom-in; }
+  .vw-stage.zoom { display:block; }
+  .vw-stage.zoom img { max-width:none; max-height:none; cursor:zoom-out; display:block; }
+  .vw-stage video { max-width:100%; max-height:100%; background:#000; }
+  .vw-stage audio { width:min(100% - 32px,460px); }
+  .vw-stage pre { align-self:stretch; width:100%; margin:0; padding:12px 16px 20px; font:.8rem/1.55 var(--mono); white-space:pre-wrap; word-break:break-word; overflow:auto; color:#e9dde1; }
+  .vw-card { display:flex; flex-direction:column; align-items:center; gap:14px; padding:24px; text-align:center; max-width:100%; }
+  .vw-card b { font:700 3.6rem/1 var(--font); letter-spacing:.03em; color:#f0a9a9; }
+  .vw-card span { font-size:.9rem; color:#d8c9ce; word-break:break-word; }
+  .vw-foot { flex:0 0 auto; display:flex; align-items:center; justify-content:center; gap:8px; padding:8px 12px 12px; }
+  .vw-foot button, .vw-foot a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 18px; border-radius:12px;
+    border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.07); color:#f6eef0; font:600 .86rem/1 var(--font); text-decoration:none; }
+  .vw-foot button:disabled { opacity:.3; }
+  .vw-foot [hidden] { display:none; }
+  .vw-foot .sp { flex:1 1 auto; }
 
   /* A finger needs more room than these buttons show: each takes taps a little beyond its edge. */
   .iconbtn, .send, .iconhbtn, .dclose, .qx, .qbtn { position:relative; }
@@ -481,9 +699,34 @@
   .sheet-in .row { display:flex; gap:9px; margin-top:11px; }
   .sheet-in .row button { flex:1; min-height:45px; border-radius:12px; border:1px solid var(--line2); background:var(--panel2); }
   .sheet-in .row button.pri { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:640; }
-  .sheet-in .row button.danger { background:var(--bad); color:#fff; border-color:var(--bad); font-weight:640; }
+  .sheet-in .row button.danger { background:var(--bad); color:var(--bad-ink); border-color:var(--bad); font-weight:640; }
   .sheet-in h3 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   /* one whole step: the command and its output, a change line by line */
+  :root { --syn-k:#e9a3c6; --syn-s:#e5c489; --syn-c:#8d7c84; --syn-n:#9cc4ea; --syn-o:#b3a2aa; }
+  :root[data-theme="light"] { --syn-k:#a23c78; --syn-s:#8b5a10; --syn-c:#9b8a91; --syn-n:#2c68a6; --syn-o:#7b6970; }
+  .ss-pre .k, .ss-diff .k { color:var(--syn-k); } .ss-pre .s, .ss-diff .s { color:var(--syn-s); }
+  .ss-pre .c, .ss-diff .c { color:var(--syn-c); font-style:italic; } .ss-pre .n, .ss-diff .n { color:var(--syn-n); } .ss-pre .o, .ss-diff .o { color:var(--syn-o); }
+  .ss-diff .add .hi { background:color-mix(in srgb,var(--good) 34%,transparent); }
+  .ss-diff .del .hi { background:color-mix(in srgb,var(--bad) 32%,transparent); }
+  .ss-md.clip { max-height:216px; overflow:hidden; -webkit-mask:linear-gradient(#000 62%,transparent); mask:linear-gradient(#000 62%,transparent); }
+  .ss-foot.lone button { visibility:hidden; }
+  .ss-diff.plain .tx { color:var(--ink); }
+  .ss-body.slide-l > * { animation:ssl .2s cubic-bezier(.2,.8,.2,1) both; } .ss-body.slide-r > * { animation:ssr .2s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes ssl { from { opacity:0; transform:translateX(18px); } } @keyframes ssr { from { opacity:0; transform:translateX(-18px); } }
+  .ratio { display:inline-flex; gap:1.5px; margin-left:2px; align-self:center; }
+  .ratio i { width:6px; height:6px; border-radius:1.5px; background:var(--line2); } .ratio i.a { background:var(--good); } .ratio i.d { background:var(--bad); }
+  .ss-cp { border:1px solid var(--line2); background:transparent; color:var(--ink2); border-radius:8px; font:inherit; font-family:var(--font); font-size:.7rem; padding:2px 9px; min-height:24px; margin-left:4px; }
+  .ss-sum { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px; font-size:.82rem; color:var(--muted); }
+  .ss-sum .big { display:inline-flex; align-items:baseline; gap:9px; font-family:var(--mono); font-size:1.12rem; font-weight:600; font-variant-numeric:tabular-nums; }
+  .ss-sum .big .a { color:var(--good); } .ss-sum .big .d { color:var(--bad); }
+  .ss-by { display:flex; align-items:center; gap:7px; width:100%; min-height:30px; padding:5px 12px; border:0; background:color-mix(in srgb,var(--chip) 70%,transparent); color:var(--ink2);
+    font:inherit; font-family:var(--font); font-size:.74rem; text-align:left; border-top:1px solid var(--line); border-bottom:1px solid var(--line); margin-top:5px; }
+  .ss-diff.by { padding-top:0; } .ss-diff.by .ss-by:first-child { margin-top:0; border-top:0; } .ss-diff.by .ss-by + .dl, .ss-diff.by .ss-by + .dgap + .dl { margin-top:5px; }
+  .ss-diff.by .ss-by + .dgap { display:none; }
+  .ss-by svg { flex:0 0 auto; width:12px; height:12px; stroke:currentColor; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; opacity:.6; }
+  .ss-by span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ss-by:hover, .ss-by:active { color:var(--ink); }
+  .ss-blind { font-size:.78rem; line-height:1.5; color:var(--muted); padding:9px 12px; border:1px dashed var(--line2); border-radius:12px; }
   .stepsheet { position:fixed; inset:0; z-index:66; display:none; align-items:flex-end; justify-content:center;
     background:rgba(8,5,7,.58); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); }
   .stepsheet.open { display:flex; animation:ssfade .2s ease-out; }
@@ -496,10 +739,16 @@
   .ss-top { flex:0 0 auto; touch-action:none; }
   .ss-head { display:flex; align-items:flex-start; gap:12px; padding:12px 12px 13px 18px; border-bottom:1px solid var(--line); }
   .ss-ico { flex:0 0 auto; width:36px; height:36px; border-radius:11px; display:grid; place-items:center; background:var(--chip); color:var(--ink2); margin-top:1px; }
-  .ss-ico svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
-  .ss-ico.cmd { background:var(--accent-soft); color:var(--accent); }
-  .ss-ico.edit { background:var(--work-soft); color:var(--work); }
+  .ss-ico .ti { transform:scale(1.55); color:inherit; }
+  .ss-ico.k-edit, .ss-ico.k-turn { background:var(--accent-soft); color:var(--accent); }
   .ss-tt { flex:1 1 auto; min-width:0; }
+  .ss-up { display:inline-flex; align-items:center; gap:3px; max-width:100%; margin:0 0 7px -3px; padding:4px 11px 4px 6px; border:0; border-radius:99px;
+    background:var(--chip); color:var(--ink2); font:inherit; font-size:.74rem; }
+  .ss-up[hidden] { display:none; }
+  .ss-up svg { flex:0 0 auto; width:11px; height:11px; stroke:currentColor; fill:none; stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round; }
+  .ss-up span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ss-up:active { transform:scale(.97); }
+  .ss-ico.k-agent { background:color-mix(in srgb,var(--gold) 18%,transparent); color:var(--gold); }
   .ss-kind { display:flex; flex-wrap:wrap; align-items:center; gap:3px 7px; font-size:.7rem; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); font-variant-numeric:tabular-nums; }
   .ss-kind .st { letter-spacing:.03em; font-weight:650; padding:1px 7px; border-radius:99px; }
   .ss-kind .st.bad { color:var(--bad); background:color-mix(in srgb,var(--bad) 14%,transparent); }
@@ -572,7 +821,7 @@
 </head>
 <body>
 <header>
-  <button class="menu" id="menu" aria-label="Conversations">
+  <button class="menu" id="menu" aria-label="Chats">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     <span class="mbadge" id="bgbadge"></span>
   </button>
@@ -582,6 +831,12 @@
     <span class="st"><span class="dot" id="dot"></span><span id="statetext">connecting…</span></span>
   </div>
   <span class="spacer"></span>
+  <button class="usagebtn" id="usagebtn" hidden aria-haspopup="dialog" aria-label="Usage left">
+    <svg class="urings" viewBox="0 0 28 28" aria-hidden="true">
+      <circle class="ut" id="utWeek" cx="14" cy="14" r="11.8"/><circle class="ua" id="uaWeek" cx="14" cy="14" r="11.8" pathLength="100"/>
+      <circle class="ut" id="utFable" cx="14" cy="14" r="6.4"/><circle class="ua" id="uaFable" cx="14" cy="14" r="6.4" pathLength="100"/>
+    </svg>
+  </button>
   <button class="iconhbtn" id="newbtn" aria-label="New chat" title="New chat (the current one keeps running in Chats)">
     <svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
   </button>
@@ -623,8 +878,10 @@
 <div class="composer">
   <div class="cbar">
     <div class="trouble" id="trouble" hidden role="status" aria-live="polite"></div>
+    <div class="sr" id="say" role="status" aria-live="polite"></div>
     <div class="queue" id="queue" hidden aria-live="polite"></div>
     <div class="field">
+      <div class="atts" id="atts" hidden aria-label="Attached to this message"></div>
       <textarea id="msg" rows="1" placeholder="Ask for anything…" enterkeyhint="send"></textarea>
       <div class="fbar">
         <div class="tools-row">
@@ -664,7 +921,7 @@
     <button role="tab" id="tabvers" aria-selected="false" aria-controls="panevers">Versions</button>
   </div>
   <div class="dscroll">
-    <div class="pane" id="panechats" role="tabpanel"><div id="convlist"></div></div>
+    <div class="pane" id="panechats" role="tabpanel"><div class="vhint" id="loginnote" hidden></div><div id="convlist"></div></div>
     <div class="pane" id="panevers" role="tabpanel" hidden>
       <div class="vhint">Every publish is saved. Restore any version to put it back live.</div>
       <div class="undobar" id="undobar"></div>
@@ -694,7 +951,7 @@
 </div>
 
 <div class="sheet" id="pasteSheet"><div class="sheet-in">
-  <h3>Paste text</h3><p>Some phones block reading the clipboard — paste here and send.</p>
+  <h3>Paste text</h3><p>Some phones block reading the clipboard: paste here and send.</p>
   <textarea id="pasteBox" placeholder="Paste…"></textarea>
   <div class="row"><button id="pasteCancel">Cancel</button><button id="pasteSend" class="pri">Send</button></div>
 </div></div>
@@ -704,11 +961,31 @@
   <div class="row"><button id="chatCancel">Cancel</button><button id="chatDelete" class="danger">Delete chat</button></div>
 </div></div>
 
+<div class="sheet" id="usageSheet"><div class="sheet-in" role="dialog" aria-modal="true" aria-labelledby="usageTitle">
+  <div class="u-grab"></div>
+  <div class="u-head"><h3 id="usageTitle">Usage left</h3><button type="button" class="u-x" id="usageClose">Close</button></div>
+  <div class="u-eye"><b id="usageEye"></b><span id="usageFoot"></span></div>
+  <div class="u-main">
+    <svg class="urings u-big" viewBox="0 0 124 124" aria-hidden="true">
+      <circle class="ut" id="ubtWeek" cx="62" cy="62" r="55"/><circle class="ua" id="ubWeek" cx="62" cy="62" r="55" pathLength="100"/>
+      <circle class="ut" id="ubtFable" cx="62" cy="62" r="40"/><circle class="ua" id="ubFable" cx="62" cy="62" r="40" pathLength="100"/>
+    </svg>
+    <div class="u-rows" id="usageRows"></div>
+  </div>
+  <p class="u-when" id="usageWhen"></p>
+  <div class="u-all" id="usageAll" hidden>
+    <div class="u-eye"><b>Standing by</b><span id="usageAllSay"></span></div>
+    <div id="usageSignins"></div>
+  </div>
+  <div class="u-note" id="usageNote" role="status"></div>
+</div></div>
+
 <div class="stepsheet" id="stepSheet"><div class="ss-in" id="ssIn" role="dialog" aria-modal="true" aria-labelledby="ssTitle" tabindex="-1">
   <div class="ss-top" id="ssTop"><div class="ss-grab"></div>
   <div class="ss-head">
     <span class="ss-ico" id="ssIco"></span>
-    <div class="ss-tt"><div class="ss-kind" id="ssKind"></div><h3 id="ssTitle"></h3></div>
+    <div class="ss-tt"><button type="button" class="ss-up" id="ssUp" hidden><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span id="ssUpText"></span></button>
+      <div class="ss-kind" id="ssKind"></div><h3 id="ssTitle"></h3></div>
     <button type="button" class="ss-x" id="ssClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div></div>
   <div class="ss-body" id="ssBody"></div>
@@ -719,7 +996,20 @@
   </div>
 </div></div>
 
-<div id="drop">Drop a photo or video to send it</div>
+<div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-labelledby="vwName" tabindex="-1">
+  <div class="vw-top">
+    <div class="vw-tt"><div class="vw-kind" id="vwKind"></div><h3 id="vwName"></h3></div>
+    <button type="button" class="vw-x" id="vwClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="vw-stage" id="vwStage"></div>
+  <div class="vw-foot">
+    <button type="button" id="vwPrev">Before</button><span class="sp"></span>
+    <a id="vwOpen" target="_blank" rel="noopener" hidden>Open</a><a id="vwSave" download>Download</a>
+    <span class="sp"></span><button type="button" id="vwNext">After</button>
+  </div>
+</div>
+
+<div id="drop">Drop a photo or file to attach it</div>
 <div class="toast" id="toast"></div>
 <input type="file" id="file" multiple {% block file_accept %}accept="image/*,video/*,audio/*,.heic,.heif,.pdf,.txt,.md,.csv,.json,.log,.zip,.docx,.xlsx,.pptx"{% endblock %} hidden>
 {% block page_end %}{% endblock %}
@@ -858,7 +1148,93 @@
   // the studio reads it at its next step. With an empty box the button is Stop.
   var msg = $('msg'), sendBtn = $('send'), sendNowBtn = $('sendnow'), working = false;
   var queueItems = [], hasQueue = false, sentAt = 0, stopping = false;
-  function hasText() { return !!msg.value.trim(); }
+
+  // ---- attachments (ADR 0036) ----
+  // A file is attached to the message, not written into it. It goes up at once and waits in the
+  // box as a small picture; when the message is sent its path travels as a last line of its own,
+  // `[attached: <path>]`, which is what the agent reads. The page takes those lines back out of
+  // everything it shows and draws the files in their place.
+  var UP_URL = '{% url "studio-console-upload" %}';
+  var KINDS = { pic: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'heic', 'heif'], video: ['mp4', 'mov', 'webm'],
+    audio: ['mp3', 'm4a', 'wav', 'ogg'], text: ['txt', 'md', 'csv', 'json', 'log'], pdf: ['pdf'] };
+  var KIND_SAYS = { pic: 'Picture', video: 'Video', audio: 'Sound', text: 'Text', pdf: 'PDF', file: 'File' };
+  function fileExt(n) { var m = /\.([A-Za-z0-9]+)$/.exec(n || ''); return m ? m[1].toLowerCase() : ''; }
+  function fileKind(n) { var x = fileExt(n); for (var k in KINDS) if (KINDS[k].indexOf(x) > -1) return k; return 'file'; }
+  // The server puts the time before the name a file was sent with: the name is what is shown.
+  function fileLabel(n) { return String(n || '').replace(/^\d{8}-\d{6}-/, ''); }
+  function fileUrl(n, how) { return UP_URL + '/' + encodeURIComponent(n) + (how ? '?' + how + '=1' : ''); }
+  function fileTile(label, says) { return '<span class="af-t"><b>' + esc2((fileExt(label) || 'file').toUpperCase().slice(0, 5)) + '</b><span>' + esc2(says || label) + '</span></span>'; }
+  var SPLIT = Object.create(null), splitN = 0, SENT_NAME = /^[A-Za-z0-9._-]+$/;
+  function splitAsk(text) {
+    text = String(text || '');
+    if (SPLIT[text]) return SPLIT[text];
+    var lines = text.split('\n'), files = [], m, at;
+    while (lines.length) {
+      var last = lines[lines.length - 1].trim();
+      if ((m = /^\[attached: (.+)\]$/.exec(last)) && (at = m[1].lastIndexOf('/')) > 0 && SENT_NAME.test(m[1].slice(at + 1))) {
+        files.unshift({ name: m[1].slice(at + 1), dir: m[1].slice(0, at) }); lines.pop();
+      } else if (!last && files.length) lines.pop();
+      else break;
+    }
+    // Before attachments had a line of their own the page wrote them into the words.
+    var old = false, words = lines.join('\n').replace(/(^|\s)I added ([^()\n]+?) \(in ([^()\n]+)\)\./g, function (all, lead, names, dir) {
+      var list = names.split(', ');
+      if (!list.every(function (n) { return /^\d{8}-\d{6}-[A-Za-z0-9._-]+$/.test(n); })) return all;
+      list.forEach(function (n) { files.push({ name: n, dir: dir }); });
+      old = true; return lead;
+    });
+    words = (old ? words.replace(/[ \t]{2,}/g, ' ') : words).trim();
+    if (++splitN > 400) { SPLIT = Object.create(null); splitN = 0; }
+    return (SPLIT[text] = { words: files.length ? words : text, files: files });
+  }
+  function withFiles(words, list) {
+    return list.length ? (words ? words + '\n\n' : '') + list.map(function (a) { return '[attached: ' + a.dir + '/' + a.name + ']'; }).join('\n') : words;
+  }
+  // What is attached and not yet sent belongs to the chat it was added in, as a draft does.
+  var vw = { list: null, i: 0, pushed: false, closing: false, back: null };
+  var attBy = {}, attSeq = 0, uploading = false, upQueue = [], upBusy = false, sendAfter = null, lastAttKey = null;
+  function attKey(id) { return 'con.att.' + (id || ''); }
+  function atts(id) {
+    id = id == null ? lastLiveId : id;
+    if (!attBy[id]) {
+      var kept = [];
+      try { kept = JSON.parse(localStorage.getItem(attKey(id)) || '[]').filter(function (a) { return a && a.name && a.dir; }); } catch (e) {}
+      attBy[id] = kept.map(function (a) { return { id: ++attSeq, name: a.name, dir: a.dir, state: 'ok' }; });
+    }
+    return attBy[id];
+  }
+  function keepAtts() {
+    Object.keys(attBy).forEach(function (id) {
+      var ok = attBy[id].filter(function (a) { return a.state === 'ok'; }).map(function (a) { return { name: a.name, dir: a.dir }; });
+      try { if (ok.length) localStorage.setItem(attKey(id), JSON.stringify(ok)); else localStorage.removeItem(attKey(id)); } catch (e) {}
+    });
+  }
+  function moveAtts(from, to) {
+    if (from === to || !atts(from).length) return;
+    attBy[to] = atts(to).concat(attBy[from]); attBy[from] = [];
+    keepAtts(); paintAtts();
+  }
+  function dropAtt(a) { if (a.url) { try { URL.revokeObjectURL(a.url); } catch (e) {} a.url = ''; } }
+  function paintAtts() {
+    var el = $('atts'), list = atts();
+    var key = list.map(function (a) { return a.id + a.state + (a.url ? 'u' : ''); }).join('|');
+    if (key !== lastAttKey) {
+      lastAttKey = key;
+      el.hidden = !list.length;
+      el.innerHTML = list.map(function (a, i) {
+        var label = a.label || fileLabel(a.name), bad = a.state === 'bad';
+        var src = bad ? '' : a.url || (a.state === 'ok' && fileKind(a.name) === 'pic' ? fileUrl(a.name, 'thumb') : '');
+        return '<div class="att ' + (src ? 'pic' : 'file') + (a.state === 'up' ? ' up' : bad ? ' bad' : '') + '">'
+          + '<button type="button" class="att-o" data-i="' + i + '" aria-label="' + esc2((bad ? 'Send again: ' : a.state === 'up' ? 'Sending ' : 'Open ') + label) + '">'
+          + (src ? '<img src="' + esc2(src) + '" alt="">' : '') + fileTile(label, bad ? a.why || 'Not sent · tap to try again' : '') + '</button>'
+          + (a.state === 'up' ? '<span class="att-p"><i></i></span>' : '')
+          + '<button type="button" class="att-rm" data-rm="' + i + '" aria-label="Remove ' + esc2(label) + '"></button></div>';
+      }).join('');
+      updateComposer(); relayout();
+    }
+    list.forEach(function (a, i) { if (a.state !== 'up') return; var bar = el.children[i] && el.children[i].querySelector('.att-p i'); if (bar) bar.style.width = (a.pct || 0) + '%'; });
+  }
+  function hasText() { return !!msg.value.trim() || atts().length > 0; }
   function updateComposer() {
     var t = hasText(), stop = working && !t;
     sendBtn.classList.toggle('stop', stop);
@@ -895,6 +1271,14 @@
   // Words that could not be sent go back where they were typed, above anything typed since: into
   // the box when their chat is on screen, into that chat's kept draft when it is not. Never dropped.
   function restore(text, conv) {
+    var sent = splitAsk(text), to = conv && conv !== lastLiveId ? conv : lastLiveId;
+    if (sent.files.length) {
+      var list = atts(to);
+      sent.files.forEach(function (f) { if (!list.some(function (a) { return a.name === f.name; })) list.push({ id: ++attSeq, name: f.name, dir: f.dir, state: 'ok' }); });
+      keepAtts(); if (to === lastLiveId) paintAtts();
+      text = sent.words;
+      if (!text) return to === lastLiveId;
+    }
     if (conv && conv !== lastLiveId) {
       try { var was = localStorage.getItem(draftKey(conv)) || '';
         if (was.indexOf(text) < 0) localStorage.setItem(draftKey(conv), was.trim() ? text + '\n\n' + was : text); } catch (e) {}
@@ -907,6 +1291,7 @@
   // server answers. If the page is left, frozen or offline in between, it goes out by itself the
   // next time the server can be reached. Each resolves true when settled, false when still owed.
   var outbox = [];
+  var spoke = null;  // the chat's state last said to a screen reader; "finished" and "needs you" are said once each
   try { outbox = JSON.parse(localStorage.getItem('con.outbox') || '[]').filter(function (e) { return e && e.cid && e.text; }); } catch (e) {}
   function saveOutbox() {
     try { localStorage.setItem('con.outbox', JSON.stringify(outbox.map(function (e) { return { cid: e.cid, text: e.text, now: e.now, at: e.at, conv: e.conv || '', from: e.from }; }))); } catch (e) {}
@@ -958,9 +1343,13 @@
     });
   }
   function doSend(now, preset, conv) {
-    var text = preset || msg.value.trim(); if (!text) return;
+    var files = preset ? [] : atts();
+    // A message sent while its file is still going up leaves as soon as the file is there.
+    if (files.some(function (a) { return a.state === 'up'; })) { sendAfter = { now: !!now, conv: lastLiveId }; toast('It sends as soon as the file is up'); return; }
+    if (files.some(function (a) { return a.state === 'bad'; })) { toast('One file did not go up. Tap it to try again, or take it off'); return; }
+    var text = preset || withFiles(msg.value.trim(), files); if (!text) return;
     haptic(); sentAt = Date.now();
-    if (!preset) { msg.value = ''; autosize(); keepDraft(); }
+    if (!preset) { files.forEach(dropAtt); attBy[lastLiveId] = []; keepAtts(); paintAtts(); msg.value = ''; autosize(); keepDraft(); }
     if (welcomeOn) setWelcome(false);
     var bytes = new Uint8Array(9); crypto.getRandomValues(bytes);
     var entry = { cid: Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''), text: text, now: !!now, at: Date.now(), conv: conv || lastLiveId,
@@ -978,9 +1367,10 @@
     var t = '';
     try { t = localStorage.getItem(draftKey(lastLiveId)) || '';
       var old = localStorage.getItem('con.typing'); if (old) { localStorage.removeItem('con.typing'); if (!t) t = old; } } catch (e) {}
-    msg.value = t; setTimeout(autosize, 0);
+    msg.value = t; setTimeout(autosize, 0); paintAtts();
   }
   msg.addEventListener('input', keepDraft);
+  msg.addEventListener('input', function () { sendAfter = null; });
   loadDraft();
   setTimeout(flushOutbox, 300);
   window.addEventListener('online', function () { comeBack(); });
@@ -1012,7 +1402,9 @@
     queueEl.innerHTML = '<div class="qhead"><span class="qdot"></span><span><b>' + queueItems.length + ' queued</b> · '
       + (working ? 'sends when the work is done' : boxUp ? 'sending shortly' : 'waiting for the chat to be ready') + '</span></div>'
       + queueItems.map(function (q, i) {
-          return '<div class="qitem"><span class="qn">' + (i + 1) + '</span><span class="qt">' + esc2(q.text) + '</span>'
+          var sent = splitAsk(q.text);
+          return '<div class="qitem"><span class="qn">' + (i + 1) + '</span><span class="qt">' + esc2(sent.words)
+            + (sent.files.length ? '<span class="qf">' + (sent.words ? ' · ' : '') + (sent.files.length === 1 ? esc2(fileLabel(sent.files[0].name)) : sent.files.length + ' files') + '</span>' : '') + '</span>'
             + '<button class="qbtn" type="button" data-now="' + esc2(q.id) + '">Send now</button>'
             + '<button class="qx" type="button" data-rm="' + esc2(q.id) + '" aria-label="Remove from queue" title="Remove">&times;</button></div>';
         }).join('');
@@ -1054,8 +1446,6 @@
   function clock(t) { var d = new Date(t * 1000), h = d.getHours(), m = d.getMinutes();
     var day = d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ';
     return day + ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' am' : ' pm'); }
-  function took(sec, from) { if (!from || sec < 60) return ''; var m = Math.round(sec / 60);
-    return ' · ' + (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ' min'); }
   // How the chat on screen ends, from the server: `open` while its last request has no finished
   // answer. Open with the agent idle means it was cut off (or stopped), and the chat says so.
   var tail = null, tailGot = 0, chatId = '', idleStreak = 0, keeper = { state: '', tries: 0 }, helpers = { agents: 0, shells: 0 };
@@ -1120,8 +1510,17 @@
     if (b.textContent !== t) { b.textContent = t; b.classList.toggle('named', !!brandName); }
   }
   function esc2(s) { return (s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
-  var MD_READY = !!(window.marked && window.DOMPurify), MD_CACHE = {}, mdCount = 0;
+  var MD_READY = !!(window.marked && window.DOMPurify), MD_CACHE = Object.create(null), mdCount = 0;
   if (MD_READY) marked.setOptions({ gfm: true, breaks: false });
+  // What the agent prints is words, never page (ADR 0029). The agent writes markdown; the text it
+  // passes on from a web page, a search result or a helper is not its own. Raw markup in either is
+  // shown as the characters it is, and nothing it draws may carry a style, a name the page's own
+  // script looks for, or a control: a <style> block or a full-screen button over "Allow" would
+  // otherwise be one printed line away.
+  if (MD_READY) marked.use({ renderer: { html: function (h) { return esc2(typeof h === 'string' ? h : ((h && (h.raw || h.text)) || '')); } } });
+  var MD_CLEAN = { USE_PROFILES: { html: true }, ALLOW_DATA_ATTR: false, FORBID_ATTR: ['style', 'id', 'name', 'form', 'formaction', 'srcset', 'action'],
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'label', 'fieldset', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'svg', 'math', 'video', 'audio', 'dialog', 'marquee'] };
+  window.__md = function (t) { return md(t); };  // for the page check: what a printed line becomes
     function md(src) {
     src = String(src || '');
     if (MD_CACHE[src]) return MD_CACHE[src];
@@ -1130,9 +1529,18 @@
     // A line that is only bold is a label. Markdown would run it into the line below it.
     var parts = src.split('```');
     for (var pi = 0; pi < parts.length; pi += 2) parts[pi] = parts[pi].replace(/^(\*\*[^*\n]+\*\*:?)[ \t]*\n(?=[^\n])/gm, '$1\n\n');
-    box.innerHTML = DOMPurify.sanitize(marked.parse(parts.join('```')), { USE_PROFILES: { html: true } });
+    box.innerHTML = DOMPurify.sanitize(marked.parse(parts.join('```')), MD_CLEAN);
     Array.prototype.forEach.call(box.querySelectorAll('a[href]'), function (a) {
       if (!/^https?:/i.test(a.getAttribute('href'))) { a.replaceWith(document.createTextNode(a.textContent)); return; }
+      // A file left for him is saved, not opened: its link says so and saves where he is, in no new tab.
+      // With ?open=1 the same address is a page to look at, and stays a link (ADR 0019).
+      var kept = a.origin === location.origin && !a.search && /^\/studio\/console\/files\/([^\/]+)$/.exec(a.pathname);
+      if (kept) {
+        var fname = kept[1]; try { fname = decodeURIComponent(fname); } catch (e) {}
+        a.setAttribute('download', fname); a.rel = 'noopener';
+        if (a.textContent === a.getAttribute('href') || a.textContent === fname) a.textContent = 'Download ' + fname;
+        return;
+      }
       a.target = '_blank'; a.rel = 'noopener noreferrer';
       if (a.textContent === a.getAttribute('href')) a.textContent = a.href.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') || a.href;
     });
@@ -1149,18 +1557,10 @@
     Array.prototype.forEach.call(box.querySelectorAll('table'), function (t) {
       var w = document.createElement('div'); w.className = 'tablewrap'; t.parentNode.insertBefore(w, t); w.appendChild(t);
     });
-    if (++mdCount > 600) { MD_CACHE = {}; mdCount = 0; }
+    if (++mdCount > 600) { MD_CACHE = Object.create(null); mdCount = 0; }
     return (MD_CACHE[src] = box.innerHTML);
   }
-  var TICO = {
-    edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
-    read:'<path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5"/>',
-    cmd:'<path d="M4 5h16v14H4z"/><path d="M8 10l3 3-3 3M13 16h4"/>',
-    web:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
-    find:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
-    agent:'<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-3.8 3.4-6 7-6s6.4 2.2 7 6"/>',
-    dot:'<circle cx="12" cy="12" r="8"/>'
-  };
+  var TICO = { edit: 1, read: 1, cmd: 1, web: 1, find: 1, agent: 1, turn: 1, dot: 1 };  // the kinds of step the page has a mark for
   // The kind of step. The service names it (`tool`); a service from before it did is read by its label.
   function toolKind(b) {
     if (b.tool && TICO[b.tool]) return b.tool;
@@ -1175,16 +1575,65 @@
   var KIND_WORDS = { read: ['read', 'file', 'files'], edit: ['changed', 'file', 'files'], cmd: ['ran', 'command', 'commands'],
     web: ['looked up', 'page', 'pages'], find: ['made', 'search', 'searches'], agent: ['used', 'helper', 'helpers'], dot: ['did', 'step', 'steps'] };
   var KIND_ORDER = ['edit', 'cmd', 'read', 'find', 'web', 'agent', 'dot'];
-  var CHEV = '<svg class="go" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
+  function changed(add, del) { add = +add || 0; del = +del || 0;
+    return (add ? '<span class="a">+' + add.toLocaleString() + '</span>' : '') + (del ? '<span class="d">\u2212' + del.toLocaleString() + '</span>' : ''); }
+  // The mark beside a step: its kind, or how it stands (still running, failed).
+  var MARK_SAYS = { ask: 'A question', cmd: 'Ran a command', edit: 'Changed a file', read: 'Read', find: 'Searched', web: 'Looked something up', agent: 'A helper', turn: 'What changed', err: 'Failed', now: 'Still running' };
+  function mark(m) { return '<span class="ti" data-m="' + m + '"' + (MARK_SAYS[m] ? ' title="' + MARK_SAYS[m] + '"' : '') + ' aria-hidden="true"><i></i></span>'; }
+  // A file's step is said as what was done and the file's name; a helper's as a helper and its task.
+  function stepWords(b, kk) {
+    var t = firstLine(b.label || '…'), m;
+    if ((kk === 'edit' || kk === 'read') && (m = /^(\S+) (\S+)$/.exec(t))) return '<span class="vb">' + esc2(m[1]) + '</span> <span class="fn">' + esc2(m[2]) + '</span>';
+    if (kk === 'agent' && (m = /^Helper: (.+)$/.exec(t))) return '<span class="hp">Helper</span> ' + esc2(m[1]);
+    return esc2(t);
+  }
+  // A run of steps drawn as a strip: one stroke a step, taller the longer it took, coloured where
+  // something was changed or a helper was sent, red where one failed. The strip is as long as the
+  // run was, up to the width of the line. Past 110 steps a stroke stands for several: it takes the
+  // longest of them and says the most telling thing among them (a failure, a helper, a change).
+  var STRIP_RANK = { err: 4, agent: 3, edit: 2 };
+  function strip(group) {
+    var n = Math.min(group.length, 110), per = group.length / n, bars = [];
+    group.forEach(function (b, i) {
+      var k = b.err ? 'err' : toolKind(b), t = Math.max(0, +b.took || 0), at = Math.min(n - 1, Math.floor(i / per)), bar = bars[at];
+      if (!bar) bars[at] = { k: k, t: t };
+      else { bar.t = Math.max(bar.t, t); if ((STRIP_RANK[k] || 0) > (STRIP_RANK[bar.k] || 0)) bar.k = k; }
+    });
+    return '<svg class="sc" viewBox="0 0 ' + n + ' 16" preserveAspectRatio="none" style="width:min(100%,' + n * 5 + 'px)" aria-hidden="true">'
+      + bars.map(function (bar, i) { var h = Math.min(16, 4 + 2 * Math.log2(1 + bar.t));
+        if (STRIP_RANK[bar.k]) h = Math.max(h, 10);
+        return '<rect class="k-' + bar.k + '" x="' + (i + .2) + '" y="' + ((16 - h) / 2).toFixed(2) + '" width=".6" height="' + h.toFixed(2) + '"/>'; }).join('') + '</svg>';
+  }
   // One step, said in a line: what was done, how it went, and (tapped) the whole of it.
-  function stepRow(b, key, now) {
+  function stepRow(b, key, now, attr) {
     var kk = toolKind(b), can = !!b.id && SITE.stepDetail !== false, tag = can ? 'button' : 'div';
     var meta = (b.err ? '<span class="bad">failed</span>' : '')
-      + (b.add || b.del ? '<span class="a">+' + (b.add || 0) + '</span><span class="d">\u2212' + (b.del || 0) + '</span>' : '') + (can ? CHEV : '');
-    return '<' + tag + (can ? ' type="button" data-step="' + esc2(b.id) + '"' : '') + ' class="step ' + kk + (now ? ' now' : '') + '" data-k="' + key + '">'
-      + '<span class="ti"><svg viewBox="0 0 24 24">' + (TICO[kk] || TICO.dot) + '</svg></span>'
-      + '<span class="tl">' + esc2(firstLine(b.label || '…')) + '</span>' + (meta ? '<span class="tm">' + meta + '</span>' : '') + '</' + tag + '>';
+      + (b.add || b.del ? changed(b.add, b.del)
+        : +b.files ? '<span>changed ' + plural(+b.files, 'file') + '</span>' : '')
+      + (b.bg ? '<span>in background</span>' : now && b.at ? '<span class="el" data-since="' + (+b.at || 0) + '"></span>' : b.took >= 5 ? '<span>' + fmtDur(b.took) + '</span>' : '')
+      ;
+    return '<' + tag + (can ? ' type="button" data-step="' + esc2(b.id) + '"' : '') + (attr ? ' ' + attr : '') + ' class="step k-' + kk + (now ? ' now' : '') + (b.err ? ' err' : '') + '" data-k="' + key + '"' + (now ? ' data-l="' + esc2(firstLine(b.label || '')) + '"' : '') + '>'
+      + mark(b.err ? 'err' : now ? 'now' : kk)
+      + '<span class="tl">' + stepWords(b, kk) + '</span>' + (meta ? '<span class="tm">' + meta + '</span>' : '') + '</' + tag + '>';
   }
+  // What a finished turn did, under its answer: how many lines it changed. It opens every change
+  // of the turn together.
+  function turnChip(items) {
+    var tools = items.filter(function (it) { return it.t === 'tool' && it.b.id; }), add = 0, del = 0, more = false;
+    tools.forEach(function (it) { add += it.b.add || 0; del += it.b.del || 0; more = more || !!it.b.files || toolKind(it.b) === 'agent'; });
+    if (!tools.length || SITE.stepDetail === false || !(add || del || more)) return '';
+    return '<button type="button" class="chg" data-turn="' + esc2(tools[0].b.id) + '" title="Every change this turn made, file by file">'
+      + mark('turn') + 'What changed'
+      + (add || del ? changed(add, del) : '') + '</button>';
+  }
+  // Under a finished answer: how long the turn took, set large as the clock was while it ran, then
+  // when it finished and how many steps it was.
+  function finished(at, from, items) {
+    var n = items.filter(function (it) { return it.t === 'tool'; }).length, sec = from ? at - from : 0, m = Math.round(sec / 60);
+    var dur = !from || sec < 1 ? '' : sec < 59.5 ? Math.round(sec) + '<small>s</small>' : m >= 60 ? Math.floor(m / 60) + '<small>h</small> ' + (m % 60) + '<small>m</small>' : m + '<small>min</small>';
+    return '<span class="fin" role="note" aria-label="' + esc2((dur ? 'Took ' + dur.replace(/<small>(\w+)<\/small>/g, ' $1') + '. ' : '') + 'Finished ' + clock(at) + (n ? ', ' + plural(n, 'step') : '')) + '">' + (dur ? '<b class="dur">' + dur + '</b>' : '') + '<span class="when">Finished ' + clock(at) + (n ? ' · ' + plural(n, 'step') : '') + '</span></span>';
+  }
+  function failedIn(group, before, after) { var n = group.filter(function (b) { return b.err; }).length; return n ? before + n + ' failed' + (after || '') : ''; }
   function actSummary(group) {
     var n = {}; group.forEach(function (b) { var k = toolKind(b); n[k] = (n[k] || 0) + 1; });
     var parts = KIND_ORDER.filter(function (k) { return n[k]; }).map(function (k) {
@@ -1208,6 +1657,32 @@
     }
     welcomeOn = sessionStorage.getItem('con.welcome') === '1';
   } catch (e) {}
+  // A short tour for someone new (SITE.tour): a light on each part of the page in turn, with a line
+  // about it. The first step puts the example in the box; it is sent only if they press Send.
+  var tourPlace = null;
+  function tour(i) {
+    var steps = (SITE.tour && SITE.tour.steps) || [];
+    var spot = document.querySelector('.tourspot'), tip = document.querySelector('.tourtip');
+    function end() { if (spot) spot.remove(); if (tip) tip.remove(); removeEventListener('resize', tourPlace); tourPlace = null; }
+    function place() {
+      var el = document.querySelector(steps[i][0]); if (!el || !spot) return;
+      var r = el.getBoundingClientRect(), pad = 6;
+      spot.style.left = (r.left - pad) + 'px'; spot.style.top = (r.top - pad) + 'px';
+      spot.style.width = (r.width + pad * 2) + 'px'; spot.style.height = (r.height + pad * 2) + 'px';
+      if (r.top + r.height / 2 < innerHeight / 2) { tip.style.top = (r.bottom + 16) + 'px'; tip.style.bottom = ''; }
+      else { tip.style.bottom = (innerHeight - r.top + 16) + 'px'; tip.style.top = ''; }
+    }
+    if (i >= steps.length) { end(); msg.focus(); return; }
+    if (!spot) { spot = document.createElement('div'); spot.className = 'tourspot'; document.body.appendChild(spot);
+      tip = document.createElement('div'); tip.className = 'tourtip'; tip.setAttribute('role', 'dialog'); document.body.appendChild(tip); }
+    if (i === 0 && SITE.tour.example) { msg.value = SITE.tour.example; msg.dispatchEvent(new Event('input')); }
+    var last = i === steps.length - 1;
+    tip.innerHTML = '<p><b>' + esc2(steps[i][1]) + '</b>' + esc2(steps[i][2]) + '</p><div class="tf"><span class="tn">' + (i + 1) + ' of ' + steps.length + '</span>'
+      + (last ? '' : '<button type="button" class="quiet" id="tourend">Skip</button>') + '<button type="button" id="tournext">' + (last ? 'Got it' : 'Next') + '</button></div>';
+    if (tourPlace) removeEventListener('resize', tourPlace); tourPlace = place; addEventListener('resize', place); place();
+    $('tournext').onclick = function () { haptic(); tour(i + 1); };
+    if ($('tourend')) $('tourend').onclick = function () { end(); };
+  }
   function setWelcome(on) {
     welcomeOn = on; stick = on;
     try { if (on) sessionStorage.setItem('con.welcome', '1'); else sessionStorage.removeItem('con.welcome'); } catch (e) {}
@@ -1265,21 +1740,35 @@
       if ($('earlier')) $('earlier').textContent = 'Show earlier messages';
     }, function () { earlierBusy = false; if ($('earlier')) $('earlier').textContent = 'Show earlier messages'; if (asked === lastLiveId) toast('Could not load earlier messages'); });
   }
+  // The files of one message: a picture as itself, anything else as its kind and name. Each opens whole.
+  var askFiles = {}, noPic = Object.create(null);
+  function filesHtml(files, key) {
+    if (!files.length) return '';
+    askFiles[key] = files;
+    return '<div class="ask-f' + (files.length === 1 ? ' one' : '') + '">' + files.map(function (f, i) {
+      var pic = fileKind(f.name) === 'pic' && !(Date.now() - (noPic[f.name] || 0) < 60000), label = fileLabel(f.name);
+      return '<button type="button" class="af ' + (pic ? 'pic' : 'file') + '" data-att="' + esc2(key) + '" data-i="' + i + '" data-f="' + esc2(f.name) + '" aria-label="Open ' + esc2(label) + '">'
+        + (pic ? '<img src="' + esc2(fileUrl(f.name, 'thumb')) + '" alt="" loading="lazy" decoding="async">' : '') + fileTile(label) + '</button>';
+    }).join('') + '</div>';
+  }
   function renderChat(msgs) {
-    var key = JSON.stringify(msgs.map(function (m) { return m.role + (m.text || '') + (m.blocks ? m.blocks.map(function (b) { return b.kind + (b.label || b.text || '') + (b.err ? '!' : '') + (b.add || '') + '/' + (b.del || ''); }).join('|') : ''); })) + '::' + pendingUsers.join('\u0001') + '::' + permOpen + '::' + working + '::' + welcomeOn + '::' + (away ? away.from : '')
+    var key = JSON.stringify(msgs.map(function (m) { return m.role + (m.text || '') + (m.blocks ? m.blocks.map(function (b) { return b.kind + (b.label || b.text || '') + (b.err ? '!' : '') + (b.add || '') + '/' + (b.del || '') + (b.done ? 'd' : '') + (b.took || '') + (b.bg ? 'b' : '') + (b.files || ''); }).join('|') : ''); })) + '::' + pendingUsers.join('\u0001') + '::' + permOpen + '::' + working + '::' + welcomeOn + '::' + (away ? away.from : '')
       + '::' + (tail ? tail.open + '' + tail.stopped : '') + isCut() + keeper.state + (act.job && act.job.helpers || 0) + '::' + msgFirst
       + '::' + Object.keys(chatNotes).join(',');
     if (key === lastChatKey) return;
     if (chatDown && Date.now() - chatDownAt < 2500) { renderOwed = true; clearTimeout(owedT); owedT = setTimeout(function () { chatDown = false; renderOwed = false; lastChatKey = ''; renderChat(lastMsgs); }, 2600); return; }
-    lastChatKey = key;
+    lastChatKey = key; askFiles = {};
     if (tail) keepChat(msgs);
     var nearBottom = chatWrap.scrollTop + chatWrap.clientHeight > chatWrap.scrollHeight - 90;
     // Drawn part by part (see putParts): `h` is the part being written, `parts` the ones done.
     var h = '', parts = [];
     function part(k) { if (h) parts.push({ k: k, h: h }); h = ''; }
     if (!msgs.length && !pendingUsers.length && !welcomeOn) {
+      var hello = SITE.hello || ['What do you need?', 'Any app on this box, or the box itself. Say it and I’ll carry it through and check it live.'];
       h = '<div class="chatempty"><div class="hello">'
-        + '<h2>What do you need?</h2><p>Any app on this box, or the box itself. Say it and I’ll carry it through and check it live.</p></div>'
+        + '<h2>' + esc2(hello[0]) + '</h2><p>' + esc2(hello[1]) + '</p></div>'
+        + (SITE.intro ? '<ol class="intro">' + SITE.intro.map(function (s) { return '<li><b>' + esc2(s[0]) + '</b><span>' + esc2(s[1]) + '</span></li>'; }).join('') + '</ol>' : '')
+        + (SITE.tour ? '<button type="button" id="tourgo">Show me how <small>· an example, 3 taps</small></button>' : '')
         + '<div class="starters">' + STARTERS.map(function (s, i) {
             return '<button type="button" data-i="' + i + '">' + esc2(s[0]) + '<small>' + esc2(s[1]) + '</small></button>'; }).join('')
         + '</div></div>';
@@ -1328,10 +1817,11 @@
       if (!running) for (var i = turn.items.length - 1; i >= 0; i--) { if (turn.items[i].t === 'text' && !turn.items[i].scr) { finalIdx = i; break; } }
       h += '<section class="entry' + (turn.pending ? ' pending' : '') + '" data-k="' + k + '|' + esc2((turn.ask || '').slice(0, 40)) + '">';
       if (turn.ask) {
-        var clamp = turn.ask.length > 420 && !openAsks[k];
-        h += '<div class="ask"><div class="ask-t' + (clamp ? ' clamp' : '')
-          + '" data-ask="' + k + '">' + esc2(turn.ask) + '</div>'
+        var asked = splitAsk(turn.ask), askW = asked.words, clamp = askW.length > 420 && !openAsks[k];
+        h += '<div class="ask" data-sent="' + esc2(asked.files.map(function (f) { return f.name; }).join(' ') + '\n' + askW.slice(0, 200)) + '">' + (turn.at ? '<div class="ask-w">' + clock(turn.at) + '</div>' : '')
+          + (askW ? '<div class="ask-t' + (clamp ? ' clamp' : '') + (askW.length <= 120 && askW.indexOf('\n') < 0 ? ' head' : '') + '" data-ask="' + k + '">' + esc2(askW) + '</div>' : '')
           + (clamp ? '<button type="button" class="ask-more" data-ask="' + k + '">Show all</button>' : '')
+          + filesHtml(asked.files, k)
           + (turn.pending && owed(turn.ask) ? '<div class="sentnote owed">Not sent yet: no answer from the server. It goes by itself when there is one</div>'
             : turn.pending && working ? '<div class="sentnote">Sent · it reads this at its next step and keeps working</div>' : '') + '</div>';
       }
@@ -1344,40 +1834,42 @@
         var fold = group.length > 3 ? group.length - (live ? 3 : 0) : 0;
         function rows(from, to) { return '<div class="steps">' + group.slice(from, to).map(function (b, gi) {
           return stepRow(b, id + '-' + (from + gi), live && (b.tool ? !b.done : from + gi === group.length - 1)); }).join('') + '</div>'; }
-        if (fold) trail += '<details class="acts" data-g="' + id + '" data-k="' + id + '"' + (openGroups[id] ? ' open' : '') + '><summary>'
+        if (fold) trail += '<details class="acts" data-g="' + id + '" data-k="' + id + '"' + (openGroups[id] ? ' open' : '') + '><summary aria-label="' + esc2(plural(fold, 'step') + '. ' + actSummary(group.slice(0, fold)) + failedIn(group.slice(0, fold), ', ')) + '">'
+          + '<span class="an">' + fold + '</span><span class="aw">steps</span>' + strip(group.slice(0, fold))
           + '<svg class="chev" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
-          + '<span class="al">' + esc2(actSummary(group.slice(0, fold))) + '</span></summary>' + rows(0, fold) + '</details>';
+          + '<span class="al">' + esc2(actSummary(group.slice(0, fold))) + failedIn(group.slice(0, fold), '<span class="bad">, ', '</span>') + '</span></summary>' + rows(0, fold) + '</details>';
         if (fold < group.length) trail += '<div class="acts flat' + (live ? ' live' : '') + '" data-k="' + id + 'f">' + rows(fold, group.length) + '</div>';
         group = [];
       }
       turn.items.forEach(function (it, ii) {
         if (awayAny && !awayPut && it.t !== 'mid' && it.at > awayFrom) {
           flushGroup(ii);
-          if (ii === finalIdx) { if (trail) { h += '<div class="trail">' + trail + '</div>'; trail = ''; } h += awayLine(); }
+          if (ii === finalIdx) { if (trail) { h += '<div class="trail done">' + trail + '</div>'; trail = ''; } h += awayLine(); }
           else trail += awayLine();
         }
         if (ii === finalIdx) return;
-        if (it.t === 'tool') { group.push(it.b); return; }
+        if (it.t === 'tool') { it.b.at = it.at; group.push(it.b); return; }
         flushGroup(ii);
-        if (it.t === 'mid') trail += '<div class="mid" data-k="' + k + '-m' + ii + '"><b>You:</b>' + esc2(it.text)
+        if (it.t === 'mid') trail += '<div class="mid" data-k="' + k + '-m' + ii + '"><b>You</b>' + esc2(splitAsk(it.text).words) + filesHtml(splitAsk(it.text).files, k + '-m' + ii)
           + '<span class="got">Read while it was working' + (it.at ? ' · ' + clock(it.at) : '') + (running ? ' · still working' : '') + '</span></div>';
         else trail += '<div class="note" data-k="' + k + '-n' + ii + '">' + md(it.text) + '</div>';
       });
       flushGroup(turn.items.length);
-      if (trail) h += '<div class="trail">' + trail + '</div>';
+      if (trail) h += '<div class="trail' + (finalIdx > -1 ? ' done' : '') + '">' + trail + '</div>';
       if (finalIdx > -1) {
         reports[k] = turn.items[finalIdx].text;
         h += '<div class="report" data-k="' + k + '-r">'
           + '<article class="doc">' + md(turn.items[finalIdx].text) + '</article>'
           + '<div class="docfoot"><button type="button" class="cpy" data-t="' + k + '"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy</button>'
+          + turnChip(turn.items)
           + (turn.items[finalIdx].end && turn.items[finalIdx].at
-              ? '<span class="fin">Finished ' + clock(turn.items[finalIdx].at) + took(turn.items[finalIdx].at - turn.at, turn.at) + '</span>' : '')
+              ? finished(turn.items[finalIdx].at, turn.at, turn.items) : '')
           + '</div></div>';
       }
       if (isLast && !turn.pending && isCut()) {
         // The console restarts a chat that was cut off by itself (not one you stopped): say which.
         var kw = keeper.state === 'will' ? 'Cut off · restarting by itself' : keeper.state === 'gave-up' ? 'Cut off ' + keeper.tries + ' times · needs you'
-          : keeper.state === 'sign-in' ? 'Claude cannot sign in on the box' : (tail.stopped ? 'You stopped this' : 'Stopped before finishing') + (tail.at ? ' · ' + clock(tail.at) : '');
+          : keeper.state === 'sign-in' ? 'Claude cannot sign in on the box' : keeper.state === 'out' ? 'Out of usage · it carries on by itself when a model answers' : (tail.stopped ? 'You stopped this' : 'Stopped before finishing') + (tail.at ? ' · ' + clock(tail.at) : '');
         h += '<div class="cutcard" data-k="cut"><span>' + kw + '</span>'
           + (keeper.state === 'sign-in' ? '' : '<button type="button" id="cutno" class="quiet">' + (keeper.state === 'will' ? 'Leave it' : 'Dismiss') + '</button>'
             + '<button type="button" id="cutgo">' + (keeper.state === 'will' ? 'Now' : 'Continue') + '</button>') + '</div>';
@@ -1391,21 +1883,21 @@
       part('welcome');
     }
     document.body.classList.toggle('has-msgs', !!(msgs.length || pendingUsers.length || welcomeOn));
-    h += '<div class="chatact" id="chatact"><span class="orb"></span><span class="cbody"><span class="line1"><span class="txt" id="chatactx">Working…</span>'
-      + '<span class="tm" id="chatacttm"></span><span class="cnt" id="chatactcnt"></span></span><span class="note" id="chatactnote"></span>'
-      + '<span class="slow" id="chatactslow"></span><span class="stp" id="chatactstep"></span></span></div>';
+    h += '<div class="chatact" id="chatact"><span class="orb"></span><span class="cbody"><span class="line1"><span class="tm" id="chatacttm"></span>'
+      + '<span class="cnt" id="chatactcnt"></span></span><span class="txt" id="chatactx">Working…</span><span class="stp" id="chatactstep"></span>'
+      + '<span class="note" id="chatactnote"></span><span class="slow" id="chatactslow"></span></span></div>';
     part('act');
     h += '<div id="permslot"></div>';
     part('perm');
     var seen = {}, wasPending = {};
     Array.prototype.forEach.call(chatEl.querySelectorAll('[data-k]'), function (n) { seen[n.getAttribute('data-k')] = 1; });
-    Array.prototype.forEach.call(chatEl.querySelectorAll('.entry.pending .ask-t'), function (n) { wasPending[n.textContent] = 1; });
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.entry.pending .ask'), function (n) { wasPending[n.getAttribute('data-sent')] = 1; });
     var first = !chatEl.querySelector('[data-k]');
     putParts(parts);
     if (!first) Array.prototype.forEach.call(chatEl.querySelectorAll('[data-k]'), function (n) {
       // A message that was on the page as sent, and is now in the record, has already come in.
       if (n.classList.contains('entry') && !seen[n.getAttribute('data-k')]) {
-        var q = n.querySelector('.ask-t'); if (q && wasPending[q.textContent]) { seen[n.getAttribute('data-k')] = 1; Array.prototype.forEach.call(n.querySelectorAll('[data-k]'), function (c) { seen[c.getAttribute('data-k')] = 1; }); }
+        var q = n.querySelector('.ask'); if (q && wasPending[q.getAttribute('data-sent')]) { seen[n.getAttribute('data-k')] = 1; Array.prototype.forEach.call(n.querySelectorAll('[data-k]'), function (c) { seen[c.getAttribute('data-k')] = 1; }); }
       }
       if (seen[n.getAttribute('data-k')]) return;
       var up = n.parentNode && n.parentNode.closest ? n.parentNode.closest('[data-k]') : null;
@@ -1417,13 +1909,15 @@
         var t = chatEl.querySelector('.ask-t[data-ask="' + kk + '"]'); if (t) t.classList.remove('clamp');
         var mb = chatEl.querySelector('.ask-more[data-ask="' + kk + '"]'); if (mb) mb.remove(); };
     });
-    paintAct();
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.af.pic:not(.noimg) img'), function (im) { if (im.complete && !im.naturalWidth && im.currentSrc && !/\.svg\?/i.test(im.currentSrc)) notPic(im); });
+    paintAct(); tickSteps();
     if (permOpen && lastPerm && !$('permslot').firstChild) { permOpen = false; showPermission(lastPerm); }
     if ($('earlier')) $('earlier').onclick = loadEarlier;
     stepRefresh();
     Array.prototype.forEach.call(chatEl.querySelectorAll('.starters button'), function (btn) {
       btn.onclick = function () { var st = STARTERS[+btn.dataset.i]; msg.value = st[0] + ': '; autosize(); keepDraft(); msg.focus(); };
     });
+    if ($('tourgo')) $('tourgo').onclick = function () { haptic(); tour(0); };
     Array.prototype.forEach.call(chatEl.querySelectorAll('.cpy'), function (btn) {
       btn.onclick = function () { copyText(reports[btn.dataset.t] || '', function () { toast('Copied'); }); };
     });
@@ -1444,9 +1938,11 @@
     if (nearBottom || stick) chatWrap.scrollTop = chatWrap.scrollHeight;
     stick = false;
   }
-  // ---- one whole step (ADR 0025): the line in the chat says what was done; this shows all of it ----
-  var KIND_NAME = { cmd: 'Command', edit: 'Change', read: 'Read', find: 'Search', web: 'Web', agent: 'Helper', dot: 'Step' };
-  var ss = { id: '', conv: '', d: null, got: {}, kept: [], texts: [], wide: {}, pushed: false, back: null };
+  // ---- one whole step (ADR 0025, 0027): the line in the chat says what was done; this shows all of it ----
+  // The sheet shows a step of the chat, a step of a helper the chat started (`agent`, with the
+  // helper's own steps as the list to walk), or what a whole turn changed (`mode` "turn").
+  var KIND_NAME = { cmd: 'Command', edit: 'Change', read: 'Read', find: 'Search', web: 'Web', agent: 'Helper', dot: 'Step', turn: 'What changed' };
+  var ss = { id: '', conv: '', agent: '', list: null, up: [], mode: 'step', d: null, got: {}, kept: [], texts: [], wide: {}, pushed: false, back: null, asking: '', askedAt: 0 };
   var SS_WAIT = '<div class="ss-part"><div class="ss-skel s1"></div><div class="ss-skel s2"></div></div>'
     + '<div class="ss-part"><div class="ss-skel s3"></div><div class="ss-skel s4"></div></div>';
   function stepBlocks() {
@@ -1454,55 +1950,197 @@
     lastMsgs.forEach(function (m) { (m.blocks || []).forEach(function (b) { if (b.kind === 'tool' && b.id) out.push(b); }); });
     return out;
   }
-  function stepAt(id) { var list = stepBlocks(); for (var i = 0; i < list.length; i++) if (list[i].id === id) return { list: list, i: i, b: list[i] }; return null; }
+  function stepAt(id) { var list = ss.list || stepBlocks(); for (var i = 0; i < list.length; i++) if (list[i].id === id) return { list: list, i: i, b: list[i] }; return null; }
   function stepHead(b, d) {
-    var kk = toolKind(d || b), state = d ? d.state : (b.err ? 'failed' : ''), bits = [KIND_NAME[kk] || 'Step'], at = stepAt(ss.id);
-    $('ssIco').className = 'ss-ico ' + kk;
-    $('ssIco').innerHTML = '<svg viewBox="0 0 24 24">' + (TICO[kk] || TICO.dot) + '</svg>';
-    $('ssTitle').textContent = (d && d.label) || b.label || 'A step';
+    var turn = ss.mode === 'turn', kk = turn ? 'turn' : toolKind(d || b), state = d ? d.state : (b.err ? 'failed' : ''), bits = [KIND_NAME[kk] || 'Step'], at = turn ? null : stepAt(ss.id);
+    $('ssIco').className = 'ss-ico k-' + kk;
+    $('ssIco').innerHTML = mark(TICO[kk] ? kk : 'dot');
+    $('ssTitle').textContent = turn ? (!d ? 'What this turn changed' : d.files.length ? plural(d.files.length, 'file') + ' changed' : 'No file was changed')
+      : (d && d.label) || b.label || 'A step';
     if (d && d.at) bits.push(clock(d.at));
     if (d && d.took >= 1) bits.push('took ' + fmtDur(d.took));
     $('ssKind').innerHTML = '<span>' + esc2(bits.join(' · ')) + '</span>'
-      + (state === 'failed' ? '<span class="st bad">Failed</span>' : state !== 'open' ? '' : working ? '<span class="st run">Running</span>' : permOpen ? '<span class="st run">Waiting for you</span>' : '');
+      + (state === 'failed' ? '<span class="st bad">Failed</span>' : d && d.going || (state === 'open' && working) ? '<span class="st run">Running</span>'
+        : state === 'open' && permOpen ? '<span class="st run">Waiting for you</span>' : '');
+    var up = ss.up[ss.up.length - 1];
+    $('ssUp').hidden = !up;
+    if (up) $('ssUpText').textContent = up.label;
+    $('ssPrev').parentNode.classList.toggle('lone', turn);
     $('ssPrev').disabled = !at || at.i <= 0;
     $('ssNext').disabled = !at || at.i >= at.list.length - 1;
-    $('ssPos').textContent = at ? 'Step ' + (at.i + 1) + ' of ' + at.list.length : '';
+    $('ssPos').textContent = turn ? (d ? plural(d.steps, 'step') + ' in this turn' : '') : at ? (ss.agent ? 'Helper’s step ' : 'Step ') + (at.i + 1) + ' of ' + at.list.length : '';
   }
+  // Code is tinted lightly so it reads as code: comments, text in quotes, numbers and the words a
+  // language keeps for itself. A line at a time, by what kind of file it is; never by running it.
+  var TINT_WORDS = {
+    py: 'def class return if elif else for while in not and or import from as with try except finally raise lambda None True False pass yield async await is del global assert break continue',
+    js: 'function return if else for while do const let var new class extends import from export default async await try catch finally throw null undefined true false this typeof instanceof of in switch case break continue delete void',
+    sh: 'if then else elif fi for do done while until case esac in function return exit export local set unset source sudo cd echo',
+    c: 'if else for while do return switch case break continue struct class public private static const void int char float double bool true false null nil func fn let var type package import use pub impl match'
+  };
+  var TINT_EXT = { py: 'py', js: 'js', mjs: 'js', cjs: 'js', ts: 'js', tsx: 'js', jsx: 'js', json: 'js', sh: 'sh', bash: 'sh', zsh: 'sh', sigil: 'conf', conf: 'conf', cfg: 'conf', ini: 'conf', toml: 'conf', yml: 'conf', yaml: 'conf', env: 'conf',
+    service: 'conf', txt: '', md: '', html: 'html', htm: 'html', xml: 'html', svg: 'html', css: 'css', scss: 'css', go: 'c', rs: 'c', c: 'c', h: 'c', cpp: 'c', java: 'c', kt: 'c', swift: 'c', php: 'c', rb: 'py', sql: 'sql' };
+  var TINT_RE = {}, TINT_SET = {};
+  function tintLang(file) { var m = /\.([A-Za-z0-9]+)$/.exec(String(file || '')), base = String(file || '').split('/').pop();
+    return m ? TINT_EXT[m[1].toLowerCase()] || '' : /^(Dockerfile|Procfile|Makefile)$/.test(base) ? 'conf' : ''; }
+  function tintTokens(text, lang) {
+    if (!lang || text.length > 60000) return [['', text]];
+    // A line at a time, and a very long line left as it is: nothing here can take long on anything.
+    if (text.indexOf('\n') >= 0) {
+      var all = [];
+      text.split('\n').forEach(function (ln, i) { if (i) all.push(['', '\n']); Array.prototype.push.apply(all, tintTokens(ln, lang)); });
+      return all;
+    }
+    if (text.length > 400) return [['', text]];
+    if (!TINT_RE[lang]) {
+      var str = '"(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'', num = '\\b\\d[\\d_.]*\\b', word = '[A-Za-z_$][\\w$]*';
+      var hash = '(?:^|[ \\t])#.*', slash = '\\/\\/.*|\\/\\*.*?(?:\\*\\/|$)';
+      var src = lang === 'html' ? '(<!--.*?(?:-->|$))|(' + str + ')|((?!))|(<\\/?[A-Za-z][\\w:-]*|\\/?>|\\{%[^%{]*%\\}|\\{\\{[^{}]*\\}\\})|((?!))'
+        : lang === 'css' ? '(\\/\\*.*?(?:\\*\\/|$))|(' + str + ')|(#[0-9a-fA-F]{3,8}\\b|' + '\\b\\d[\\d.]*(?:px|rem|em|ms|vh|vw|ch|deg|s|%)?)|(--[\\w-]+|@[\\w-]+)|((?!))'
+        : lang === 'sql' ? '(--.*)|(' + str + ')|(' + num + ')|(\\b(?:select|from|where|and|or|not|insert|into|values|update|set|delete|create|table|alter|drop|join|on|group|by|order|limit|as|null|is|in)\\b)|((?!))'
+        : '(' + (lang === 'js' || lang === 'c' ? slash : hash) + ')|(' + str + (lang === 'js' || lang === 'sh' ? '|`(?:[^`\\\\]|\\\\.)*`' : '') + ')|(' + num + ')|((?!))|(' + word + ')'
+          + (lang === 'sh' ? '|((?:^|[ \\t])--?[A-Za-z][\\w-]*|&&|\\|\\||[|;]|\\$\\{?[A-Za-z_]\\w*\\}?|\\$\\()' : '');
+      TINT_RE[lang] = new RegExp(src, lang === 'sql' ? 'gim' : 'gm');
+      TINT_SET[lang] = {}; (TINT_WORDS[lang] || '').split(' ').forEach(function (w) { if (w) TINT_SET[lang][w] = 1; });
+    }
+    var re = TINT_RE[lang], set = TINT_SET[lang], out = [], last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (!m[0]) { re.lastIndex++; continue; }
+      var cls = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'n' : m[4] ? 'k' : m[5] ? (set[m[5]] === 1 ? 'k' : '') : m[6] ? 'o' : '';
+      if (!cls) continue;
+      if (m.index > last) out.push(['', text.slice(last, m.index)]);
+      out.push([cls, m[0]]); last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push(['', text.slice(last)]);
+    return out;
+  }
+  // Tokens as markup; the characters from `from` up to `to` are the ones a line changed (`hi`).
+  function tintHtml(tokens, from, to) {
+    var h = '', at = 0, mark = to > from;
+    tokens.forEach(function (t) {
+      var txt = t[1], end = at + txt.length, cuts = [0];
+      if (mark && from > at && from < end) cuts.push(from - at);
+      if (mark && to > at && to < end) cuts.push(to - at);
+      cuts.push(txt.length);
+      for (var i = 0; i < cuts.length - 1; i++) {
+        var piece = txt.slice(cuts[i], cuts[i + 1]), hi = mark && at + cuts[i] >= from && at + cuts[i] < to;
+        if (!piece) continue;
+        h += t[0] || hi ? '<span class="' + t[0] + (hi ? ' hi' : '') + '">' + esc2(piece) + '</span>' : esc2(piece);
+      }
+      at = end;
+    });
+    return h;
+  }
+  function tint(text, lang) { return tintHtml(tintTokens(text, lang), 0, 0); }
   // Something long is shown by its start, and whole when asked.
-  function longText(text, cls, bad) {
+  function longText(text, cls, bad, lang) {
     var i = ss.texts.push(text) - 1, lines = text.split('\n'), keep = cls === 'code' ? 12 : 28;
     var fold = !ss.wide['t' + i] && (lines.length > keep + 6 || text.length > keep * 180);
-    return '<pre class="ss-pre ' + cls + (bad ? ' bad' : '') + '">' + esc2(fold ? lines.slice(0, keep).join('\n').slice(0, keep * 140) : text) + '</pre>'
+    return '<pre class="ss-pre ' + cls + (bad ? ' bad' : '') + '">' + tint(fold ? lines.slice(0, keep).join('\n').slice(0, keep * 140) : text, lang) + '</pre>'
       + (fold ? '<button type="button" class="ss-more" data-wide="t' + i + '">' + (lines.length > 1 ? 'Show all ' + lines.length.toLocaleString() + ' lines' : 'Show all of it') + '</button>' : '');
   }
-  function diffHtml(p, pi) {
-    var file = String(p.file || ''), name = file.split('/').pop() || 'a file', dir = file.slice(0, file.length - name.length);
-    var all = !!ss.wide['d' + pi], n = 0, rows = '', top = 0;
-    (p.hunks || []).forEach(function (hk, hi) {
-      var a = hk.a, b = hk.b;
-      if (hi && (all || n < 140)) rows += '<div class="dgap"></div>';
-      (hk.lines || []).forEach(function (ln) {
+  // A file's text with its line numbers, as it was read.
+  function numbered(p, key) {
+    var text = String(p.text || ''), i = ss.texts.push(text) - 1, lines = text.split('\n'), all = !!ss.wide[key], from = typeof p.from === 'number' ? p.from : 1;
+    var lang = tintLang(p.file), shown = all ? lines : lines.slice(0, 60), rows = '';
+    shown.forEach(function (ln, n) { rows += '<div class="dl"><span class="ln">' + (from + n) + '</span><span class="sg"></span><span class="tx">' + tint(ln.slice(0, 2000), lang) + '</span></div>'; });
+    return '<div class="ss-lab"><span>' + esc2(p.label || '') + '</span><button type="button" data-copy="' + i + '">Copy</button></div>'
+      + '<div class="ss-diff plain w' + Math.min(6, Math.max(2, String(from + shown.length).length)) + '">' + rows + '</div>'
+      + (lines.length > shown.length ? '<button type="button" class="ss-more" data-wide="' + key + '">Show all ' + lines.length.toLocaleString() + ' lines</button>' : '');
+  }
+  // Where two lines differ: what they share at the start and at the end is left, the middle is marked.
+  function changedSpan(a, b) {
+    var n = Math.min(a.length, b.length), p = 0, s = 0;
+    while (p < n && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+    while (s < n - p && a.charCodeAt(a.length - 1 - s) === b.charCodeAt(b.length - 1 - s)) s++;
+    function hi(c) { return c >= 0xD800 && c <= 0xDBFF; }
+    if (p && hi(a.charCodeAt(p - 1))) p--;
+    if (s && (hi(a.charCodeAt(a.length - s - 1)) || hi(b.charCodeAt(b.length - s - 1)))) s--;
+    if (p + s < 4 || p + s < 0.3 * n || a.length > 600 || b.length > 600) return null;
+    return [p, a.length - s, b.length - s];
+  }
+  function hunkRows(hunks, key, lang, st) {
+    var all = !!ss.wide[key], rows = '';
+    (hunks || []).forEach(function (hk, hi) {
+      var a = hk.a, b = hk.b, lines = hk.lines || [], spans = {}, i = 0;
+      // A run of lines taken out followed by as many put in is the same lines rewritten: pair them.
+      while (i < lines.length) {
+        var d0 = i; while (i < lines.length && lines[i].charAt(0) === '-') i++;
+        var a0 = i; while (i < lines.length && lines[i].charAt(0) === '+') i++;
+        if (a0 > d0 && i - a0 === a0 - d0 && a0 - d0 <= 40) for (var j = 0; j < a0 - d0; j++) {
+          var sp = changedSpan(lines[d0 + j].slice(1), lines[a0 + j].slice(1));
+          if (sp) { spans[d0 + j] = [sp[0], sp[1]]; spans[a0 + j] = [sp[0], sp[2]]; }
+        }
+        if (i === d0) i++;
+      }
+      if ((hi || st.n) && (all || st.n < 140)) rows += '<div class="dgap"></div>';
+      lines.forEach(function (ln, li) {
         var sg = ln.charAt(0), num;
         if (sg === '\\') return;
         if (sg === '-') { num = a; if (a != null) a++; }
         else { num = b; if (b != null) b++; if (sg !== '+' && a != null) a++; }
-        if (n++ >= 140 && !all) return;
-        top = Math.max(top, typeof num === 'number' ? num : 0);
+        if (st.n++ >= 140 && !all) return;
+        st.top = Math.max(st.top, typeof num === 'number' ? num : 0);
+        var sp = spans[li], tok = tintTokens(ln.slice(1), lang);
         rows += '<div class="dl' + (sg === '+' ? ' add' : sg === '-' ? ' del' : '') + '"><span class="ln">' + (typeof num === 'number' ? num : '') + '</span>'
-          + '<span class="sg">' + (sg === '+' ? '+' : sg === '-' ? '\u2212' : '') + '</span><span class="tx">' + esc2(ln.slice(1)) + '</span></div>';
+          + '<span class="sg">' + (sg === '+' ? '+' : sg === '-' ? '−' : '') + '</span><span class="tx">' + tintHtml(tok, sp ? sp[0] : 0, sp ? sp[1] : 0) + '</span></div>';
       });
     });
-    return '<section class="ss-part"><div class="ss-file"><b>' + esc2(name) + '</b>' + (p['new'] ? '<i class="new">new file</i>' : '')
-      + '<span class="cnt"><span class="a">+' + (p.add || 0) + '</span><span class="d">\u2212' + (p.del || 0) + '</span></span>'
-      + (dir ? '<span class="dir">' + esc2(dir) + '</span>' : '') + '</div><div class="ss-diff w' + Math.min(6, Math.max(2, String(top).length)) + '">' + rows + '</div>'
-      + (n > 140 && !all ? '<button type="button" class="ss-more" data-wide="d' + pi + '">Show all ' + n.toLocaleString() + ' lines</button>' : '')
+    return rows;
+  }
+  function patchText(hunks) { return (hunks || []).map(function (hk) { return (hk.lines || []).join('\n'); }).join('\n'); }
+  // Five small squares: how much of a change was putting in, how much taking out.
+  function ratio(add, del) {
+    var n = add + del, a = n ? Math.round(5 * add / n) : 0, h = '';
+    if (n && add && !a) a = 1; if (n && del && a === 5) a = 4;
+    for (var i = 0; i < 5; i++) h += '<i class="' + (!n ? '' : i < a ? 'a' : 'd') + '"></i>';
+    return '<span class="ratio">' + h + '</span>';
+  }
+  function fileHead(file, isNew, add, del, copy) {
+    file = String(file || ''); var name = file.split('/').pop() || 'a file', dir = file.slice(0, file.length - name.length);
+    return '<div class="ss-file"><b>' + esc2(name) + '</b>' + (isNew ? '<i class="new">new file</i>' : '')
+      + '<span class="cnt">' + (add || del ? changed(add, del) + ratio(add || 0, del || 0) : '')
+      + (copy == null ? '' : '<button type="button" class="ss-cp" data-copy="' + copy + '">Copy</button>') + '</span>'
+      + (dir ? '<span class="dir">' + esc2(dir) + '</span>' : '') + '</div>';
+  }
+  function diffHtml(p, pi) {
+    var st = { n: 0, top: 0 }, key = 'd' + pi, rows = hunkRows(p.hunks, key, tintLang(p.file), st), i = ss.texts.push(patchText(p.hunks)) - 1;
+    return '<section class="ss-part">' + fileHead(p.file, p['new'], p.add, p.del, i) + '<div class="ss-diff w' + Math.min(6, Math.max(2, String(st.top).length)) + '">' + rows + '</div>'
+      + (st.n > 140 && !ss.wide[key] ? '<button type="button" class="ss-more" data-wide="' + key + '">Show all ' + st.n.toLocaleString() + ' lines</button>' : '')
       + (p.cut ? '<div class="ss-cut">' + p.cut.toLocaleString() + ' more lines are left off.</div>' : '') + '</section>';
   }
+  // What a turn changed: every file, with each change under the step that made it.
+  function paintTurn(d) {
+    var body = $('ssBody'), top = body.scrollTop, h = '';
+    ss.texts = [];
+    h += '<div class="ss-sum">' + (d.add || d.del ? '<span class="big">' + changed(d.add, d.del) + ratio(+d.add || 0, +d.del || 0) + '</span>' : '')
+      + '<span>' + plural(d.steps, 'step') + (d.took >= 60 ? ' · ' + fmtDur(d.took) : '') + '</span></div>';
+    if (!d.files.length && !d.unnamed) h += '<div class="ss-wait">Nothing in this turn changed a file that was recorded line by line. Each step still opens from the chat.</div>';
+    d.files.forEach(function (f, fi) {
+      var key = 'f' + fi, st = { n: 0, top: 0 }, lang = tintLang(f.file), inner = '', patch = [], left = 0;
+      (f.parts || []).forEach(function (p) {
+        inner += '<button type="button" class="ss-by" data-jump="' + esc2(p.id) + '" data-agent="' + esc2(p.agent || '') + '" data-label="' + esc2(p.label || '') + '">'
+          + '<svg viewBox="0 0 24 24"><path d="M5 5v8a3 3 0 0 0 3 3h10M14 12l4 4-4 4"/></svg><span>' + esc2(p.label || 'A step') + (p.agent ? ' · by a helper' : '') + '</span></button>';
+        inner += hunkRows(p.hunks, key, lang, st); patch.push(patchText(p.hunks)); left += p.cut || 0;
+      });
+      var i = f.blind ? null : ss.texts.push(patch.join('\n')) - 1;
+      h += '<section class="ss-part">' + fileHead(f.file, f['new'], f.add, f.del, i);
+      if (f.parts && f.parts.length) h += '<div class="ss-diff by w' + Math.min(6, Math.max(2, String(st.top).length)) + '">' + inner + '</div>'
+        + (st.n > 140 && !ss.wide[key] ? '<button type="button" class="ss-more" data-wide="' + key + '">Show all ' + st.n.toLocaleString() + ' lines</button>' : '')
+        + (left ? '<div class="ss-cut">' + left.toLocaleString() + ' more lines are left off.</div>' : '');
+      if (f.by && f.by.length) h += '<div class="ss-blind">' + (f.blind ? 'Changed by a command, with no line-by-line record: ' : 'Also changed by a command, with no record of the lines: ') + esc2(f.by.slice(0, 3).join(' · ')) + (f.by.length > 3 ? ' and ' + (f.by.length - 3) + ' more' : '') + '</div>';
+      h += '</section>';
+    });
+    if (d.unnamed) h += '<div class="ss-blind">' + plural(d.unnamed, 'more file') + ' changed by commands ' + (d.unnamed === 1 ? 'is' : 'are') + ' not named in the record.</div>';
+    body.innerHTML = h; body.scrollTop = top;
+  }
   function paintStep(d) {
+    if (ss.mode === 'turn') { paintTurn(d); return; }
     var body = $('ssBody'), top = body.scrollTop, h = '';
     ss.texts = [];
     var rows = (d.facts || []).filter(function (f) { return f[0]; }), chips = (d.facts || []).filter(function (f) { return !f[0]; });
-    if (d.state === 'open') h += '<div class="ss-wait">' + (working ? '<span class="dotp"></span>Still running. What it gives back shows here when it finishes.'
+    if (d.state === 'open') h += '<div class="ss-wait">' + (working || d.going ? '<span class="dotp"></span>Still running. What it gives back shows here when it finishes.'
       : permOpen ? 'It has not run yet: it waits for your answer, under the chat.' : 'No result was recorded: the chat stopped during this step.') + '</div>';
     if (rows.length || chips.length) h += '<div class="ss-facts">'
       + rows.map(function (f) { return '<div class="f"><span>' + esc2(f[0]) + '</span><b>' + esc2(f[1]) + '</b></div>'; }).join('')
@@ -1513,63 +2151,106 @@
         if (/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(p.src || '')) h += '<section class="ss-part"><div class="ss-lab"><span>' + esc2(p.label || '') + '</span></div><img class="ss-img" alt="" src="' + p.src + '"></section>';
         return;
       }
-      var i = ss.texts.length, text = String(p.text || '');
-      h += '<section class="ss-part"><div class="ss-lab"><span>' + esc2(p.label || '') + '</span><button type="button" data-copy="' + i + '">Copy</button></div>';
-      if (p.t === 'md') { ss.texts.push(text); h += '<article class="doc ss-md">' + md(text) + '</article>'; }
-      else h += longText(text, p.t === 'code' ? 'code' : 'out', p.bad);
+      if (p.t === 'steps') {
+        // A long run shows its start (its newest steps while the helper is still at it), and whole when asked.
+        var list = p.rows || [], few = list.length > 10 && !ss.wide['s' + pi], shown = !few ? list : p.going ? list.slice(-8) : list.slice(0, 8);
+        h += '<section class="ss-part"><div class="ss-lab"><span>' + esc2(p.label || '') + ' · ' + plural(list.length + (p.more || 0), 'step') + '</span></div>'
+          + (p.more ? '<div class="ss-cut">The first ' + p.more.toLocaleString() + ' are left off.</div>' : '')
+          + '<div class="acts"><div class="steps boxed">' + shown.map(function (b, i) { return stepRow(b, 'h' + pi + '-' + i, p.going && !b.done, 'data-sub="' + pi + '"'); }).join('') + '</div></div>'
+          + (few ? '<button type="button" class="ss-more" data-wide="s' + pi + '">Show all ' + list.length.toLocaleString() + ' steps</button>' : '') + '</section>';
+        return;
+      }
+      var text = String(p.text || '');
+      h += '<section class="ss-part">';
+      if (p.t === 'code' && p.file) h += numbered(p, 'r' + pi);
+      else {
+        var i = ss.texts.length;
+        h += '<div class="ss-lab"><span>' + esc2(p.label || '') + '</span><button type="button" data-copy="' + i + '">Copy</button></div>';
+        if (p.t === 'md') {
+          var clip = text.length > 1400 && !ss.wide['m' + pi];
+          ss.texts.push(text); h += '<article class="doc ss-md' + (clip ? ' clip' : '') + '">' + md(text) + '</article>'
+            + (clip ? '<button type="button" class="ss-more" data-wide="m' + pi + '">Show all of it</button>' : '');
+        }
+        else h += longText(text, p.t === 'code' ? 'code' : 'out', p.bad, p.lang || '');
+      }
       h += (p.cut ? '<div class="ss-cut">It goes on for ' + p.cut.toLocaleString() + ' more characters, left off here.</div>' : '') + '</section>';
     });
     body.innerHTML = h || '<div class="ss-wait">Nothing more was recorded for this step.</div>';
     body.scrollTop = top;
   }
   function loadStep(id) {
-    api('/step?conv=' + encodeURIComponent(ss.conv) + '&id=' + encodeURIComponent(id)).then(function (d) {
-      if (ss.id !== id) return;
+    var turn = ss.mode === 'turn', agent = ss.agent, key = (turn ? 'turn/' : agent + '/') + id;
+    if (ss.asking === key && Date.now() - ss.askedAt < 12000) return;
+    ss.asking = key; ss.askedAt = Date.now();
+    api((turn ? '/turn' : '/step') + '?conv=' + encodeURIComponent(ss.conv) + '&id=' + encodeURIComponent(turn ? id.slice(5) : id) + (agent ? '&agent=' + encodeURIComponent(agent) : '')).then(function (d) {
+      if (ss.asking === key) ss.asking = '';
+      if (ss.id !== id || ss.agent !== agent) return;
       if (!d || !d.ok) {
         if (!ss.d) $('ssBody').innerHTML = '<div class="ss-wait">' + (d && d.error === 'no such step' ? 'Only the summary of this step is held now: it is too far back in the chat to open.'
           : 'The console could not read this step.<button type="button" class="ss-more" id="ssRetry">Try again</button>') + '</div>';
         return;
       }
       if (ss.d && JSON.stringify(ss.d) === JSON.stringify(d)) return;
-      if (!ss.got[id]) { ss.kept.push(id); if (ss.kept.length > 12) delete ss.got[ss.kept.shift()]; }
-      ss.got[id] = ss.d = d;
+      if (!ss.got[key]) { ss.kept.push(key); if (ss.kept.length > 14) delete ss.got[ss.kept.shift()]; }
+      ss.got[key] = ss.d = d;
       var at = stepAt(id); stepHead(at ? at.b : d, d); paintStep(d);
     }).catch(function () {
+      if (ss.asking === key) ss.asking = '';
       if (ss.id === id && !ss.d) $('ssBody').innerHTML = '<div class="ss-wait">Could not reach the console for this step.<button type="button" class="ss-more" id="ssRetry">Try again</button></div>';
     });
   }
-  function openStep(id) {
-    var at = stepAt(id), sheet = $('stepSheet');
-    if (!at) return;
-    if (!sheet.classList.contains('open')) {
-      ss.back = document.activeElement; sheet.classList.add('open'); $('ssIn').style.transform = '';
-      // Inside another page's frame the history is that page's too: Back is left alone there.
-      ss.pushed = false;
-      if (!EMBED) { try { history.pushState({ conStep: 1 }, ''); ss.pushed = true; } catch (e) {} }
-      try { $('ssIn').focus({ preventScroll: true }); } catch (e) {}
-    }
-    ss.id = id; ss.conv = chatId; ss.wide = {}; ss.d = ss.got[id] || null;
-    stepHead(at.b, ss.d);
+  function showSheet() {
+    var sheet = $('stepSheet');
+    if (sheet.classList.contains('open')) return;
+    ss.back = document.activeElement; sheet.classList.add('open'); $('ssIn').style.transform = '';
+    // Inside another page's frame the history is that page's too: Back is left alone there.
+    ss.pushed = false;
+    if (!EMBED) { try { history.pushState({ conStep: 1 }, ''); ss.pushed = true; } catch (e) {} }
+    try { $('ssIn').focus({ preventScroll: true }); } catch (e) {}
+  }
+  // `o.agent` and `o.list` open a helper's step among the helper's own; `o.from` is the step or the
+  // turn being left, kept so the line at the top of the sheet leads back to it.
+  function openStep(id, o) {
+    o = o || {};
+    var fresh = !$('stepSheet').classList.contains('open');
+    // Whether the step is there is settled before anything of the sheet's is changed.
+    var list = o.agent !== undefined ? (o.agent ? o.list : null) : fresh ? null : ss.list, known = o.turn || (list || stepBlocks()).some(function (b) { return b.id === id; });
+    if (!known) { if (!fresh) toast('That step is no longer on this page'); return; }
+    if (fresh) { ss.up = []; ss.agent = ''; ss.list = null; }
+    if (o.from) ss.up.push(o.from);
+    if (o.agent !== undefined) { ss.agent = o.agent || ''; ss.list = o.agent ? o.list || null : null; }
+    ss.mode = o.turn ? 'turn' : 'step';
+    ss.id = o.turn ? 'turn:' + id : id;
+    var at = o.turn ? null : stepAt(id);
+    showSheet();
+    ss.conv = chatId; ss.wide = {}; ss.d = ss.got[(o.turn ? 'turn/' : ss.agent + '/') + ss.id] || null;
+    stepHead(at ? at.b : {}, ss.d);
     $('ssBody').scrollTop = 0;
     if (ss.d) paintStep(ss.d); else $('ssBody').innerHTML = SS_WAIT;
-    if (!ss.d || ss.d.state === 'open') loadStep(id);
+    if (!ss.d || ss.d.state === 'open' || ss.d.going || o.turn) loadStep(ss.id);
   }
-  function stepMove(by) { var at = stepAt(ss.id), to = at && at.list[at.i + by]; if (to) { haptic(); openStep(to.id); } }
+  function here() { var at = ss.mode === 'turn' ? null : stepAt(ss.id);
+    return { id: ss.mode === 'turn' ? ss.id.slice(5) : ss.id, turn: ss.mode === 'turn', agent: ss.agent, list: ss.list, label: ss.mode === 'turn' ? 'What this turn changed' : (ss.d && ss.d.label) || (at && at.b.label) || 'The step before' }; }
+  function slide(cls) { var b = $('ssBody'); b.classList.remove('slide-l', 'slide-r'); void b.offsetWidth; b.classList.add(cls); }
+  function stepUp() { var to = ss.up.pop(); if (!to) return; haptic(); openStep(to.id, { turn: to.turn, agent: to.agent, list: to.list }); slide('slide-r'); }
+  function stepMove(by) { var at = ss.mode === 'turn' ? null : stepAt(ss.id), to = at && at.list[at.i + by]; if (to) { haptic(); openStep(to.id); slide(by > 0 ? 'slide-l' : 'slide-r'); } }
   // Closing also goes back over the history entry opening made, so the phone's Back closes the sheet
   // and not the console.
   function closeStep(fromBack) {
     var sheet = $('stepSheet');
     if (!sheet.classList.contains('open')) return;
-    sheet.classList.remove('open'); ss.id = ''; ss.d = null; $('ssBody').innerHTML = '';
+    sheet.classList.remove('open'); ss.id = ''; ss.d = null; ss.up = []; ss.agent = ''; ss.list = null; ss.mode = 'step'; $('ssBody').innerHTML = '';
     var pushed = ss.pushed; ss.pushed = false;
     if (pushed && !fromBack) { try { history.back(); } catch (e) {} }
     try { if (ss.back && document.contains(ss.back)) ss.back.focus({ preventScroll: true }); } catch (e) {}
     ss.back = null;
   }
-  window.addEventListener('popstate', function () { if (ss.pushed) closeStep(true); });
+  window.addEventListener('popstate', function () { if (vw.pushed || vw.closing) return; if (ss.pushed) closeStep(true); });
   chatEl.addEventListener('click', function (e) {
-    var row = e.target.closest ? e.target.closest('[data-step]') : null;
-    if (row) { haptic(); openStep(row.getAttribute('data-step')); }
+    var row = e.target.closest ? e.target.closest('[data-step], [data-turn]') : null;
+    if (!row) return;
+    haptic();
+    if (row.hasAttribute('data-turn')) openStep(row.getAttribute('data-turn'), { turn: true }); else openStep(row.getAttribute('data-step'));
   });
   $('stepSheet').addEventListener('click', function (e) {
     if (e.target === this) { closeStep(); return; }
@@ -1578,35 +2259,59 @@
     function copied(text) { try { navigator.clipboard.writeText(text); var was = t.textContent; t.textContent = 'Copied'; setTimeout(function () { t.textContent = was; }, 1400); } catch (e2) {} }
     if (t.hasAttribute('data-wide')) { ss.wide[t.getAttribute('data-wide')] = 1; if (ss.d) paintStep(ss.d); }
     else if (t.hasAttribute('data-copy')) copied(ss.texts[+t.getAttribute('data-copy')] || '');
+    else if (t.hasAttribute('data-sub') && ss.d) {
+      var part = (ss.d.parts || [])[+t.getAttribute('data-sub')];
+      if (part && part.agent) { haptic(); openStep(t.getAttribute('data-step'), { from: here(), agent: part.agent, list: part.rows }); slide('slide-l'); }
+    }
+    else if (t.hasAttribute('data-jump')) {
+      var id = t.getAttribute('data-jump'), agent = t.getAttribute('data-agent');
+      haptic(); openStep(id, { from: here(), agent: agent, list: agent ? [{ id: id, label: t.getAttribute('data-label'), tool: 'edit' }] : null }); slide('slide-l');
+    }
     else if (t.classList.contains('copy')) copied((t.parentNode.querySelector('code') || {}).textContent || '');
     else if (t.id === 'ssRetry') { $('ssBody').innerHTML = SS_WAIT; loadStep(ss.id); }
   });
   $('ssClose').onclick = function () { closeStep(); };
+  $('ssUp').onclick = stepUp;
   $('ssPrev').onclick = function () { stepMove(-1); };
   $('ssNext').onclick = function () { stepMove(1); };
   document.addEventListener('keydown', function (e) {
-    if (!ss.id) return;
-    if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); closeStep(); }
+    if (!ss.id || vw.list) return;
+    if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); if (ss.up.length) stepUp(); else closeStep(); }
     else if (e.key === 'ArrowLeft') stepMove(-1);
     else if (e.key === 'ArrowRight') stepMove(1);
   }, true);
   // The sheet follows the chat: a step still running is asked about again until it has its result,
   // and when the chat moves on (a new step, the turn ending, a question) its head and words do too.
+  // A helper can outlast the chat's own turn, so what it is still doing is asked after whether or
+  // not the chat is at work (`going`); a step of the chat's own only while the chat is.
+  function stepLive() { return !!ss.d && ss.mode !== 'turn' && (!!ss.d.going || (ss.d.state === 'open' && (working || permOpen))); }
   function stepRefresh() {
-    var at = ss && ss.id ? stepAt(ss.id) : null;
+    if (!ss || !ss.id) return;
+    if (ss.mode === 'turn') { stepHead({}, ss.d); if (working && Date.now() - (ss.askedAt || 0) > 6000) loadStep(ss.id); return; }
+    var at = stepAt(ss.id);
     if (!at) return;
     stepHead(at.b, ss.d);
-    if (ss.d && ss.d.state === 'open') { paintStep(ss.d); loadStep(ss.id); }
+    if (ss.d && (ss.d.state === 'open' || ss.d.going)) { if (ss.d.state === 'open') paintStep(ss.d); loadStep(ss.id); }
   }
-  setInterval(function () { if (ss.id && ss.d && ss.d.state === 'open' && (working || permOpen) && !document.hidden) loadStep(ss.id); }, 2500);
+  setInterval(function () { if (ss.id && stepLive() && !document.hidden) loadStep(ss.id); }, 2500);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) stepRefresh(); });
-  // Dragged down by its top, the sheet closes.
+  // Dragged down by its top, the sheet closes; a sideways stroke across it goes to the step beside.
   (function () {
-    var y0 = null, dy = 0, box = $('ssIn'), top = $('ssTop');
+    var y0 = null, dy = 0, box = $('ssIn'), top = $('ssTop'), body = $('ssBody'), p0 = null;
     top.addEventListener('touchstart', function (e) { if (e.target.closest && e.target.closest('button')) return; y0 = e.touches[0].clientY; dy = 0; box.style.transition = 'none'; }, { passive: true });
     top.addEventListener('touchmove', function (e) { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); box.style.transform = 'translateY(' + dy + 'px)'; }, { passive: true });
     function lift(e) { if (y0 === null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (dy > 80 && e.type === 'touchend') closeStep(); }
     top.addEventListener('touchend', lift); top.addEventListener('touchcancel', lift);
+    body.addEventListener('touchstart', function (e) {
+      p0 = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY, Date.now()] : null;
+      for (var el = e.target; p0 && el && el !== body; el = el.parentNode) if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) p0 = null;
+    }, { passive: true });
+    body.addEventListener('touchend', function (e) {
+      if (!p0 || !e.changedTouches.length) return;
+      var dx = e.changedTouches[0].clientX - p0[0], dy2 = e.changedTouches[0].clientY - p0[1], quick = Date.now() - p0[2] < 600; p0 = null;
+      if (quick && Math.abs(dx) > 70 && Math.abs(dx) > 2.4 * Math.abs(dy2) && !String(window.getSelection && window.getSelection() || '')) stepMove(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    body.addEventListener('touchcancel', function () { p0 = null; }, { passive: true });
   })();
   // One request for the chat's messages at a time; what is asked for meanwhile is asked once more
   // after it. An answer for a chat the page has since left is not shown.
@@ -1707,9 +2412,9 @@
     permOpen = true; slot.dataset.key = key;
     // A new question is under the chat: an open step sheet would cover it.
     if (key !== permShown) { permShown = key; closeStep(); }
-    slot.innerHTML = '<div class="permcard"><div class="pt"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>'
-      + (p.who ? 'A helper agent needs your OK' : 'The assistant needs your OK') + '</div>'
-      + (p.what ? '<div class="pr">' + esc2(p.what) + '</div>' : '')
+    slot.innerHTML = '<div class="permcard"><div class="pt">' + mark('ask')
+      + (p.who ? 'A helper agent needs your OK' : 'The agent needs your OK') + '</div>'
+      + (p.what ? '<div class="pr pq">' + esc2(p.what) + '</div>' : '')
       + '<div class="pr">' + esc2(p.reason || 'confirm this action') + '</div>'
       + (p.command ? '<div class="pc">' + esc2(p.command) + '</div>' : '')
       + '<div class="pr pw" id="permwait">' + esc2(waitWords(p)) + '</div>'
@@ -1751,7 +2456,7 @@
     rec.onend = function () { if (listening) { try { rec.start(); } catch (e) {} } };
     mic.onclick = function () { haptic();
       if (listening) { listening = false; mic.classList.remove('rec'); rec.stop(); msg.focus(); }
-      else { base = msg.value; listening = true; mic.classList.add('rec'); toast('Listening — tap again to stop'); try { rec.start(); } catch (e) {} }
+      else { base = msg.value; listening = true; mic.classList.add('rec'); toast('Listening. Tap again to stop'); try { rec.start(); } catch (e) {} }
     };
   }
   // ---- voice out ----
@@ -1774,50 +2479,115 @@
   applySpeak();
 
   // ---- photos / files ----
+  // Each file goes up by itself, as soon as it is chosen, and shows in the box while it does.
   var fileInput = $('file');
   $('photo').onclick = function () { fileInput.click(); };
   fileInput.onchange = function () { upload(fileInput.files); fileInput.value = ''; };
-  var MAX_FILE = 25 * 1024 * 1024, uploading = false, upNext = [];
+  var MAX_FILE = 25 * 1024 * 1024;
   function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
   function upload(files) {
     if (!files || !files.length) return;
     files = Array.prototype.slice.call(files);
-    if (uploading) { upNext.push(files); toast('It goes after the file being sent'); return; }
     var takes = (fileInput.getAttribute('accept') || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
     var odd = takes.length ? files.filter(function (f) { var n = (f.name || '').toLowerCase(), t = (f.type || '').toLowerCase();
       return !takes.some(function (a) { return a.charAt(0) === '.' ? n.slice(-a.length) === a : a.slice(-2) === '/*' ? t.indexOf(a.slice(0, -1)) === 0 : t === a; }); }) : [];
     if (odd.length) { toast((odd[0].name || 'That file') + ' is not a kind of file this takes'); return; }
     var big = files.filter(function (f) { return f.size > MAX_FILE; });
-    if (big.length) { toast(big[0].name + ' is ' + mb(big[0].size) + ' — the limit is 25 MB per file'); return; }
-    var total = files.reduce(function (a, f) { return a + f.size; }, 0);
-    if (total > 29 * 1048576) { toast('That batch is ' + mb(total) + ' — send under 29 MB at a time'); return; }
-    var fd = new FormData(); files.forEach(function (f) { fd.append('files', f, f.name || 'pasted.png'); });
-    var label = files.length > 1 ? files.length + ' files' : (files[0].name || 'file');
-    var t = $('toast'), xhr = new XMLHttpRequest();
-    function show(m) { t.textContent = m; t.classList.add('show'); clearTimeout(t._h); }
-    function next() { uploading = false; if (upNext.length) upload(upNext.shift()); }
-    function done(m) { toast(m); next(); }
-    // A file that did not get through is offered again as it was: nothing has to be chosen twice.
-    function again(m) { toast(m, 'Try again', function () { upload(files); }, 30000); next(); }
-    uploading = true; show('Sending ' + label + '…');
-    xhr.open('POST', '{% url "studio-console-upload" %}');
-    xhr.setRequestHeader('X-CSRFToken', freshCsrf());
-    xhr.withCredentials = true;
-    xhr.upload.onprogress = function (e) { if (e.lengthComputable) show('Sending ' + label + ' — ' + Math.round(e.loaded / e.total * 100) + '%'); };
-    xhr.onerror = function () { again('Upload failed: the connection dropped'); };
-    xhr.ontimeout = function () { again('Upload timed out'); };
-    xhr.timeout = 300000;
-    xhr.onload = function () {
-      var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
-      if (xhr.status === 413) return done('Too large for the server (limit 25 MB per file).');
-      if (xhr.status === 403 || xhr.status === 401) return done('Your sign-in expired. Reload the page and try again.');
-      if (!j) return again('Upload failed (server answered ' + xhr.status + ')');
-      if (!j.ok) return done(j.error || 'Upload failed');
-      msg.value = (msg.value ? msg.value.replace(/\s*$/, ' ') : '') + 'I added ' + j.names.join(', ') + ' (in ' + j.host_dir + '). ';
-      autosize(); keepDraft(); msg.focus(); toast('Added ' + label + ' — say what to do with it'); next();
-    };
-    xhr.send(fd);
+    if (big.length) { toast(big[0].name + ' is ' + mb(big[0].size) + ': the limit is 25 MB per file'); return; }
+    var list = atts();
+    files.forEach(function (f) { var a = { id: ++attSeq, label: f.name || 'pasted.png', file: f, state: 'up', pct: 0 }; list.push(a); upQueue.push(a); });
+    paintAtts(); msg.focus(); pump();
   }
+  // The small picture of a photo: what the box and the chat show, so neither waits on the whole file.
+  function makeThumb(file) {
+    return new Promise(function (done) {
+      var late = setTimeout(function () { done(null); }, 4000);
+      function out(b) { clearTimeout(late); done(b || null); }
+      if (!/^image\//.test(file.type || '') || file.size < 150000 || !window.createImageBitmap) return out(null);
+      createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (bm) {
+        var s = Math.min(1, 640 / Math.max(bm.width, bm.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(bm.width * s)); c.height = Math.max(1, Math.round(bm.height * s));
+        var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bm, 0, 0, c.width, c.height);
+        if (bm.close) bm.close();
+        c.toBlob(out, 'image/jpeg', .82);
+      }).catch(function () { out(null); });
+    });
+  }
+  // He was told it sends when the file is up: it does, in the chat it was written in, whichever chat
+  // is on screen by then. That chat's words are its kept draft.
+  function sendWaiting(go) {
+    if (go.conv === lastLiveId) { doSend(go.now); return; }
+    var words = '', files = atts(go.conv);
+    try { words = localStorage.getItem(draftKey(go.conv)) || ''; localStorage.removeItem(draftKey(go.conv)); } catch (e) {}
+    var text = withFiles(words.trim(), files);
+    files.forEach(dropAtt); attBy[go.conv] = []; keepAtts();
+    doSend(go.now, text, go.conv);
+    toast('Sent in the chat it was written in');
+  }
+  function pump() {
+    if (upBusy) return;
+    var a = upQueue.shift();
+    if (!a) {
+      uploading = false;
+      var go = sendAfter; sendAfter = null;
+      if (go && atts(go.conv).length && !atts(go.conv).some(function (x) { return x.state !== 'ok'; })) sendWaiting(go);
+      return;
+    }
+    if (a.gone) return pump();
+    upBusy = uploading = true;
+    function next() { upBusy = false; keepAtts(); lastAttKey = null; paintAtts(); pump(); }
+    // A file that did not get through stays in the box as it was: a tap sends it again.
+    function failed(m, why) { a.state = 'bad'; a.why = why || ''; sendAfter = null; if (!a.gone) toast(m); next(); }
+    makeThumb(a.file).then(function (small) {
+      if (a.gone) return next();
+      if (!a.url && (small || /^image\/(jpeg|png|gif|webp|avif|svg)/.test(a.file.type || ''))) { try { a.url = URL.createObjectURL(small || a.file); } catch (e) {} }
+      paintAtts();
+      var fd = new FormData(), xhr = a.xhr = new XMLHttpRequest();
+      fd.append('files', a.file, a.label);
+      if (small) fd.append('thumbs', small, '0.jpg');
+      xhr.open('POST', UP_URL);
+      xhr.setRequestHeader('X-CSRFToken', freshCsrf());
+      xhr.withCredentials = true;
+      xhr.upload.onprogress = function (e) { if (e.lengthComputable) { a.pct = Math.round(e.loaded / e.total * 100); paintAtts(); } };
+      xhr.onerror = function () { failed(a.label + ' did not go up: the connection dropped. Tap it to try again'); };
+      xhr.ontimeout = function () { failed(a.label + ' did not go up in time. Tap it to try again'); };
+      xhr.onabort = function () { next(); };
+      xhr.timeout = 300000;
+      xhr.onload = function () {
+        var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+        if (xhr.status === 413) return failed(a.label + ' is too large for the server (the limit is 25 MB)', 'Too large');
+        if (xhr.status === 403 || xhr.status === 401) return failed('Your sign-in expired. Reload the page, then tap the file to send it again', 'Sign in again');
+        if (!j) return failed(a.label + ' did not go up (the server answered ' + xhr.status + '). Tap it to try again');
+        if (!j.ok || !(j.names && j.names[0])) return failed(j.error || a.label + ' did not go up', j.error ? 'Not accepted' : '');
+        a.name = j.names[0]; a.dir = String(j.host_dir || j.dir || 'uploads').replace(/\/+$/, '') || 'uploads'; a.state = 'ok'; a.file = null; a.xhr = null;
+        next();
+      };
+      xhr.send(fd);
+    });
+  }
+  $('atts').addEventListener('click', function (e) {
+    var t = e.target.closest ? e.target.closest('button') : null, list = atts();
+    if (!t) return;
+    haptic();
+    if (t.hasAttribute('data-rm')) {
+      var a = list[+t.getAttribute('data-rm')]; if (!a) return;
+      a.gone = true; list.splice(list.indexOf(a), 1); dropAtt(a); sendAfter = null;
+      if (a.xhr) { try { a.xhr.abort(); } catch (e2) {} }
+      keepAtts(); paintAtts(); msg.focus(); return;
+    }
+    var at = list[+t.getAttribute('data-i')]; if (!at) return;
+    if (at.state === 'bad' && at.file) { at.state = 'up'; at.pct = 0; at.why = ''; upQueue.push(at); paintAtts(); pump(); }
+    else if (at.state === 'ok') { var ready = list.filter(function (x) { return x.state === 'ok'; }); openViewer(ready, ready.indexOf(at)); }
+  });
+  // A picture the browser cannot draw (a kind it does not know, a file that has gone) is shown by its
+  // name, and is not asked for as a picture again.
+  function notPic(img) {
+    var box = img.closest ? img.closest('.af, .att') : null;
+    if (!box) return;
+    box.classList.add('noimg');
+    if (box.getAttribute('data-f')) noPic[box.getAttribute('data-f')] = Date.now();
+  }
+  document.addEventListener('error', function (e) { if (e.target && e.target.tagName === 'IMG') notPic(e.target); }, true);
   msg.addEventListener('paste', function (e) {
     var items = (e.clipboardData && e.clipboardData.files) || [];
     if (items.length) { e.preventDefault(); upload(items); }
@@ -1828,6 +2598,108 @@
   addEventListener('dragleave', function () { if (--depth <= 0) { depth = 0; dz.classList.remove('on'); } });
   addEventListener('drop', function (e) { e.preventDefault(); depth = 0; dz.classList.remove('on');
     if (e.dataTransfer && e.dataTransfer.files) upload(e.dataTransfer.files); });
+
+  // ---- a file opened whole ----
+  // Over the page, with the others of its message a step either way. Back and Escape close it.
+  function openViewer(list, i) {
+    if (!list || !list[i]) return;
+    var el = $('viewer');
+    vw.list = list; vw.i = i;
+    if (!el.classList.contains('open')) {
+      vw.back = document.activeElement; el.classList.add('open'); vw.pushed = false;
+      if (!EMBED) { try { history.pushState({ conView: 1 }, ''); vw.pushed = true; } catch (e) {} }
+      try { el.focus({ preventScroll: true }); } catch (e) {}
+    }
+    paintViewer();
+  }
+  function viewCard(f) {
+    var label = fileLabel(f.name);
+    $('vwStage').className = 'vw-stage';
+    $('vwStage').innerHTML = '<div class="vw-card"><b>' + esc2((fileExt(label) || 'file').toUpperCase().slice(0, 5)) + '</b><span>' + esc2(label) + '</span></div>';
+  }
+  function paintViewer() {
+    var f = vw.list[vw.i], kind = fileKind(f.name), label = fileLabel(f.name), st = $('vwStage'), full = fileUrl(f.name), many = vw.list.length > 1;
+    $('vwName').textContent = label;
+    $('vwKind').textContent = KIND_SAYS[kind] + (many ? ' · ' + (vw.i + 1) + ' of ' + vw.list.length : '');
+    $('vwPrev').hidden = $('vwNext').hidden = !many;
+    $('vwPrev').disabled = vw.i === 0; $('vwNext').disabled = vw.i === vw.list.length - 1;
+    $('vwSave').href = fileUrl(f.name, 'download'); $('vwSave').setAttribute('download', label);
+    $('vwOpen').hidden = kind !== 'pdf'; $('vwOpen').href = full;
+    st.className = 'vw-stage'; st.innerHTML = ''; st.scrollTop = st.scrollLeft = 0;
+    function still() { return vw.list && vw.list[vw.i] === f; }
+    if (kind === 'pic') {
+      // The small picture is there at once; the whole one takes its place when it has come.
+      var img = document.createElement('img'), whole = new Image();
+      img.alt = label; img.onerror = function () { if (still()) viewCard(f); };
+      whole.onload = function () { if (still() && img.parentNode) { img.onerror = null; img.src = full; } };
+      img.src = fileUrl(f.name, 'thumb'); whole.src = full;
+      st.appendChild(img);
+    } else if (kind === 'video' || kind === 'audio') {
+      var media = document.createElement(kind); media.controls = true; media.preload = 'metadata'; media.src = full;
+      if (kind === 'video') media.setAttribute('playsinline', '');
+      media.onerror = function () { if (still()) viewCard(f); };
+      st.appendChild(media);
+    } else if (kind === 'text') {
+      viewCard(f);
+      fetch(full, { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('no'); return r.text(); }).then(function (t) {
+        if (!still()) return;
+        var pre = document.createElement('pre'); pre.textContent = t.length > 200000 ? t.slice(0, 200000) + '\n…\nThe rest is in the file: Download has all of it.' : t;
+        st.innerHTML = ''; st.appendChild(pre);
+      }).catch(function () {});
+    } else viewCard(f);
+  }
+  function viewMove(by) { if (vw.list && vw.list[vw.i + by]) { haptic(); vw.i += by; paintViewer(); } }
+  function closeViewer(fromBack) {
+    var el = $('viewer');
+    if (!el.classList.contains('open')) return;
+    el.classList.remove('open'); $('vwStage').innerHTML = ''; vw.list = null;
+    var pushed = vw.pushed; vw.pushed = false;
+    if (pushed && !fromBack) { vw.closing = true; try { history.back(); } catch (e) { vw.closing = false; } }
+    try { if (vw.back && document.contains(vw.back)) vw.back.focus({ preventScroll: true }); } catch (e) {}
+    vw.back = null;
+  }
+  window.addEventListener('popstate', function () { if (vw.closing) { vw.closing = false; return; } if (vw.pushed) closeViewer(true); });
+  chatEl.addEventListener('click', function (e) {
+    var t = e.target.closest ? e.target.closest('[data-att]') : null;
+    if (!t) return;
+    haptic(); openViewer(askFiles[t.getAttribute('data-att')], +t.getAttribute('data-i'));
+  });
+  $('vwClose').onclick = function () { closeViewer(); };
+  $('vwPrev').onclick = function () { viewMove(-1); };
+  $('vwNext').onclick = function () { viewMove(1); };
+  // A tap on a picture brings it close, where the tap was, and a second tap puts it back. A tap
+  // beside it closes.
+  var vwSwipe = null;
+  $('vwStage').addEventListener('click', function (e) {
+    var st = this, img = e.target.tagName === 'IMG' ? e.target : null;
+    if (e.target === st && !st.classList.contains('zoom')) { closeViewer(); return; }
+    if (!img) return;
+    if (st.classList.contains('zoom')) { st.classList.remove('zoom'); img.style.width = ''; return; }
+    var r = img.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height, w = r.width * 2.5;
+    st.classList.add('zoom'); img.style.width = w + 'px';
+    st.scrollLeft = fx * w - st.clientWidth / 2; st.scrollTop = fy * w * r.height / r.width - st.clientHeight / 2;
+  });
+  $('vwStage').addEventListener('touchstart', function (e) {
+    var media = e.target.closest && e.target.closest('video, audio');
+    vwSwipe = e.touches.length === 1 && !media ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+  $('vwStage').addEventListener('touchend', function (e) {
+    var from = vwSwipe, t = e.changedTouches && e.changedTouches[0]; vwSwipe = null;
+    if (!from || !t || this.classList.contains('zoom')) return;
+    var dx = t.clientX - from.x, dy = t.clientY - from.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) viewMove(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  document.addEventListener('keydown', function (e) {
+    if (!vw.list) return;
+    var media = e.target && e.target.closest && e.target.closest('video, audio');
+    if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); closeViewer(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.stopImmediatePropagation(); if (!media) { e.preventDefault(); viewMove(e.key === 'ArrowLeft' ? -1 : 1); } }
+    else if (e.key === 'Tab') {
+      // The page behind is not to be reached while this is open.
+      var stops = Array.prototype.filter.call($('viewer').querySelectorAll('button, a[href], video, audio'), function (n) { return !n.hidden && !n.disabled; });
+      var at = stops.indexOf(document.activeElement), to = stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length];
+      e.preventDefault(); if (to) to.focus();
+    }
+  }, true);
 
   // ---- status poll ----
   var LABEL = { working:'working…', idle:'ready for you', 'needs-you':'waiting for your reply',
@@ -1842,10 +2714,14 @@
     var job = !act.on && act.job;
     ca.classList.toggle('show', act.on || !!job);
     ca.classList.toggle('job', !!job);
+    ca.classList.toggle('stuck', !job && !!act.stuck);
+    var ents = chatEl.querySelectorAll('.entry'), lastEnt = ents[ents.length - 1];
+    ca.classList.toggle('railed', !job && !!(lastEnt && lastEnt.lastElementChild && lastEnt.lastElementChild.classList.contains('trail')));
     function put(id, text) { if ($(id)) $(id).textContent = text || ''; }
+    function clockIn(id, secs) { if ($(id)) $(id).innerHTML = secs == null ? '' : esc2(fmtDur(secs)).replace(/([a-z]+)/g, '<small>$1</small>'); }
     if (job) {
       put('chatactx', job.text || SITE.jobText || 'A longer step is still running in the background. It is picked up when it finishes.');
-      put('chatacttm', job.since ? fmtDur(Date.now() / 1000 - job.since) : '');
+      clockIn('chatacttm', job.since ? Date.now() / 1000 - job.since : null);
       put('chatactcnt'); put('chatactnote'); put('chatactslow'); put('chatactstep');
       return;
     }
@@ -1858,7 +2734,7 @@
     if (act.waiting) more += (more ? ' ' : '') + act.waiting + (act.waiting === 1 ? ' message is' : ' messages are') + ' waiting and will start when this finishes.';
     // What the working line says. A console may say it its own way (SITE.working), for readers who
     // would word it differently; it gets the same facts. `step` is the step it is on, in plain words.
-    var d = { text: act.plain || act.phrase || 'Working…', count: (act.steps ? '· step ' + act.steps : '') + (act.helpers ? (act.steps ? ' ' : '') + '· ' + plural(act.helpers, 'helper') : ''),
+    var d = { text: act.plain || act.phrase || 'Working…', count: (act.steps ? 'step ' + act.steps : '') + (act.helpers ? (act.steps ? ' · ' : '') + plural(act.helpers, 'helper') : ''),
       note: act.note || '', slow: more, step: line };
     if (SITE.working) { try { d = SITE.working(act, d, fmtDur) || d; } catch (e) {} }
     // Its screen says working and has not moved: the agent has frozen. Said in every console's words.
@@ -1868,12 +2744,25 @@
         ? 'Starting it again has not helped, or its screen is not one the console can read. It needs you: Stop starts it afresh at its prompt.'
         : 'It is started again ' + (act.restartIn - gone > 1 ? 'in ' + fmtDur(act.restartIn - gone) : 'in a moment') + ' and carries on from where it was.'); }
     put('chatactx', d.text);
-    put('chatacttm', act.at ? fmtDur(act.base + (Date.now() - act.at) / 1000) : '');
+    clockIn('chatacttm', act.at ? act.base + (Date.now() - act.at) / 1000 : null);
     put('chatactcnt', d.count); put('chatactnote', d.note); put('chatactslow', d.slow); put('chatactstep', d.step);
+    // The step it is on is said once: on the rail, where it stays when it is done, or here when
+    // the rail has not been given it yet.
+    var rows = chatEl.querySelectorAll('.trail .step.now'), same = false;
+    Array.prototype.forEach.call(rows, function (r) {
+      same = same || (!!d.step && !r.closest('details:not([open])') && r.getAttribute('data-l') === firstLine(d.step)); });
+    if ($('chatactstep')) $('chatactstep').classList.toggle('said', same);
   }
-  setInterval(function () { if (act.on || act.job) paintAct(); }, 1000);
+  // How long the step in hand has been going, on its own row.
+  function tickSteps() {
+    Array.prototype.forEach.call(document.querySelectorAll('.step .el[data-since]'), function (el) {
+      var t = Date.now() / 1000 - (+el.getAttribute('data-since') || 0);
+      el.textContent = t >= 3 && t < 86400 ? fmtDur(t) : '';
+    });
+  }
+  setInterval(function () { if (act.on || act.job) paintAct(); tickSteps(); }, 1000);
   document.addEventListener('click', function (e) {
-    if (!e.target || e.target.id !== 'bnAccept') return;
+    if (!e.target || e.target.id !== 'bnAccept' || !$('bypassNotice').contains(e.target)) return;
     var b = e.target; b.disabled = true; b.textContent = 'Starting…';
     api('/notice/accept', { conv: lastLiveId || undefined }).then(function (r) {
       b.disabled = false; b.textContent = 'I accept: start the session';
@@ -1901,6 +2790,7 @@
   }
   document.querySelector('.brand .st').onclick = function () { if (link.auth) location.reload(); };
   function comeBack() {
+    usageAsked = false;
     if (Date.now() - link.ok > 8000 && !link.auth) { $('dot').className = 'dot catching'; $('statetext').textContent = 'catching up…'; }
     poll(); pollMessages(true); waitAfresh();
   }
@@ -1922,6 +2812,7 @@
         if (had) { show(s.live_id, s.title || ''); return; }
         lastLiveId = s.live_id; try { localStorage.setItem('con.view', lastLiveId); localStorage.removeItem(draftKey('')); } catch (e) {}
         if (typed) keepDraft(); else loadDraft();
+        moveAtts('', lastLiveId); paintAtts();
         pollMessages(true); waitAfresh();
       }
       idleStreak = s.activity === 'idle' || s.activity === 'error' ? idleStreak + 1 : 0;
@@ -1936,6 +2827,8 @@
       $('dot').className = 'dot ' + (s.activity || '');
       $('statetext').textContent = LABEL[s.activity] || (s.site === 'ok' ? 'ready for you' : 'checking…');
       if (s.activity === 'working' && s.stuck) $('statetext').textContent = 'not responding…';
+      if (spoke !== null && s.activity !== spoke && s.activity !== 'working') $('say').textContent = 'This chat: ' + $('statetext').textContent;
+      spoke = s.activity || '';
       setSendMode(s.activity === 'working');
       arrive();
       var bg = s.background || {};
@@ -1952,6 +2845,10 @@
         relayout();
       }
       if (drawer.classList.contains('open')) refreshChats();
+      // On a sign-in other than the first choice: said in the menu, where the chats are.
+      var lg = s.login || {}, lw = lg.place > 1 ? 'Running on sign-in ' + lg.place + ' of ' + lg.of + ' (' + lg.name + ')' +
+        (lg.why === 'fallback' || lg.why === 'back' ? ': the one before it ran out or stopped working. It goes back by itself.' : ', chosen by hand. It stays until another is chosen.') : '';
+      if ($('loginnote').textContent !== lw) { $('loginnote').textContent = lw; $('loginnote').hidden = !lw; }
       boxUp = s.box !== false;
       if (Array.isArray(s.queue)) { if (!hasQueue) { hasQueue = true; updateComposer(); } renderQueue(s.queue); }
       act.on = s.activity === 'working'; closedChat = s.closed ? lastLiveId : '';
@@ -1984,6 +2881,7 @@
       showPermission(s.activity === 'needs-you' ? (s.permission || { reason: 'confirm this action' }) : null);
       if (s.build && lastBuild && s.build !== lastBuild) onNewBuild(s.build); else if (versionOwed) onNewBuild(versionOwed);
       applyFeatures(s.features);
+      paintUsage(s.usage, s.login); usageAsk();
       if (s.build && lastBuild && s.build !== lastBuild && previewOn) loadPreview();
       if (s.build) { lastBuild = s.build; $('pvdot').classList.toggle('live', s.site === 'ok'); }
       if (prevAct === 'working' && s.activity !== 'working') { speakReply(); pollMessages();
@@ -2025,6 +2923,177 @@
     if (!has('versions')) setTab(false);
   }
 
+  // ---- how much of the week is left (ADR 0033) ----
+  // A console whose service has it is sent what is left of the sign-in's week, for every model and
+  // for Fable alone. Each ring drains with its figure: over half left is green, a fifth or less red.
+  var usage = null, usageLogin = '', usageHtml = '';
+  var U_NAMES = { week: ['This week', 'all models'], fable: ['Fable', 'on its own'] };
+  function uTone(w) { return !w ? '' : w.left > 50 ? 'g' : w.left > 20 ? 'y' : 'r'; }
+  // The figure held is current for every use made on this box (the service reads after a chat has
+  // worked, page or no page); a page that opens or comes back asks for one at once as well, for use
+  // made elsewhere, and the rings move to it as it comes (in a second or so).
+  var usageAsked = false, usageLg = null;
+  function usageAsk() {
+    if (usageAsked || !has('usage')) return;
+    usageAsked = true;
+    api('/usage/now', {}).then(function (d) { if (d && d.usage) paintUsage(d.usage, usageLg); }, function () {});
+  }
+  function uWin(key) { return ((usage || {}).windows || []).filter(function (w) { return w && w.key === key && typeof w.left === 'number'; })[0] || null; }
+  function uRead() { return Math.max.apply(null, [0].concat(usage.windows.map(function (w) { return (w && w.at) || 0; }))); }
+  function uWhen(t) {
+    var d = new Date(t * 1000), h = d.getHours(), m = d.getMinutes(), now = new Date();
+    var days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    return (days === 0 ? 'today' : days === 1 ? 'tomorrow' : d.toLocaleDateString(undefined, days < 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' }))
+      + ', ' + ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' am' : ' pm');
+  }
+  // `cap` is how much of the ring one rounded end covers, in percent of the way round: the stroke is
+  // drawn that much shorter and started half of it in, so the arc with its ends is the figure and no more.
+  function uRing(track, arc, w, cap) {
+    var t = uTone(w), left = w ? w.left : 0;
+    $(track).setAttribute('class', 'ut ' + t); $(arc).setAttribute('class', 'ua ' + t);
+    $(arc).dataset.left = left;
+    $(arc).style.strokeDasharray = Math.max(left - (cap || 0), .01) + ' 100'; $(arc).style.strokeDashoffset = cap ? -cap / 2 : 0;
+    $(arc).style.visibility = left > 0 ? '' : 'hidden';
+  }
+  function uRow(key) {
+    var w = uWin(key), t = uTone(w);
+    return '<div class="u-row" data-key="' + key + '"><div class="u-fig">' + (w ? w.left + '<i>%</i>' : '–') + '</div>'
+      + '<div class="u-lab"><span class="u-key ' + t + '"></span>' + U_NAMES[key][0]
+      + '<small>' + (t === 'r' ? (w.left ? 'nearly out' : 'used up') : U_NAMES[key][1]) + '</small></div></div>';
+  }
+  // When the windows start again, said once when they do so together (they have, on every sign-in seen).
+  function uResets(wk, fb) {
+    if (wk && fb && wk.resets && fb.resets && Math.abs(wk.resets - fb.resets) > 60) return 'Week resets ' + uWhen(wk.resets) + ' · Fable ' + uWhen(fb.resets);
+    var w = (fb && fb.resets ? fb : wk) || {};
+    return w.resets ? 'Resets ' + uWhen(w.resets) : '';
+  }
+  function fillUsage() {
+    var wk = uWin('week'), fb = uWin('fable'), se = uWin('session');
+    uRing('ubtWeek', 'ubWeek', wk, 2.6); uRing('ubtFable', 'ubFable', fb, 3.58);
+    var rows = uRow('week') + uRow('fable');
+    if (rows !== usageHtml) { usageHtml = rows; $('usageRows').innerHTML = rows; }
+    $('usageEye').innerHTML = usageLogin ? esc(usageLogin) + ' <i>· in use</i>' : '';
+    $('usageFoot').textContent = uRead() ? 'read ' + ago(uRead()) : 'not read yet';
+    $('usageWhen').textContent = [uResets(wk, fb), se ? 'This session: ' + se.left + '% left' + (se.resets ? ', resets ' + uWhen(se.resets) : '') : ''].filter(Boolean).join(' · ');
+  }
+  function paintUsage(u, lg) {
+    // With more than one sign-in kept the rings stay, empty, when nothing could be read: the list
+    // of sign-ins behind them is how the operator moves to another (ADR 0033, amendment).
+    usageLg = lg;
+    usage = u && Array.isArray(u.windows) ? u : null; if (usage && !uWin('week') && !uWin('fable') && !(((lg || {}).of || 0) > 1)) usage = null; usageLogin = (lg || {}).name || '';
+    var b = $('usagebtn');
+    b.hidden = !usage;
+    if (!usage) { $('usageSheet').classList.remove('open'); return; }
+    var wk = uWin('week'), fb = uWin('fable');
+    uRing('utWeek', 'uaWeek', wk); uRing('utFable', 'uaFable', fb);
+    b.classList.toggle('stale', Date.now() / 1000 - uRead() > Math.max(3 * (usage.every || 600), 1800));
+    var say = 'Usage left: ' + ([wk ? wk.left + '% of the week' : '', fb ? fb.left + '% of Fable' : ''].filter(Boolean).join(', ') || 'not read yet');
+    if (b.getAttribute('aria-label') !== say) { b.setAttribute('aria-label', say); b.title = say; }
+    if ($('usageSheet').classList.contains('open')) { fillUsage(); paintSignins(); }
+  }
+  // ---- the sign-ins standing by (ADR 0033, amendment) ----
+  // Under the one in use, each other sign-in the console keeps: its own pair of rings, what is left
+  // of its Fable and of its week, and a button that puts it in force (two taps: the first says what
+  // will happen). The figures held are shown at once; opening the sheet asks for a new reading,
+  // which costs one small request per sign-in.
+  var signins = null, signinsAsked = 0, signinsTimer = 0, signinsHtml = '', useArmed = '', useBusy = '';
+  function siWin(e, key) { return (e.windows || []).filter(function (w) { return w && w.key === key && typeof w.left === 'number'; })[0] || null; }
+  function siRings(e) {
+    function ring(r, w) {
+      var t = uTone(w);
+      return '<circle class="ut ' + t + '" cx="14" cy="14" r="' + r + '"/>' + (w && w.left > 0 ? '<circle class="ua ' + t + '" cx="14" cy="14" r="' + r + '" pathLength="100" style="stroke-dasharray:' + w.left + ' 100"/>' : '');
+    }
+    return '<svg class="urings" viewBox="0 0 28 28" aria-hidden="true">' + ring(11.8, siWin(e, 'week')) + ring(6.4, siWin(e, 'fable')) + '</svg>';
+  }
+  function siFigs(e) {
+    var f = siWin(e, 'fable'), wk = siWin(e, 'week');
+    if (!f && !wk) return e.answer === 'broken' ? '' : signins.reading ? 'Reading…' : 'Not read yet';
+    return [wk ? '<span data-key="week">Week ' + wk.left + '%</span>' : '', f ? '<span data-key="fable">Fable ' + f.left + '%</span>' : ''].filter(Boolean).join(' · ');
+  }
+  // What stands in the way of using it, or when its week starts again.
+  function siSay(e) {
+    var f = siWin(e, 'fable'), wk = siWin(e, 'week'), se = siWin(e, 'session'), w = f || wk;
+    if (e.answer === 'broken') return 'This sign-in has stopped working';
+    if (wk && !wk.left) return 'Nothing left on any model' + (wk.resets ? ' until ' + uWhen(wk.resets) : '');
+    if (se && !se.left) return 'This session is used up' + (se.resets ? ' until ' + uWhen(se.resets) : '');
+    if (f && !f.left) return 'No Fable' + (f.resets ? ' until ' + uWhen(f.resets) : '');
+    return w && w.resets ? 'Resets ' + uWhen(w.resets) : '';
+  }
+  // What the second tap will do, said before it is made.
+  function siWarn(e) {
+    var f = siWin(e, 'fable'), wk = siWin(e, 'week');
+    if (e.answer === 'broken') return 'It has stopped working: chats would fall back to another sign-in.';
+    if ((wk && !wk.left) || (f && !f.left)) return 'Every chat moves here. ' + siSay(e) + ', so they fall back to another sign-in or to Opus.';
+    return 'Every chat moves here: idle ones at once, one at work when it finishes.';
+  }
+  function paintSignins() {
+    var all = (signins && signins.signins) || [], box = $('usageAll');
+    // The one in use is drawn above, large: the list is the others. Which one that is, is the
+    // service's word on the sign-in in force when it has one, else the reading's.
+    var list = all.filter(function (e) { return usageLogin ? e.name !== usageLogin : !e.in_force; });
+    box.hidden = !list.length;
+    if (box.hidden) return;
+    $('usageAllSay').textContent = signins.reading ? 'reading…' : signins.at ? 'read ' + ago(signins.at) : '';
+    var h = list.map(function (e) {
+      var n = esc(e.name), armed = useArmed === e.name, busy = useBusy === e.name;
+      return '<div class="u-si' + (armed ? ' armed' : '') + '" data-name="' + n + '">' + siRings(e)
+        + '<div class="u-sin"><b>' + n + '</b><span>' + siFigs(e) + '</span><small>' + esc(armed ? siWarn(e) : siSay(e)) + '</small></div>'
+        + (signins.can_use ? '<button type="button" class="u-use' + (armed ? ' armed' : '') + '" data-use="' + n + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Switching…' : armed ? 'Switch now' : 'Switch') + '</button>' : '') + '</div>';
+    }).join('');
+    if (h !== signinsHtml) { signinsHtml = h; $('usageSignins').innerHTML = h; }
+  }
+  function loadSignins(ask) {
+    if (ask) signinsAsked = Date.now();
+    return api('/usage/signins', ask ? {} : null).then(function (d) { if (d && Array.isArray(d.signins)) { signins = d; paintSignins(); } }, function () {});
+  }
+  function tickSignins() {
+    if (!$('usageSheet').classList.contains('open') || document.hidden) return;
+    if (useBusy) return;
+    if (signins && signins.reading) loadSignins(false);
+    else if (Date.now() - signinsAsked > ((signins && signins.every) || 120) * 1000) loadSignins(true);
+    else paintSignins();
+  }
+  function openSignins() { $('usageNote').textContent = ''; paintSignins(); loadSignins(true); clearInterval(signinsTimer); signinsTimer = setInterval(tickSignins, 2000); }
+  function inForce(name) { return ((signins && signins.signins) || []).some(function (x) { return x.name === name && x.in_force; }); }
+  $('usageSheet').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-use]') : null;
+    // A tap anywhere else takes back the first tap of a switch.
+    if (!b) { if (useArmed) { useArmed = ''; paintSignins(); } return; }
+    if (useBusy) return;
+    var name = b.getAttribute('data-use'), tries = 0;
+    haptic();
+    if (useArmed !== name) { useArmed = name; $('usageNote').textContent = ''; paintSignins(); return; }
+    useArmed = ''; useBusy = name; $('usageNote').textContent = ''; paintSignins();
+    // The service is started again by the change it makes, so an answer that never comes back is
+    // not a failure: what is in force is looked at until it is this one.
+    api('/usage/use', { name: name }, 60000).then(function (d) { return d; }, function () { return null; }).then(function (d) {
+      (function look() {
+        loadSignins(false).then(function () {
+          if (inForce(name)) {
+            useBusy = ''; usageLogin = name; usage = { every: (usage || {}).every, windows: [] };
+            $('usageNote').textContent = 'Now on ' + name + '. Idle chats have moved; one at work moves when it finishes.';
+            fillUsage(); paintSignins(); poll(); return;
+          }
+          if ((d && d.ok === false) || ++tries > 12) {
+            useBusy = ''; paintSignins();
+            $('usageNote').textContent = d && d.error === 'busy' ? 'The console is moving sign-ins itself right now. Try again in a minute.' : 'That sign-in could not be put in force.';
+            return;
+          }
+          setTimeout(look, 1500);
+        });
+      })();
+    });
+  });
+  function closeUsage() { $('usageSheet').classList.remove('open'); clearInterval(signinsTimer); useArmed = ''; }
+  $('usagebtn').onclick = function () { if (!usage) return; haptic(); fillUsage(); $('usageSheet').classList.add('open'); openSignins(); };
+  $('usageClose').onclick = closeUsage;
+  $('usageSheet').onclick = function (e) { if (e.target === this) closeUsage(); };
+  // Escape closes this sheet and nothing behind it (inside another app's page it would close the console).
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !$('usageSheet').classList.contains('open')) return;
+    e.stopImmediatePropagation(); e.preventDefault(); closeUsage();
+  }, true);
+
   // ---- drawer ----
   var drawer = $('drawer'), scrim = $('scrim');
   function openDrawer(o) { drawer.classList.toggle('open', o); scrim.classList.toggle('open', o); if (o) refreshDrawer(); }
@@ -2047,25 +3116,29 @@
     // A new chat left before anything was sent in it is closed by the service and is in no list:
     // the words typed in it go with him to the chat he opens, not into a draft nothing shows.
     var carry = !first && lastLiveId && lastLiveId === freshId && id !== lastLiveId && !lastMsgs.length && !pendingUsers.length ? msg.value : '';
+    var emptied = !first && lastLiveId && lastLiveId === freshId && id !== lastLiveId && !lastMsgs.length && !pendingUsers.length ? lastLiveId : '';
     if (carry) { msg.value = ''; }
     if (!first) { keepNow(); touchSeen(); keepDraft(); }
     if (lastLiveId === freshId && id !== lastLiveId) setFresh('');
     stopping = false;
     lastLiveId = id; try { localStorage.setItem('con.view', id); } catch (e) {}
+    if (emptied) moveAtts(emptied, id);
     pendingUsers = []; pendFrom = {}; lastChatKey = ''; openGroups = {}; openAsks = {}; hintTitle = title || '';
     tail = null; idleStreak = 0; bgSince = 0; prevAct = ''; keeper = { state: '', tries: 0 }; helpers = { agents: 0, shells: 0 };
     msgStamp = ''; msgGen = ''; msgFirst = 0; lastMsgs = []; chatId = ''; closedChat = ''; chatNotes = {};
     act.on = false; act.job = null; act.stuck = 0; act.at = 0; setSendMode(false);
     renderQueue([]); permAnswered = 0; showPermission(null);
     if (ss.id) closeStep();
+    closeViewer();
     outbox.forEach(function (e) { if ((e.conv || '') === id) { e.shown = true; pendingUsers.push(e.text); if (typeof e.from === 'number') pendFrom[e.text] = e.from; } else e.shown = false; });
     var k = keptChat(id);
     if (k) showKept(k);
     else if (id === freshId || pendingUsers.length) renderChat([]);
     else chatEl.innerHTML = '<div class="opening">Opening…</div>';
     if (!k || !k.title) setBrand(title || '');
-    $('dot').className = 'dot catching'; $('statetext').textContent = first ? 'catching up…' : id === freshId ? 'new chat' : 'opening…';
+    $('dot').className = 'dot catching'; $('statetext').textContent = first ? 'catching up…' : id === freshId ? 'new chat' : 'opening…'; spoke = null;
     if (!first) loadDraft();
+    paintAtts();
     if (carry) restore(carry);
     if (showTerm) turnScreen();
     arrive(); poll(); pollMessages(true); waitAfresh();
@@ -2151,10 +3224,10 @@
         return '<button class="conv' + (mine ? ' live' : '') + '" data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '"' + (c.running ? ' data-running="1"' : '') + ' data-act="' + esc(c.activity) + '">'
           + '<div class="row1"><span class="t">' + esc(c.title) + '</span>' + badge + '</div>'
           + '<div class="p">' + (c.queued ? '<b class="qd">' + c.queued + ' queued</b> · ' : '') + esc(c.preview || (mine ? 'current chat' : '')) + '</div></button>';
-      }).join('') || '<div class="deploy">No conversations yet.</div>';
+      }).join('') || '<div class="deploy">No chats yet.</div>';
       if (html === lastConvHtml || pointerDown) return;
       lastConvHtml = html; $('convlist').innerHTML = html;
-      Array.prototype.forEach.call(document.querySelectorAll('.conv'), function (el) {
+      Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el) {
         el.onclick = function () {
           if (pressGuard || $('chatSheet').classList.contains('open')) return;
           if (el.classList.contains('live')) { openDrawer(false); return; }
@@ -2204,7 +3277,8 @@
     api('/delete', { id: c.id }).then(function (r) {
       if (!r || !r.ok) { toast((r && r.error) || 'Could not delete that chat'); return; }
       forgetChat(c.id); lastConvHtml = ''; refreshChats();
-      try { localStorage.removeItem(draftKey(c.id)); } catch (e) {}
+      try { localStorage.removeItem(draftKey(c.id)); localStorage.removeItem(attKey(c.id)); } catch (e) {}
+      delete attBy[c.id];
       if (c.id === lastLiveId || (!lastLiveId && r.was_live)) { msg.value = ''; show(r.live_id, '', true); loadDraft(); }
       toast('Chat deleted', 'Undo', function () {
         api('/restore', { id: c.id }).then(function (u) {
@@ -2251,13 +3325,13 @@
     if (!confirm('Put ' + label + ' back live? This rebuilds that version and takes a minute or two. You can undo this too.')) return;
     undoing = true; showUndoProgress();
     api('/undo', { n: n }).then(function (r) {
-      if (!r || !r.ok) { undoing = false; toast((r && r.error) || 'Could not start the rollback'); renderVersions(); return; }
+      if (!r || !r.ok) { undoing = false; toast((r && r.error) || 'Could not start putting it back'); renderVersions(); return; }
       pollUndo();
-    }).catch(function () { undoing = false; toast('Could not start the rollback: no answer from the server'); renderVersions(); });
+    }).catch(function () { undoing = false; toast('Could not start putting it back: no answer from the server'); renderVersions(); });
   }
   function pollUndo() {
     api('/undo-status').then(function (s) {
-      if (s && s.done) { undoing = false; toast(s.error ? 'Rollback ran into a problem' : 'Done — the previous version is live again'); poll(); refreshDrawer(); return; }
+      if (s && s.done) { undoing = false; toast(s.error ? 'Putting it back ran into a problem' : 'The previous version is live again'); poll(); refreshDrawer(); return; }
       setTimeout(pollUndo, 4000);
     }, function () { setTimeout(pollUndo, 4000); });
   }
@@ -2267,14 +3341,14 @@
   function freshChat() {
     haptic(); openDrawer(false);
     if (lastLiveId && lastLiveId === freshId && !lastMsgs.length && !pendingUsers.length) { msg.focus(); return; }
-    var carry = msg.value, left = working;
+    var carry = msg.value, left = working, was = lastLiveId;
     if (carry) { msg.value = ''; keepDraft(); }
     var id = uuid();
-    setFresh(id); show(id, '');
+    setFresh(id); show(id, ''); moveAtts(was, id);
     if (carry) { msg.value = carry; autosize(); keepDraft(); }
     api('/new', { id: id }).then(function (r) {
       if (!(r && r.ok)) { toast('Could not start a new chat'); return; }
-      if (r.id && r.id !== id && lastLiveId === id) { var words = msg.value; msg.value = ''; keepDraft(); setFresh(r.id); show(r.id, ''); if (words) restore(words); }
+      if (r.id && r.id !== id && lastLiveId === id) { var words = msg.value; msg.value = ''; keepDraft(); setFresh(r.id); show(r.id, ''); moveAtts(id, r.id); if (words) restore(words); }
       toast(left ? 'New chat. The last one keeps working' : 'New chat'); poll();
     }).catch(function () { toast('No answer from the server yet. The chat starts when your message arrives'); });
   }
@@ -2299,8 +3373,9 @@
   // keeping the draft, and never while someone is typing, pasting or dictating.
   var CONSOLE_VERSION = '{{ console_version }}', typedAt = 0;
   msg.addEventListener('input', function () { typedAt = Date.now(); });
-  var versionOwed = '';
+  var versionOwed = '', swBuild = '';
   function onNewBuild(build) {
+    if (build !== swBuild) { swBuild = build; swUpdate(true); }
     if (EMBED) { try { parent.postMessage({ studio: 'build', build: build }, location.origin); } catch (e) {} }
     fetch('/studio/console/version', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -2355,7 +3430,17 @@
   if (msg.value) keepDraft();
   if (want) openChat(want[1], '', true);
   setTimeout(function () { if (innerWidth > 640) msg.focus(); }, 300);
-  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('{% url "studio-console-sw" %}').catch(function () {}); }
+  // The worker is a file of its own. A newer one is asked for when a new build is seen and when the
+  // page comes back into view (at most every half hour), not only when the page is loaded again: a
+  // phone keeps this page for days.
+  var swReg = null, swAsked = Date.now();
+  function swUpdate(now) {
+    if (!swReg || (!now && Date.now() - swAsked < 1800000)) return;
+    swAsked = Date.now();
+    try { swReg.update().catch(function () {}); } catch (e) {}
+  }
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('{% url "studio-console-sw" %}').then(function (reg) { swReg = reg; }).catch(function () {}); }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) swUpdate(false); });
 })();
 </script>
 </body>

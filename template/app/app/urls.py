@@ -8,4 +8,6 @@ urlpatterns = [
     path("health/", views.health, name="health"),
     path("robots.txt", views.robots, name="robots"),
     path("sso/", views.sso, name="sso"),
+    path("message/", views.message, name="message"),
+    path("inbox/", views.inbox, name="inbox"),
 ]

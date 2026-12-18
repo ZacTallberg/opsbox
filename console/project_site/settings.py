@@ -84,6 +84,8 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 14}},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    # Checks nothing: a changed password ends every sign-in made with the old one.
+    {"NAME": "studio.passwords.EndSignInsOnChange"},
 ]
 
 LANGUAGE_CODE = "en-us"
@@ -127,6 +129,18 @@ CACHES = {
                  "OPTIONS": {"MAX_ENTRIES": 100000, "CULL_FREQUENCY": 4}},
 }
 MEDIA_ROOT = DATA_DIR / "media"
+# Keys the operator gives the box (docs/ADR/0028): the Keys page leaves each request in KEYS_DIR/in,
+# which only root on the box reads; what may be shown (never a key) comes back in KEYS_DIR/state.json.
+KEYS_DIR = DATA_DIR / "keys"
+# "Your box" (docs/ADR/0034): root on the box writes what the page may show into BOX_DIR/state.json
+# and takes what it asks for from BOX_DIR/in.
+BOX_DIR = DATA_DIR / "box"
+# What this console is called: the sign-in page, the header, the tab, the phone's home screen.
+CONSOLE_NAME = os.environ.get("CONSOLE_NAME", "Operator").strip()[:40] or "Operator"
+# This console faces the internet with a root agent behind it, so a password alone opens nothing but
+# the page that sets up the second step (docs/SECURITY.md). Set REQUIRE_SECOND_STEP=0 only on a box
+# that nothing outside your own network can reach.
+REQUIRE_SECOND_STEP = os.environ.get("REQUIRE_SECOND_STEP", "1") == "1"
 MEDIA_URL = "/media/"
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 30
 SESSION_COOKIE_SAMESITE = "Lax"

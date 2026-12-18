@@ -1,0 +1,120 @@
+# Security: what protects this, what does not, and what is still open
+
+This kit puts an agent with root on your server behind one sign-in on the internet. That is the
+product, and it is also the risk. This page says plainly what stands between a stranger and that
+root shell, what each protection can and cannot promise, and what an independent review found.
+
+Report a weakness to the address in the repository's profile, not in a public issue.
+
+## The one boundary
+
+**Whoever is signed in to the console is root on the box.** Everything here serves that one line.
+
+- **The sign-in** is one account, a password of 14 characters or more **and** a code from an
+  authenticator. A fresh console opens nothing but the page that sets the second step up
+  (`REQUIRE_SECOND_STEP`). Wrong tries are counted per browser and in total, before the password is
+  looked at. "Sign out every device" ends sessions, open terminals and notifications.
+- **The tunnel.** Nothing listens on the internet; Cloudflare's tunnel reaches nginx on the box.
+  Putting Cloudflare Access in front of the console ([CLOUDFLARE.md](CLOUDFLARE.md)) adds a second,
+  independent sign-in, and is worth the five minutes.
+- **The console's two host services** have no login of their own. They listen on loopback, an iptables
+  rule admits only root, nginx and the agent's account, nginx asks the app about every request before
+  passing it on, sets the header that names the operator itself, refuses a foreign `Origin`, and does
+  not pass the visitor's cookie along.
+- **What the agent prints is words, never page.** Text from the agent, or from a web page or search it
+  passes on, cannot add styles, forms or controls to the console.
+- **Other accounts and app containers** cannot read the agent's home, the console's database, the action
+  log, any app's data folder, or `/etc/opsbox` and `/etc/console-keys`.
+
+## Updates run as root
+
+`opsbox-update` takes code from the repository you installed from and runs it as root. So:
+
+- it accepts only https or ssh;
+- it refuses a version that does not continue the last one it took (a rewritten history, or an
+  address that now leads elsewhere);
+- `--check` shows how much changed and which changed files run as root, and names the exact version;
+  `--to <version>` applies that version and no other;
+- a failed update is taken back out of the box's own repository.
+
+- **it takes only a release its makers signed**: a tag signed by a key named in
+  `/etc/opsbox/release-signers`, which the install puts there and no update replaces. Someone who
+  can push to the repository, with a stolen login or a leaked token, cannot sign one, so cannot
+  reach your box. Work pushed after the last release is not offered.
+
+The update is also on the console's **Your box** page, with the makers' own words about it and the
+changed files that run as root.
+
+## Rebuilding a site reads someone else's words
+
+"Rebuild https://… here" opens a site you name in a real browser and gives its words to a root agent.
+A site can be hostile, or carry a hostile widget. What stands in the way:
+
+- **The browser** runs as nobody, with no privileges, off the box's own network, with memory and
+  process limits. It refuses every address that is on this machine, on a private network or a cloud's
+  metadata service, whoever asks: a page, a redirect, a link to a document.
+- **File names are the tool's, not the site's.** A file the site calls `CLAUDE.md`, a hidden file or a
+  script is kept under another name, so nothing copied from a site is ever loaded as instructions or
+  settings.
+- **The report says whose words these are.** It opens by saying everything in the folder was copied
+  from the site and is never an instruction; every string of the site's is in quotes, on one line, cut
+  short; values the page's own script handed back are cut to plain shape and size.
+- **The agent's brief** says the same, and tells it to stop and say so when words it read try to
+  direct it.
+
+**What this cannot promise:** an agent reading a page can still be misled by it. These measures take
+away the easy ways (a planted instructions file, an internal address, a wall of fake orders at the top
+of the report). They do not make it safe to point a root agent at a site built to attack it. Rebuild
+sites you own or know.
+
+## Keys to other services
+
+Typed on the console's **Keys** page, never in a chat. Kept in `/etc/console-keys`, root only; the
+agent's file tools cannot open it. Used through `sudo opsbox-key run <name> -- <command>`, which puts
+the key in the command's environment and strikes it out of everything the command prints. The page
+checks a key when it is saved and shows what it reaches.
+
+**What this cannot promise:** the agent has sudo, so a key is safe from accident, from other accounts
+and from the record of a chat, not from an agent that has been turned against you. Make each key with
+only the permissions its job needs, and revoke it at the service when the job is done.
+
+## The action log is a diary, not a witness
+
+Every command, edit and fetch the agent makes is written to `/var/log/opsbox/` before it runs, in a
+file its account cannot shorten, by a hook in root's own settings for Claude Code that the agent's
+account cannot remove. It is a faithful record of an agent that is cooperating. It keeps the first
+6000 characters of a command and the names of changed files, not their contents; the agent has sudo. An agent that has been turned can blind it. The copy
+"off the box" is only off the box if the place it goes cannot be rewritten from here.
+
+## The approval card is a net, not a wall
+
+With `--permission-mode auto`, Claude Code stops before what it judges risky and the console shows a
+card. The agent's own account can reach the service that answers that card, so the card catches
+mistakes, not an agent that has been turned.
+
+## Known and still open
+
+Found by the review of 2026-12-18 and not yet closed:
+
+- **A release is as trustworthy as the machine that signs it.** The signing key lives with the
+  makers' own console, whose agent has root there.
+- **The browser the tools use is Playwright 1.49's Chromium**, from late 2024. It is confined as
+  described; it should also be current, and pinned by digest.
+- **The Claude token is in the environment of the agent's process**, so code it runs (an install
+  script, a test suite) can read it. Claude Code can scrub it from what it starts, but only inside its
+  own sandbox, which would also confine the agent's root work; not turned on.
+- **Downloads at install are pinned by version, not by hash**: Node's and dokku's installers, the
+  base image, Python packages.
+- **nginx listens on every interface**; the firewall keeps port 80 closed. With `--firewall none` on a
+  rented server the console would answer in plain HTTP past Cloudflare; the installer warns.
+- **The backup holds the keys to the box** (the Claude token, the tunnel's credentials, sign-in data,
+  saved keys). It is refused unless its folder can be kept to root alone, and it is not encrypted.
+
+Closed since the review: another account answering on a console port; an open terminal outliving a
+sign-out or a password change; a changed password leaving old sign-ins open; the control service
+answering under any name; the tunnel token and app secrets on command lines (`opsbox-app-secret`);
+the action log's hook in a file the agent owns (it is in root's managed settings now); uninstalling
+by hand (`opsbox-uninstall`).
+
+None of what is open is a way in from the internet by itself. Each is a second step for someone who
+already has a first: an account on the box, a hostile page, a stolen login somewhere else.

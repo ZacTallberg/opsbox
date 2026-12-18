@@ -116,10 +116,8 @@ which step is next and what it is waiting for. `sudo opsbox-doctor` shows the sa
 
 ## Taking it out
 
-`sudo systemctl disable --now opsbox-firewall opsbox-login.path opsbox-storage-gate.timer opsbox-log-offbox.timer`
-first (the firewall unit keeps the two console services up while it is active, and takes them down
-with it), then `sudo systemctl disable --now opsbox-termd opsbox-api opsbox-tmux cloudflared`,
-remove `/etc/systemd/system/opsbox-*`, `/etc/cron.d/opsbox-*`, `/usr/local/bin/opsbox-*`, `ship` and
-`chatwork` there, the agent account, and `/etc/opsbox`. `sudo dokku apps:destroy <app>` removes an app
-and `/var/lib/dokku/data/storage/<app>` its data. In Cloudflare, delete the tunnel and the `*` record.
-Ask before removing anything that holds data.
+`sudo opsbox-uninstall` says what it would remove and what it would leave, and changes nothing;
+`sudo opsbox-uninstall --remove` does it, after you type the machine's name. Your other apps, their
+data, `/srv/git`, dokku and your backups are left alone. What a box cannot do for you, it lists:
+revoke the Claude token at claude.ai, delete the tunnel and the `*` record in Cloudflare, and revoke
+any key you saved on the Keys page at the service that issued it.

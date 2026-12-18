@@ -20,6 +20,8 @@ Endpoints (all JSON):
   GET  /messages            the chat on screen as clean messages (?have=<stamp> answers `same`)
   GET  /wait?since=<stamp>  answers when the chat on screen changes, or after 15 seconds
   GET  /step?conv=&id=      the whole of one step of a chat: its command and output, its change
+                            (&agent=<id> for a step of a helper it started)
+  GET  /turn?conv=&id=      what the turn that step is in changed, file by file
   GET  /reply               the assistant's latest message text (+ id), for reading aloud
   GET  /queue               messages waiting to be sent when the agent is next idle
   POST /send   {text}       type a message into the live session now (refused while it is
@@ -36,9 +38,12 @@ A site studio that publishes one site also has, switched on by CONSOLE_FEATURES 
   versions   GET /deploys /versions /undo-status, POST /undo {n} (runs CONSOLE_UNDO_CMD <n>)
   preview    GET /preview, the live homepage in a framable copy
 The operator's console has neither: it publishes no single site, so there is nothing to preview or undo.
+It has this one instead:
+  usage      /status carries how much of the sign-in's week is left, for every model and for Fable
 Other settings a console's bring-up may give: CONSOLE_NTFY_ENV (where ntfy is configured, if it is),
 CONSOLE_CHANGES_LOG (content changes to list with the commits), CONSOLE_MAX_LIVE, CONSOLE_NAMES.
 """
+import contextlib
 import datetime
 import http.server
 import hashlib
@@ -128,7 +133,8 @@ _RUN = re.compile(r"esc to interrupt|interrupt to (stop|halt)", re.I)
 # line that starts with those words, is not taken for a failed turn. (The first line of a command's
 # output sits after the same marker, so output that begins with these words still reads as an
 # error on screen; whether a turn failed is decided from the record, not from here.)
-_ERR = re.compile(r"^(?:[ \t]*⎿[ \t]*)?(?:API Error\b|You'?re out of usage credits|Claude (?:AI )?usage limit reached|Credit balance is too low|"
+_ERR = re.compile(r"^(?:[ \t]*⎿[ \t\xa0]*)?(?:API Error\b|You'?re out of usage credits|Claude (?:AI )?usage limit reached|Credit balance is too low|"
+                  r"You(?:'|’)?ve (?:reached|hit) your [^\n]{0,40}?limit|"
                   r"Invalid API key|Please run /login|OAuth token (?:has )?expired)", re.I | re.M)
 _DIALOG_HINT = re.compile(r"Esc to cancel|Enter to confirm|Tab to amend", re.I)
 _DIALOG_YES = re.compile(r"^\s*❯\s*1\.\s*Yes\b")
@@ -282,10 +288,72 @@ def _forever(loop):
     threading.Thread(target=run, daemon=True).start()
 
 
+_FAULTS = {}  # (where, chat, what) -> [when it was last written down, times it has happened since]
+_BEAT = {}    # loop -> when it last began a look (time.monotonic), for the service's own watch
+
+
+def _fault(where, s="", conv=""):
+    """Write down the fault being handled: the whole of it in the journal, and a line in
+    keeper.log, where "why did nothing happen" is read. The loops used to swallow every fault
+    without a word. One fault from one place is written once in ten minutes, with how many times
+    it came back in between: a loop that looks twice a second must not fill the disk."""
+    import sys
+    import traceback
+    kind, exc, tb = sys.exc_info()
+    last = traceback.extract_tb(tb)[-1] if tb else None
+    at = "%s:%d" % (last.name, last.lineno) if last else "?"
+    key, now = (where, conv, kind, at), time.time()
+    seen = _FAULTS.get(key)
+    if seen and now - seen[0] < 600:
+        seen[1] += 1
+        return
+    if len(_FAULTS) > 200:
+        _FAULTS.clear()
+    _FAULTS[key] = [now, 0]
+    traceback.print_exc()
+    _keeper_log(s, conv, "fault in %s (%s): %s: %s" % (where, at, kind.__name__ if kind else "fault", " ".join(str(exc).split())[:200])
+                + (f" ({seen[1]} more since it was last written down)" if seen and seen[1] else ""))
+
+
+@contextlib.contextmanager
+def _guard(where, s="", conv="", bad=None):
+    """One chat's part of a loop's look, or one piece of work in it. A fault in it is written down
+    and the look goes on to the next chat: it used to end the look for every chat after it. `bad`
+    is a list that is given the fault's place, for a look that must know it was not whole."""
+    try:
+        yield
+    except Exception:  # noqa: BLE001
+        _fault(where, s, conv)
+        if bad is not None:
+            bad.append(conv or where)
+
+
+def _each(where, s, bad=None):
+    """This admin's chats, for a loop to look at one by one; none when they cannot be listed
+    (tmux did not answer), which is written down like any other fault."""
+    with _guard(where, s, "", bad):
+        return _windows(s)
+    return []
+
+
 # --- one studio session per admin -----------------------------------------
 # Every request names its admin in X-Console-User, set by nginx from Django's auth answer (a value
 # sent by the browser is overwritten). Each admin has a tmux session `u-<name>` with its own
 # conversation, queue and markers; nothing one admin does reaches another admin's session.
+# A web page cannot send this service a request under the box's own name: but a page whose own
+# name is made to resolve to this machine can reach a loopback port under THAT name. Where
+# CONSOLE_HOSTS is set (the names nginx hands requests on under), any other name is refused.
+_HOSTS = {h.strip().lower() for h in os.environ.get("CONSOLE_HOSTS", "").split(",") if h.strip()}
+
+
+def _host_ok(headers):
+    if not _HOSTS:
+        return True
+    host = (headers.get("Host") or "").strip().lower()
+    name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    return name in _HOSTS or name in ("127.0.0.1", "localhost")
+
+
 def _user_session(headers):
     key = (headers.get("X-Console-User") or "").strip()
     return "u-" + key if USER_RE.match(key) else None
@@ -833,7 +901,9 @@ def _read(target, pane):
         span, _, conv = _writing(target)
         if span >= MOVING_FOR and _open_tail(conv):
             out.update(activity="working", by="writes")
-            if span >= MISREAD_FOR:
+            # An input box with helpers listed under it is read rightly: the turn ended to wait for
+            # them, and the writes are their own lines counting up. Not a screen to learn from.
+            if span >= MISREAD_FOR and not (out["helpers"].get("agents") or out["helpers"].get("shells")):
                 _note_misread(conv, pane)
     elif out["activity"] == "working":
         still, conv, stamp = _still(target)
@@ -896,7 +966,7 @@ def _title_and_preview(path):
                             first = part.get("text", ""); break
 
     def clean(s):
-        s = " ".join((s or "").split())
+        s = " ".join(_said(s, 80).split())
         if not s or s.startswith(("<", "/", "Caveat:")):
             return ""
         return s[:80]
@@ -987,9 +1057,9 @@ def _title(conv):
 def _name_it(d):
     """Ask the model for a name (None when it cannot be had). Runs outside any project folder with
     no tools, no settings and nothing saved, so it is a plain question and answer."""
-    words = "First request:\n" + d["first"][:700]
+    words = "First request:\n" + _said(d["first"])[:700]
     if d["ask"] and d["ask"] != d["first"]:
-        words += "\n\nLatest request:\n" + d["ask"][:500]
+        words += "\n\nLatest request:\n" + _said(d["ask"])[:500]
     if d["answer"]:
         words += "\n\nLatest answer begins:\n" + d["answer"][:500]
     where = os.path.join(LIVE_DIR, "naming")
@@ -1101,7 +1171,8 @@ def conversations(s):
             "id": sid,
             "title": _title(sid) or title,
             "unfinished": unfinished,
-            "preview": (act["doing"] if act and act["activity"] == "working" and act["doing"] else preview)[:120],
+            # A chat at work is said by the step it is on, in the chat's own words, not by its screen.
+            "preview": ((_live_step(sid, last=True) or preview) if act and act["activity"] == "working" else preview)[:120],
             "activity": act["activity"] if act else "idle",
             "helpers": _agents(act) if act else 0,
             "stuck": act.get("still", 0) if act else 0,
@@ -1305,13 +1376,16 @@ def _ntfy_cfg():
 def _notify_owner(title, message, priority="default", tags=""):
     """Say it on the ntfy channel named in CONSOLE_NTFY_ENV: NTFY_URL with NTFY_TOPIC, or NTFY_URL
     alone when it is the topic's whole address. With CONSOLE_NTFY_MIN=high only what needs the
-    owner goes there; the rest is for Web Push."""
+    owner goes there; the rest is for Web Push. Returns how it went, for the line kept of every
+    notification: "off" (no channel), "skipped" (not for this channel), "ok", or "failed: why"."""
     c = _ntfy_cfg()
     url = c.get("NTFY_URL", "").strip("'\"").rstrip("/")
     topic = c.get("NTFY_TOPIC", "").strip("'\"")
     token = c.get("NTFY_TOKEN", "").strip("'\"")
-    if not url or (NTFY_MIN == "high" and priority not in ("high", "urgent")):
-        return
+    if not url:
+        return "off"
+    if NTFY_MIN == "high" and priority not in ("high", "urgent"):
+        return "skipped"
     try:
         import urllib.request
         req = urllib.request.Request(
@@ -1320,8 +1394,9 @@ def _notify_owner(title, message, priority="default", tags=""):
         if token:
             req.add_header("Authorization", "Bearer " + token)
         urllib.request.urlopen(req, timeout=8)
-    except Exception:  # noqa: BLE001
-        pass
+        return "ok"
+    except Exception as exc:  # noqa: BLE001
+        return "failed: " + (str(exc) or type(exc).__name__).replace(url, "(the channel)")[:120]
 
 
 # Web Push (webpush.py): the admin turns it on in the menu and their browser hands the page a
@@ -1383,7 +1458,7 @@ def push_subscribe(s, sub, quiet=False):
     if quiet:
         return {"ok": True}
     sent = _push_send(sub, {"title": "Notifications are on", "body": "You will hear when a chat finishes, needs you or stops.",
-                            "tag": "hello", "url": CONSOLE_URL})
+                            "tag": "hello", "url": CONSOLE_URL, "kind": "info", "at": int(time.time())})
     return {"ok": True, "sent": sent}
 
 
@@ -1412,27 +1487,194 @@ def _saw(s, conv=""):
     _SEEN[s] = _SEEN[(s, conv or _live_key(s))] = now
 
 
-def notify(s, title, message, conv="", urgency="normal", priority="default", tags="", relay=True):
+# What kind of news a notification is, for the icon the browser shows it with: told from the tag
+# the same word goes to ntfy under.
+_NOTE_KINDS = (("white_check_mark", "done"), ("raising_hand", "ask"), ("warning", "warn"))
+
+
+def _blurb(text, n=170):
+    """The start of an answer as a notification can show it: no markdown marks, no code, cut where
+    a sentence ends when one ends in reach, at a word otherwise, and said to be cut."""
+    text = re.sub(r"```.*?(?:```|$)", " ", text or "", flags=re.S)
+    text = re.sub(r"\[([^\]\n]{1,200})\]\([^)\s]{1,500}\)", r"\1", text)
+    text = re.sub(r"^[ \t]{0,8}(?:[#>]+|[-*+])[ \t]+", "", text, flags=re.M)
+    text = " ".join(re.sub(r"[*`|]+", "", text).split())
+    if len(text) <= n:
+        return text
+    cut = text[:n]
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    if end >= n * 0.45:
+        return cut[:end + 1]
+    return cut[:cut.rfind(" ")].rstrip(",;:") + "…" if " " in cut else cut[:n - 1] + "…"
+
+
+# A finished chat's notification is written for the lock screen it is read on, not cut from the
+# answer: one small request, the way a chat is named, for what is now true and what, if anything,
+# the answer needs from the reader (ADR 0030, amendment). It is asked off the notifier's own loop,
+# one at a time, and when it cannot be had the start of the answer is sent as before.
+_NOTE_ASK = ("You write what a phone notification says when a piece of work has finished, for the person who asked for it. "
+             "They read it on a lock screen to decide whether to open the chat.\n\n"
+             "Reply with exactly two lines and nothing else:\n"
+             "Outcome: what is now true, or what was found. Lead with the result, not with what was done to get it.\n"
+             "Needs: what the answer needs from them (a decision, an approval, a step only they can take), or the single word none. "
+             "Something merely worth knowing is not a need.\n\n"
+             "Each at most 100 characters. Plain words, the way you would tell them in passing. No markdown, no quotes, no emoji, "
+             "no commit ids or build numbers, no \"I\".")
+_NOTE_LOCK = threading.Lock()
+
+
+def _note_parse(text):
+    """(outcome, what it needs) from the model's two lines, the second "" when it needs nothing;
+    None when the reply is not in that form."""
+    got = {}
+    for line in (text or "").splitlines():
+        m = re.match(r"\s{0,4}(outcome|needs)\s{0,2}:\s{0,4}(.{0,400})$", line, re.I)
+        if m and m.group(1).lower() not in got:
+            got[m.group(1).lower()] = " ".join(m.group(2).strip(" \"'`*").split())
+    outcome, needs = got.get("outcome", ""), got.get("needs", "")
+    if needs.lower().strip(" .") in ("none", "nothing", "no", "n/a"):
+        needs = ""
+    if not outcome or len(outcome) > 180 or len(needs) > 180:
+        return None
+    return outcome, needs
+
+
+def _note_words(asked, said):
+    """Ask the model what a finished chat's notification should say: (outcome, needs) or None."""
+    words = "They asked:\n" + (asked or "")[:700] + "\n\nThe answer they were given:\n" + (said if len(said) <= 3600 else said[:2600] + "\n[...]\n" + said[-900:])
+    where = os.path.join(LIVE_DIR, "naming")
+    os.makedirs(where, exist_ok=True)
+    with _NOTE_LOCK:
+        try:
+            r = subprocess.run(
+                [os.environ.get("CLAUDE_BIN", "claude"), "-p", words, "--system-prompt", _NOTE_ASK,
+                 "--model", os.environ.get("CC_MODEL", "claude-fable-5-2"), "--effort", "low", "--tools", "",
+                 "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"],
+                cwd=where, capture_output=True, text=True, timeout=40, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return _note_parse(r.stdout) if r.returncode == 0 else None
+
+
+def _spell(sec):
+    sec = max(0, int(sec))
+    return "%ds" % sec if sec < 60 else "%d min" % round(sec / 60) if sec < 3600 else "%dh %dm" % (sec // 3600, sec % 3600 // 60)
+
+
+def _turn_facts(out):
+    """(what was asked, what was answered, "12 min · 34 steps") for the last finished turn of a
+    record's messages; ("", "", "") when it has none."""
+    i = next((n for n in range(len(out) - 1, -1, -1) if out[n].get("end")), -1)
+    if i < 0:
+        return "", "", ""
+    a = _turn_start(out, i)
+    asked = out[a].get("text", "") if out[a].get("role") == "user" else ""
+    said = " ".join(b["text"] for b in out[i]["blocks"] if b["kind"] == "text")
+    steps = sum(1 for m in out[a:i + 1] for b in m.get("blocks", ()) if b["kind"] == "tool")
+    took = (out[i].get("at") or 0) - (out[a].get("at") or 0) if asked else 0
+    facts = [_spell(took)] if took >= 20 else []
+    if steps:
+        facts.append("%d step%s" % (steps, "" if steps == 1 else "s"))
+    return asked, said, " · ".join(facts)
+
+
+def _say_done(s, conv, asked, said, facts, fallback, priority, tags, left=None):
+    """Tell the admin a chat's turn is over, in words written for the notification. When the answer
+    needs something from them it says so first, under a title and an icon that say so too. `left`
+    is what the chat still has running (helpers, commands): its turn is over but it is not done, it
+    will carry on by itself when they report, and that is said quietly instead of "Done"."""
+    got = _note_words(asked, said) if said else None
+    if _watching(s, conv):
+        return  # they opened it while the words were being written
+    name = _chat_name(conv)
+    agents, shells = (left or {}).get("agents", 0), (left or {}).get("shells", 0)
+    running = " and ".join(x for x in ("%d helper%s" % (agents, "" if agents == 1 else "s") if agents else "",
+                                       "%d command%s" % (shells, "" if shells == 1 else "s") if shells else "") if x)
+    if got and got[1]:
+        notify(s, f"Asks you: {name}", "\n".join(x for x in (got[1], got[0], facts) if x), conv, "normal", priority, "raising_hand")
+    elif running:
+        notify(s, f"Still going: {name}", "\n".join(x for x in (got[0] if got else _blurb(said) or fallback, running + " still running" + (" · " + facts if facts else "")) if x),
+               conv, "low", "low", "", quiet=True)
+    else:
+        notify(s, f"Done: {name}", "\n".join(x for x in (got[0] if got else _blurb(said) or fallback, facts) if x), conv, "normal", priority, tags)
+
+
+def notify(s, title, message, conv="", urgency="normal", priority="default", tags="", relay=True, quiet=False):
     """Tell the admin something happened in a chat: on their phone or browser by Web Push, and by
     ntfy where that is set up (`relay` is off for word that already went there by its own road).
-    `conv` lets a tap on the notification open that chat."""
-    if relay:
-        _notify_owner(title, message, priority, tags)
-    if not webpush:
-        return
-    gone = []
-    for sub in _subs(s):
+    `conv` lets a tap on the notification open that chat. `quiet` is word that should be there to
+    read and not make the phone sound."""
+    kind = next((k for tag, k in _NOTE_KINDS if tag in (tags or "")), "info")
+    payload = {"title": title, "body": message, "tag": conv or "console", "chat": conv, "url": CONSOLE_URL,
+               "kind": kind, "at": int(time.time()), **({"quiet": True} if quiet else {})}
+    said = _notify_owner(title, message, priority, tags) if relay else "off"
+    reached, failed = _push_all(s, _subs(s) if webpush else [], payload, urgency)
+    _noted(s, title, message, kind, conv, reached, said, len(failed))
+    if said.startswith("failed") or failed:
+        threading.Thread(target=_notify_again, args=(s, title, message, conv, kind, priority, tags, urgency, payload,
+                                                     said.startswith("failed"), failed), daemon=True).start()
+
+
+def _push_all(s, subs, payload, urgency):
+    """Send one notification to these browsers: (how many it reached, the ones a send failed for).
+    A browser that has gone is forgotten."""
+    gone, reached, failed = [], 0, []
+    for sub in subs:
         try:
-            sent = _push_send(sub, {"title": title, "body": message, "tag": conv or "console", "chat": conv, "url": CONSOLE_URL}, urgency)
+            sent = _push_send(sub, payload, urgency)
         except Exception:  # noqa: BLE001  (a keys file that cannot be read: said in the journal, the look goes on)
             import traceback
             traceback.print_exc()
-            return
+            failed.append(sub)
+            break
+        reached += sent == "ok"
         if sent == "gone":
             gone.append(sub["endpoint"])
+        elif sent != "ok":
+            failed.append(sub)
     if gone:
         with _PUSH_LOCK:
             _subs_save(s, [x for x in _subs(s) if x["endpoint"] not in gone])
+    return reached, failed
+
+
+NOTIFY_RETRY = 20  # seconds before a notification that did not go out is sent once more
+
+
+def _notify_again(s, title, message, conv, kind, priority, tags, urgency, payload, ntfy, subs):
+    """A send that failed is tried once more, a little later and apart from the loop that said it
+    (a push service that answered 500, the droplet's ntfy away for a moment): until 2026-12-18 a
+    failure was swallowed and the word was simply never said. How the second try went is a line
+    of its own in the record of what was told."""
+    time.sleep(NOTIFY_RETRY)
+    said = _notify_owner(title, message, priority, tags) if ntfy else "off"
+    reached, failed = _push_all(s, subs, payload, urgency)
+    _noted(s, title, message, kind, conv, reached, said, len(failed), again=True)
+
+
+NOTIFIED = os.path.join(LIVE_DIR, "notified.log")
+
+
+def _noted(s, title, message, kind, conv, reached, ntfy="off", push_failed=0, again=False):
+    """Keep what the admin was told, a line each: when "the notification said something odd" is
+    asked about later, this is where it is read. The newest few hundred are kept. Each line says
+    how the sending went: the browsers it reached and the ones it failed for, and the ntfy channel's
+    answer ("ok", "off", "skipped" for word that is not for that channel, or "failed: why"). A
+    line with "again" is the second try of the one before it."""
+    try:
+        if os.path.exists(NOTIFIED) and os.path.getsize(NOTIFIED) > 300000:
+            with open(NOTIFIED, encoding="utf-8") as f:
+                kept = f.readlines()[-300:]
+            with open(NOTIFIED + ".tmp", "w", encoding="utf-8") as f:
+                f.writelines(kept)
+            os.replace(NOTIFIED + ".tmp", NOTIFIED)
+        fd = os.open(NOTIFIED, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "to": s, "kind": kind, "title": title, "body": message,
+                                "chat": conv, "browsers": reached, "push_failed": push_failed, "ntfy": ntfy,
+                                **({"again": True} if again else {})}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _chat_name(conv):
@@ -1565,6 +1807,51 @@ def _clean_user(text):
     if "<command-name>" in text or "<local-command" in text or "tool_use_id" in text:
         return ""
     return text
+
+
+_MARK = "[attached: "
+
+
+def _said(text, room=0):
+    """A message as its words. A file attached to it travels at its end, each on a line of its own,
+    `[attached: <path>]`, which is what the agent reads (ADR 0036). In a chat's name and in the
+    line under it the file is named, not spelled out. Claude Code's own copy of the last message
+    has its lines run together and is cut at 200 characters, so the end of the text is what is
+    read, not its lines, and a marker the cut fell inside still counts. `room` is how long the
+    answer may be: the words give way, the file's name stays."""
+    text = text or ""
+
+    def markers(rest):
+        found = []
+        while rest.endswith("]"):
+            at = rest.rfind(_MARK)
+            inner = rest[at + len(_MARK):-1] if at >= 0 else ""
+            name = inner.rsplit("/", 1)[-1]
+            if at < 0 or not name or "]" in inner or "\n" in inner or (at > 0 and not rest[at - 1].isspace()):
+                break
+            found.insert(0, name)
+            rest = rest[:at].rstrip()
+        return rest, found
+
+    rest, more = text.rstrip(), 0
+    if rest.endswith("\u2026"):
+        body = rest[:-1].rstrip()
+        at = body.rfind("[")
+        part = body[at:] if at >= 0 else ""
+        if part and "]" not in part and "\n" not in part and (part.startswith(_MARK) or _MARK.startswith(part)) \
+                and (at == 0 or body[at - 1].isspace()):
+            rest, more = body[:at].rstrip(), 1  # the cut fell inside a marker: a file whose name cannot be read
+        elif markers(body)[1]:
+            rest = body  # or between two
+    rest, names = markers(rest)
+    names += [""] * more
+    if not names:
+        return text
+    words = " ".join(rest.split()) if room else rest
+    files = "%d files" % len(names) if len(names) > 1 else re.sub(r"^\d{8}-\d{6}-", "", names[0]) or "a file"
+    if room and words and len(words) + len(files) + 3 > room:
+        words = words[:max(8, room - len(files) - 4)].rstrip() + "\u2026"
+    return words + " \u00b7 " + files if words else files
 
 
 def _typed(o):
@@ -1780,6 +2067,22 @@ def _changes(name, inp, tur, pending=False):
     return out
 
 
+_STALE_HINT = re.compile(r"modified \d+ files? you've previously read: (.{1,4000}?)\. Call Read")
+
+
+def _touched(tur):
+    """Files a command changed with nothing recorded of how: Claude Code says only that files it had
+    read are not as it read them, naming the first few. (the names, how many more it did not name)."""
+    hint = tur.get("staleReadFileStateHint") if isinstance(tur, dict) else None
+    m = _STALE_HINT.search(hint) if isinstance(hint, str) else None
+    if not m:
+        return [], 0
+    names, more = m.group(1), re.search(r",? and (\d{1,6}) more$", m.group(1))
+    if more:
+        names = names[:more.start()]
+    return [x.strip() for x in names.split(", ") if x.strip()][:40], int(more.group(1)) if more else 0
+
+
 def _from_home(path):
     home = os.path.expanduser("~")
     path = str(path or "")
@@ -1795,6 +2098,89 @@ def _step_result(card, part, tur):
     add, cut = sum(ch["add"] for ch in done), sum(ch["del"] for ch in done)
     if add or cut:
         card["add"], card["del"] = add, cut
+    if isinstance(tur, dict) and tur.get("backgroundTaskId"):
+        card["bg"] = True
+    names, unnamed = _touched(tur)
+    if names or unnamed:
+        card["files"] = len(names) + unnamed
+
+
+# A helper agent's own steps are in a record of its own, beside the chat's: <chat>/subagents/
+# agent-<id>.jsonl, with a note (agent-<id>.meta.json) that names the step of the chat that started it.
+_HELPER_NOTES = {}
+
+
+def _helper_notes(conv):
+    """{step id: (helper id, finished)} for the helpers a chat started, from the notes Claude Code
+    keeps beside their records. A note is replaced when its helper finishes, however it ended."""
+    d = os.path.join(_PROJ, conv, "subagents")
+    try:
+        seen = os.stat(d).st_mtime_ns
+    except OSError:
+        return {}
+    # Read again when the folder has changed, and in any case after a few seconds: a folder's time
+    # moves in steps of a few milliseconds, and a note replaced inside one step would be missed.
+    hit = _HELPER_NOTES.get(d)
+    if not hit or hit[0] != seen or time.time() - hit[2] > 3:
+        found = {}
+        for name in os.listdir(d):
+            if name.startswith("agent-") and name.endswith(".meta.json"):
+                try:
+                    with open(os.path.join(d, name), encoding="utf-8") as f:
+                        note = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if isinstance(note, dict) and isinstance(note.get("toolUseId"), str):
+                    found[note["toolUseId"]] = (name[len("agent-"):-len(".meta.json")], note.get("finished") is True)
+        while len(_HELPER_NOTES) >= 24:
+            _HELPER_NOTES.pop(next(iter(_HELPER_NOTES)))
+        hit = _HELPER_NOTES[d] = (seen, found, time.time())
+    return hit[1]
+
+
+def _helper_of(conv, sid):
+    """The id of the helper a step started, "" when it started none (or its record is gone)."""
+    return _helper_notes(conv).get(sid, ("", False))[0]
+
+
+def _helper_done(conv, agent):
+    """Whether a helper has finished, by its note: True, False, or None when no note says."""
+    return next((done for who, done in _helper_notes(conv).values() if who == agent), None)
+
+
+def _helper_path(conv, agent):
+    """A helper's own record, "" when there is none by that id for this chat."""
+    if not re.fullmatch(r"[0-9A-Za-z_-]{4,64}", agent or "") or not _transcript(conv):
+        return ""
+    path = os.path.join(_PROJ, conv, "subagents", "agent-" + agent + ".jsonl")
+    return path if os.path.isfile(path) else ""
+
+
+def _helper_work(conv, sid, given="", answered=True):
+    """What the helper a step started has done, from its own record: (its id, its steps as the chat
+    words steps, its last finished answer, whether it is still at it). Still at it is what its note
+    says, not how its record ends: a helper that died leaves a record that stops mid-step. With no
+    note, it is at work for as long as its step in the chat has no result (`answered`)."""
+    agent = _helper_of(conv, sid) or (given if isinstance(given, str) else "")
+    path = _helper_path(conv, agent)
+    if not agent or not (path or sid in _helper_notes(conv)):
+        return "", [], "", False
+    done = _helper_done(conv, agent)
+    rows, said = [], ""
+    if path:
+        with _READ_LOCK:
+            r = _reader(path)
+            out = r["out"] if r else []
+            rows = [dict(b) for m in out for b in m.get("blocks", ()) if b["kind"] == "tool"]
+            said = next((" ".join(b["text"] for b in m["blocks"] if b["kind"] == "text") for m in reversed(out) if m.get("end")), "")
+    return agent, rows, said, (not done) if done is not None else not answered
+
+
+def _chat_record(s, conv):
+    """The record of a chat this admin may read, "" otherwise."""
+    path = _transcript(conv)
+    owner = _owner(conv) if path else ""
+    return path if path and os.path.exists(path) and not (owner.startswith("u-") and owner != s) else ""
 
 
 def _row_at(path, off):
@@ -1812,15 +2198,19 @@ def _row_part(row, kind, key, sid):
     return next((p for p in c or [] if isinstance(p, dict) and p.get("type") == kind and p.get(key) == sid), None)
 
 
-def step(s, conv, sid):
+def step(s, conv, sid, agent=""):
     """The whole of one step of a chat, for the page to show: {label, tool, state, at, took, facts,
-    parts}. A part is {t: "code" | "out" | "md", label, text, cut} or {t: "diff", file, add, del,
-    hunks, cut}; `cut` is how much was left off the end of something long."""
+    parts}. A part is {t: "code" | "out" | "md", label, text, cut}, {t: "diff", file, add, del,
+    hunks, cut}, {t: "img", src} or {t: "steps", agent, rows} (what a helper did, each row a step
+    of its own that `agent` opens); `cut` is how much was left off the end of something long."""
     conv = conv or _live_key(s)
-    path = _transcript(conv)
-    owner = _owner(conv) if path else ""
-    if not path or not os.path.exists(path) or (owner.startswith("u-") and owner != s):
+    path = _chat_record(s, conv)
+    if not path:
         return {"ok": False, "error": "no such conversation"}
+    if agent:
+        path = _helper_path(conv, agent)
+        if not path:
+            return {"ok": False, "error": "no such step"}
     with _READ_LOCK:
         r = _reader(path)
         w = dict((r["steps"].get(sid) if r else None) or {})
@@ -1850,6 +2240,7 @@ def step(s, conv, sid):
             facts.append([label, _one_line(str(value), 300)])
 
     changes = _changes(name, inp, tur, pending=part is None)
+    live = False
     if name == "Bash":
         text("code", "Command", str(inp.get("command", "") or ""))
         out, err = _ANSI.sub("", str(t.get("stdout") or "")), _ANSI.sub("", str(t.get("stderr") or ""))
@@ -1873,7 +2264,8 @@ def step(s, conv, sid):
             n, first, total = f.get("numLines") or 0, f.get("startLine") or 1, f.get("totalLines") or 0
             if n and total and n < total:
                 fact("Lines", "%d to %d of %d" % (first, first + n - 1, total))
-            text("code", "What it read", f["content"])
+            text("code", "What it read", f["content"], file=_from_home(inp.get("file_path")),
+                 **({"from": first} if isinstance(first, int) and not isinstance(first, bool) else {}))
         elif isinstance(f.get("base64"), str) and str(f.get("type", "")).startswith("image/"):
             d = f.get("dimensions") if isinstance(f.get("dimensions"), dict) else {}
             fact("", "A picture" + (", %s by %s" % (d["originalWidth"], d["originalHeight"]) if d.get("originalWidth") else ""))
@@ -1889,7 +2281,18 @@ def step(s, conv, sid):
     elif name in ("Agent", "Task", "SendMessage"):
         fact("Helper", inp.get("subagent_type") or inp.get("to") or inp.get("recipient"))
         text("md", "Asked", str(inp.get("prompt") or inp.get("message") or inp.get("content") or ""))
-        text("md", "Came back", shown, bad=failed)
+        # A helper sent off on its own answers "started" at once; what it found is in its own record.
+        who, rows, said, going = _helper_work(conv, sid, t.get("agentId"), part is not None) if name != "SendMessage" else ("", [], "", False)
+        if rows:
+            parts.append({"t": "steps", "label": "What it did", "agent": who, "rows": rows[-300:],
+                          "more": max(0, len(rows) - 300), "going": going})
+        if going:
+            fact("", "Still at work" + (": %d steps so far" % len(rows) if rows else ""))
+        elif who and rows and not rows[-1].get("done"):
+            fact("", "It stopped before it finished")
+        # Its own last answer; failing that what the chat was told, unless that is only "started".
+        text("md", "Came back", said or (shown if failed or not (t.get("isAsync") or going) else ""), bad=failed)
+        live = going
     elif name in ("WebFetch", "WebSearch"):
         fact("Page", inp.get("url"))
         fact("Searched for", inp.get("query"))
@@ -1900,36 +2303,124 @@ def step(s, conv, sid):
             text("code", "Asked for", inp)
         text("out", "What came back", shown, bad=failed)
     for ch in changes:
-        room, kept = _DIFF_CUT, []
-        for h in ch["hunks"]:
-            if room > 0:
-                kept.append({"a": h["a"], "b": h["b"], "lines": [x[:2000] for x in h["lines"][:room]]})
-            room -= len(h["lines"])
-        parts.append({"t": "diff", "file": ch["file"], "new": ch["new"], "add": ch["add"], "del": ch["del"],
-                      "hunks": kept, "cut": max(0, -room)})
+        kept, cut = _fit(ch["hunks"], _DIFF_CUT)
+        parts.append({"t": "diff", "file": ch["file"], "new": ch["new"], "add": ch["add"], "del": ch["del"], "hunks": kept, "cut": cut})
+    names, unnamed = _touched(tur)
+    for f in names:
+        fact("Also changed", f + " (no line-by-line record of it)")
+    if unnamed:
+        fact("Also changed", "%d more %s, not named in the record" % (unnamed, "file" if unnamed == 1 else "files"))
     more = t["bashEditDiff"].get("moreFiles") if isinstance(t.get("bashEditDiff"), dict) else 0
     if isinstance(more, int) and more > 0:
         fact("", "%d more changed %s not shown" % (more, "file" if more == 1 else "files"))
     at, end = _at(use), _at(res) if part else 0
-    return {"ok": True, "id": sid, "conv": conv, "label": card.get("label") or _tool_card(p)["label"],
+    if name == "Bash" and parts and parts[0]["t"] == "code":
+        parts[0]["lang"] = "sh"
+    # `going`: the answer will change by itself. A helper still at work, or a step of such a helper with no result yet.
+    live = live or bool(agent and part is None and _helper_done(conv, agent) is False)
+    return {"ok": True, "id": sid, "conv": conv, "agent": agent, "going": live, "label": card.get("label") or _tool_card(p)["label"],
             "tool": card.get("tool") or _tool_card(p)["tool"], "state": "failed" if failed else "done" if part else "open",
             "at": at, "took": max(0, end - at) if at and end else None, "facts": facts, "parts": parts}
 
 
-def _live_step(conv):
+def _fit(hunks, room):
+    """As many lines of a change as there is room for: (the hunks kept, the lines left off)."""
+    kept = []
+    for h in hunks:
+        if room > 0:
+            kept.append({"a": h["a"], "b": h["b"], "lines": [x[:2000] for x in h["lines"][:room]]})
+        room -= len(h["lines"])
+    return kept, max(0, -room)
+
+
+_TURN_CUT = 6000  # lines of change one turn's account sends
+
+
+def turn(s, conv, sid):
+    """What the turn a step belongs to changed, file by file: every change Claude Code recorded in
+    it, by the agent and by the helpers it started, each under the step that made it. A file a
+    command changed with no record of how is named without lines (`blind`)."""
+    conv = conv or _live_key(s)
+    path = _chat_record(s, conv)
+    if not path:
+        return {"ok": False, "error": "no such conversation"}
+    with _READ_LOCK:
+        r = _reader(path)
+        out = r["out"] if r else []
+        i = next((n for n in range(len(out) - 1, -1, -1) if any(b.get("id") == sid for b in out[n].get("blocks", ()))), -1)
+        if i < 0:
+            return {"ok": False, "error": "no such step"}
+        a = _turn_start(out, i)
+        z = next((n for n in range(i + 1, len(out)) if out[n].get("role") == "user" and not out[n].get("midturn")), len(out))
+        cards = [dict(b) for m in out[a:z] for b in m.get("blocks", ()) if b.get("kind") == "tool" and b.get("id")]
+        where = {c["id"]: r["steps"][c["id"]]["res"] for c in cards if c["id"] in r["steps"]}
+        asked = out[a].get("text", "") if out[a].get("role") == "user" else ""
+        at0, at1 = out[a].get("at") or 0, out[z - 1].get("at") or 0
+    files, room, count, unnamed = {}, [_TURN_CUT], [len(cards)], [0]
+
+    def whole(name, folder):
+        # A command names a file from the folder it ran in. It is the same file as one an edit named
+        # in full only when it is there, in that folder, by that name.
+        full = os.path.normpath(os.path.join(folder, name)) if isinstance(folder, str) and folder.startswith("/") and not name.startswith("/") else name
+        return _from_home(full) if os.path.isfile(full) else name
+
+    def entry(name):
+        return files.setdefault(name, {"file": name, "new": False, "add": 0, "del": 0, "parts": [], "by": []})
+
+    def take(record, agent, cards, where, depth):
+        for c in cards:
+            if (c.get("add") or c.get("del") or c.get("files")) and where.get(c["id"]) is not None:
+                row = _row_at(record, where[c["id"]])
+                tur = row.get("toolUseResult")
+                for ch in _changes("", {}, tur):
+                    e = entry(ch["file"])
+                    kept, cut = _fit(ch["hunks"], room[0])
+                    room[0] = max(0, room[0] - sum(len(h["lines"]) for h in ch["hunks"]))
+                    e["new"], e["add"], e["del"] = e["new"] or ch["new"], e["add"] + ch["add"], e["del"] + ch["del"]
+                    e["parts"].append({"id": c["id"], "agent": agent, "label": c["label"], "hunks": kept, "cut": cut})
+                names, more = _touched(tur)
+                unnamed[0] += more
+                for name in names:
+                    e = entry(whole(name, row.get("cwd")))
+                    if c["label"] not in e["by"]:
+                        e["by"].append(c["label"])
+            if c.get("tool") == "agent" and depth < 3:
+                who = _helper_of(conv, c["id"])
+                sub = _helper_path(conv, who)
+                if sub:
+                    with _READ_LOCK:
+                        hr = _reader(sub)
+                        theirs = [dict(b) for m in (hr["out"] if hr else []) for b in m.get("blocks", ()) if b["kind"] == "tool" and b.get("id")]
+                        there = {x["id"]: hr["steps"][x["id"]]["res"] for x in theirs if x["id"] in hr["steps"]}
+                    count[0] += len(theirs)
+                    take(sub, who, theirs, there, depth + 1)
+
+    take(path, "", cards, where, 0)
+    listed = sorted(files.values(), key=lambda e: (not e["parts"], e["file"]))
+    for e in listed:
+        e["blind"] = not e["parts"]
+    return {"ok": True, "conv": conv, "asked": _one_line(asked, 200), "steps": count[0], "at": at1,
+            "took": max(0, at1 - at0) if at0 and at1 else None, "files": listed, "unnamed": unnamed[0],
+            "add": sum(e["add"] for e in listed), "del": sum(e["del"] for e in listed)}
+
+
+def _live_step(conv, last=False):
     """The step a working chat is on, in the words the chat shows it in: the newest step since the
     last request that has no result yet (with a helper and a command started together, the one
-    still going). "" between steps and while the agent writes."""
+    still going). "" between steps and while the agent writes; with `last`, the step it has just
+    finished then, for a list that should say more than "working". "" once its answer has ended."""
     path = _transcript(conv)
     with _READ_LOCK:
         r = _reader(path) if path else None
+        newest = ""
         for m in reversed(r["out"][-40:] if r else []):
-            if m["role"] != "assistant":
+            if m["role"] != "assistant" or m.get("end"):
                 break
             for b in reversed(m["blocks"]):
                 if b["kind"] == "tool" and not b.get("done"):
                     return b["label"]
-    return ""
+                newest = newest or (b["label"] if b["kind"] == "tool" else "")
+    return newest if last else ""
 
 
 def messages(s, limit=160):
@@ -1966,6 +2457,9 @@ def _feed(st, o):
                 if step:
                     step["res"] = st["off"]
                     _step_result(step["card"], p, o.get("toolUseResult"))
+                    took = (_at(o) - step["at"]) if step.get("at") and _at(o) else 0
+                    if took >= 3:
+                        step["card"]["took"] = took
             return
         if not _typed(o):
             return
@@ -1992,12 +2486,13 @@ def _feed(st, o):
                 card["kind"] = "tool"
                 blocks.append(card)
                 if card.get("id"):
-                    st["steps"][card["id"]] = {"use": st["off"], "res": None, "card": card}
+                    st["steps"][card["id"]] = {"use": st["off"], "res": None, "card": card, "at": _at(o)}
         # An answer is finished when the model ended its turn; a row that stops for a tool is
         # mid-work. A record that ends mid-work with the agent idle was cut off.
         # A request that died on an API error has an error row for an answer: still unfinished.
         ended = m.get("stop_reason") not in (None, "tool_use", "pause_turn") and not failed
         tail["failed"] = failed
+        tail["err"] = str(o.get("error") or "") if failed else ""  # the CLI's own kind for it: "rate_limit" when the account's limit refused it
         tail["why"] = " ".join(b["text"] for b in blocks if b["kind"] == "text")[:200] if failed else ""
         if blocks:
             out.append({"role": "assistant", "blocks": blocks, "at": _at(o), **({"end": True} if ended else {})})
@@ -2264,14 +2759,16 @@ def notifier_loop():
     the admin is in another one is announced by its title."""
     states = {}
     while True:
+        _BEAT["notifier"] = time.monotonic()
         for s in _admin_sessions():
-            try:
-                for w in _windows(s):
+            for w in _each("the notifier", s):
+                with _guard("the notifier", s, w["conv"]):
                     st = states.setdefault((s, w["wid"], w["conv"]), {"saw_working": False, "notified": False, "idle_streak": 0})
                     if len(states) > 200:
                         states.clear()
                     pane = _pane(w["wid"])
-                    act = _read(w["wid"], pane).get("activity", "offline")
+                    la = _read(w["wid"], pane)
+                    act = la.get("activity", "offline")
                     st, note = notifier_step(st, act, _ask_key(pane) if act == "needs-you" else "")
                     said_no = ask_step(s, w, act, pane)
                     if said_no:
@@ -2287,20 +2784,20 @@ def notifier_loop():
                                 r = _reader(_transcript(w["conv"]))
                                 if r and r["tail"]["open"]:
                                     continue  # idle but not finished: the keeper speaks for this one
-                                last = next((m for m in reversed(r["out"]) if m.get("end")), None) if r else None
-                            said = " ".join(b["text"] for b in last["blocks"] if b["kind"] == "text") if last else ""
-                            message = " ".join(said.replace("*", "").replace("`", "").split())[:160] or message
+                                asked, said, facts = _turn_facts(r["out"]) if r else ("", "", "")
+                            if not _watching(s, w["conv"]):
+                                threading.Thread(target=_say_done, args=(s, w["conv"], asked, said, facts, message, priority, tags, la.get("helpers")), daemon=True).start()
+                            continue
                         if _watching(s, w["conv"]) and title != "Needs you":
                             continue  # they are looking at it (a question is said all the same: a page left open on a desk is not a person)
                         notify(s, f"{title}: {_chat_name(w['conv'])}", message, w["conv"],
                                "high" if priority == "high" or title == "Stuck" else "normal", priority, tags)
-            except Exception:  # noqa: BLE001
-                pass
         time.sleep(NOTIFY_EVERY)
 
 
 # --- driving the session --------------------------------------------------------------
 _TYPED = {}  # window -> (which text, how many bytes of it went in) for a message cut off between pieces
+_TYPING = threading.Lock()  # a message and the console's own /model (ADR 0044) are never typed into one box together
 
 
 def _type(target, text):
@@ -2347,6 +2844,11 @@ def send_text(s, text):
         # No input box on screen: an agent that is starting, or one that has just ended and is
         # being started again in its window. Text typed now is lost. It is held until the box is there.
         return {"ok": False, "error": "starting"}
+    with _TYPING:
+        return _send_typed(s, text)
+
+
+def _send_typed(s, text):
     if not _type(s, text):
         return {"ok": False, "error": "not typed"}
     # From here the message is in the chat. A fault in what follows (tmux slow to answer) must not
@@ -2699,21 +3201,23 @@ def dispatcher_loop():
     while True:
         time.sleep(0.6)
         n += 1
+        _BEAT["dispatcher"] = time.monotonic()
         sessions = _admin_sessions()
         try:
             keep_primary()
             if sessions:
                 hook_primary()
         except Exception:  # noqa: BLE001
-            pass
+            _fault("the dispatcher")
         for s in sessions:
             try:
                 wins = _windows(s)
                 for w in wins:
-                    _site("tick", s, w)
-                    dispatch_step(s, w, states.setdefault((s, w["wid"], w["conv"]), {"idle_streak": 0, "waiting_since": 0.0}))
-                    if n % 2 == 0 and NOTES and w["conv"] and _open_tail(w["conv"]):
-                        notes_step(w)  # only while a request is being answered: what an old turn left on screen is not this turn's
+                    with _guard("the dispatcher", s, w["conv"]):
+                        _site("tick", s, w)
+                        dispatch_step(s, w, states.setdefault((s, w["wid"], w["conv"]), {"idle_streak": 0, "waiting_since": 0.0}))
+                        if n % 2 == 0 and NOTES and w["conv"] and _open_tail(w["conv"]):
+                            notes_step(w)  # only while a request is being answered: what an old turn left on screen is not this turn's
                 if n % 10 == 0:
                     # A message held for a chat that has no window (the tmux server restarted, or
                     # the chat was closed for sitting finished) opens it: nothing else would, and
@@ -2727,7 +3231,7 @@ def dispatcher_loop():
                 if n % 100 == 0:
                     _tidy(s)
             except Exception:  # noqa: BLE001
-                pass
+                _fault("the dispatcher", s)
 
 
 _STOP_KEY = {}  # window -> when the key that stops a turn was last pressed in it
@@ -3000,7 +3504,7 @@ def _tidy(s):
         held = {i.get("conv") for i in _q_load(s)}
     done = []
     for w in wins:
-        if w["active"] or not w["conv"] or w["conv"] in held or _KEEPER.get(w["conv"], {}).get("state") == "will":
+        if w["active"] or not w["conv"] or w["conv"] in held or _KEEPER.get(w["conv"], {}).get("state") in ("will", "out", "sign-in"):
             continue
         la = _live_activity(w["wid"])
         if la.get("activity") not in ("idle", "error") or _agents(la) or _has_jobs(w["wid"]):
@@ -3038,6 +3542,8 @@ def keeper_step(s, w, k, now=None):
     now = now or time.time()
     la = _live_activity(w["wid"])
     act = la.get("activity")
+    if act == "working" or _agents(la):
+        k["worked"] = now  # (it, or a helper of its, is spending usage: see _usage_wanted)
     if act == "working":
         # Seen at work on its own screen's word, a chat is the keeper's to pick up if it is then cut
         # off. The second opinion alone does not make it so: it only says "not now".
@@ -3073,23 +3579,50 @@ def keeper_step(s, w, k, now=None):
         k.update(tries=0, next=0, state="", saw=False, revive=False, cut=0, stuck=0)
         return ""
     with _QLOCK:
-        if any(i.get("conv") == w["conv"] for i in _q_load(s)):
-            return ""  # a held message is about to go to it
+        held = any(i.get("conv") == w["conv"] for i in _q_load(s))
     age = now - tail["at"]
+    failed = act == "error" or bool(tail.get("failed"))
+    # What this service did to the chat is written on its window, so that a restart of the service
+    # (which every change of sign-in causes) does not forget it: an agent started again since the
+    # answer failed has been moved already, and only has to be told to carry on.
+    # (A record's times are whole seconds: a start counts as after the failure from the next second on.)
+    born = _window_born(w["wid"]) if failed else 0
+    born = born if born >= tail["at"] + 1 else 0
+    if born:
+        k["moved"] = max(k.get("moved", 0), born)
+    behind = failed and (_off_model(w["wid"]) or bool(_tok_now() and _window_tok(w["wid"]) not in ("", _tok_now())))
     if k.get("cut") != tail["at"]:
         k["cut"] = tail["at"]
-        k["mine"] = bool(k.get("saw") or k.get("revive") or k.get("tries") or age <= 180)
+        # A refused answer is never something the admin chose: it is the keeper's for six hours,
+        # whoever saw it happen (a service started since then saw nothing).
+        k["mine"] = bool(k.get("saw") or k.get("revive") or k.get("tries") or age <= 180 or bool(born)
+                         or (failed and age <= 21600 and (tail.get("err") == "rate_limit" or behind)))
     if not k.get("mine"):
         k["state"] = ""
         return ""
-    failed = act == "error" or bool(tail.get("failed"))
-    if failed and _NO_SIGN_IN.search(_since_last_prompt(_pane(w["wid"]) or "")):
+    restarted = failed and k.get("moved", 0) >= tail["at"] and now - k.get("moved", 0) < 180
+    words = _refusal_words(tail, _pane(w["wid"]) or "") if failed else ""
+    if failed and not restarted and _NO_SIGN_IN.search(words):
+        did = _other_login(w, k, now, model_now())
+        if did:
+            return did
         told, k["state"] = k.get("state") == "sign-in", "sign-in"
         return "" if told else "sign-in"
-    if failed and _USAGE.search((tail.get("why") or "") + "\n" + _since_last_prompt(_pane(w["wid"]) or "")):
+    # (A failed chat still on a sign-in or model that is no longer the one in force is moved
+    # whatever its words: asking would ask the new one, which answers.)
+    if failed and not restarted and (tail.get("err") == "rate_limit" or _USAGE.search(words) or behind
+                                     or ((LOGIN_SWITCH or FALLBACK) and _not_answering(k, tail["at"], now))):
         did = _fall_back(w, k, now)
         if did:
             return did
+        # Nothing was found to move it to. While what is in force still refuses, "Continue" would
+        # only be refused again (on 2026-12-18 thirteen chats were each told three times): the
+        # chat waits, says so, and is carried on by the first look after something answers.
+        if k.get("moved", 0) < tail["at"] and not _in_force_answers(now, tail["at"]):
+            k["state"] = "out"
+            return ""
+    if held:
+        return ""  # a held message is about to go to it
     waits = KEEP_WAITS_FAILED if failed else KEEP_WAITS
     tries = k.get("tries", 0)
     if tries > len(waits):
@@ -3099,7 +3632,10 @@ def keeper_step(s, w, k, now=None):
     # A second witness beside the screen: a chat whose helper agents are still writing their own
     # records is at work, whatever its screen was read as.
     k["due"] = max(k.get("next", 0), max(tail["at"], _helpers_wrote(w["conv"])) + 45)
-    if k["idle"] < 4 or now < k["due"]:
+    # A chat that was started again since its answer failed (moved to another sign-in or model)
+    # has nothing left to wait for but its own agent coming up: two looks at its prompt, not 45 s.
+    fresh = failed and k.get("moved", 0) >= tail["at"] and not k.get("tries")
+    if k["idle"] < (2 if fresh else 4) or (now < k["due"] and not fresh):
         return ""
     if _agent_quiet(w["wid"]) + (now - time.time()) < KEEP_STILL:
         # A third witness: its screen wrote something a moment ago. A chat that stopped writes
@@ -3189,7 +3725,11 @@ def _open_note(s):
 MODEL = os.environ.get("CC_MODEL", "claude-fable-5-2")
 FALLBACK = os.environ.get("CONSOLE_FALLBACK_MODEL", "")
 OVERRIDE = os.path.join(LIVE_DIR, "model-override")
-_USAGE = re.compile(r"out of usage|usage limit reached|usage credits", re.I)
+# The words change with the CLI ("You're out of usage credits" on 17 December, "You've reached your
+# Fable limit. /model to switch models." on the 18th, which this did not know: every chat stopped
+# and nothing moved). So the words are only the fast way: see _not_answering for the sure one.
+_USAGE = re.compile(r"out of usage|usage limit|usage credits|(?:reached|hit) your [^\n]{0,40}?limit|limit reached|/model to switch models|/usage-credits", re.I)
+_PROBE = {"at": 0.0, "bad": 0}
 _PINS = ("ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
          "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL")
 _FB = {"asked": 0.0, "told": False, "recheck": 0.0}
@@ -3211,19 +3751,75 @@ def model_now():
     return m or MODEL
 
 
-def _answers(model):
-    """One small real request: does this model answer right now?"""
+def _one_word(model, *more):
+    """One small real request of this model, with the sign-in this service holds: what it printed
+    and its exit code, or None when it could not be made."""
     where = os.path.join(LIVE_DIR, "naming")
     os.makedirs(where, exist_ok=True)
     try:
-        r = subprocess.run(
+        return subprocess.run(
             [os.environ.get("CLAUDE_BIN", "claude"), "-p", "Reply with the single word READY.", "--model", model,
-             "--effort", "low", "--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"],
+             "--effort", "low", "--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config", *more],
             cwd=where, env=dict(os.environ, **{p: model for p in _PINS}), capture_output=True, text=True, timeout=90,
             stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _answers(model):
+    """One small real request: does this model answer right now?"""
+    r = _one_word(model)
+    return bool(r) and r.returncode == 0 and "READY" in (r.stdout or "")
+
+
+def _not_answering(k, at, now):
+    """A chat's answer failed and its words say nothing this service knows. The sure test is to
+    ask: one small real request on the sign-in and model in force. True once that has been refused
+    twice running, half a minute or more apart (one refusal can be the moment the chat's own failed
+    in). A failure that was followed by an answer is not asked about again: it was passing."""
+    if k.get("answered") == at:
         return False
-    return r.returncode == 0 and "READY" in (r.stdout or "")
+    if now - _PROBE["at"] >= 30:
+        _PROBE["at"] = now
+        if _answers(model_now()):
+            _PROBE["bad"] = 0
+            k["answered"] = at
+        else:
+            _PROBE["bad"] += 1
+    return _PROBE["bad"] >= 2
+
+
+def _in_force_answers(now, at=0):
+    """Does the sign-in and model in force answer? Asked at most once in five minutes, and again
+    for a failure newer than the last answer (a "yes" from before it says nothing about it)."""
+    if now - _PROBE.get("asked", 0) >= 300 or _PROBE.get("for", 0) < at:
+        _PROBE.update(asked=now, ok=_answers(model_now()))
+        _PROBE["for"] = at
+    return _PROBE.get("ok", True)
+
+
+def _refusal_words(tail, pane):
+    """A failure's own words: the record's, and the lines Claude Code drew for it since the last
+    prompt (under its result marker, or an error line at the left edge). Never the agent's own
+    text: a chat that was writing about usage limits or sign-ins is not thereby out of either."""
+    drawn = [l for l in _since_last_prompt(pane or "").splitlines() if l.lstrip().startswith("⎿") or _ERR.search(l)]
+    return (tail.get("why") or "") + "\n" + "\n".join(drawn)
+
+
+def _off_model(wid):
+    """This chat's agent runs on the console's model or on its stand-in, and not on the one of the
+    two that is in force now. (A model a console's own launch hook chose is not one to move from.)"""
+    m = _window_model(wid)
+    return m != model_now() and m in (MODEL, FALLBACK)
+
+
+def _window_born(wid):
+    """When this service last started the chat's agent again: written on its window, so a restart
+    of the service does not forget it. 0 when it never has."""
+    try:
+        return float(_tmux("display-message", "-p", "-t", wid, "#{@born}", timeout=6).stdout.strip() or 0)
+    except ValueError:
+        return 0
 
 
 def _window_model(wid):
@@ -3244,38 +3840,208 @@ def _restart_chat(w):
     # would then write one conversation.
     threading.Thread(target=_reap, args=(old, 4), daemon=True).start()
     _tmux("set-option", "-w", "-t", w["wid"], "@model", model_now())
+    _tmux("set-option", "-w", "-t", w["wid"], "@born", "%.3f" % time.time())
+    _tmux("set-option", "-w", "-u", "-t", w["wid"], "@inplace")
     _fix_size(w["wid"])
     _touch(w["wid"], 30)
     return True
+
+
+# --- when the sign-in itself runs out, or stops working: carry on with another ---------------
+# One account out of usage on every model, or a token that was revoked, used to stop every chat
+# until the operator signed in again by hand. With CONSOLE_LOGIN_SWITCH set (the command that runs
+# login-switch.sh as root), other sign-ins are kept beside the one in force (ADR 0031). The order of
+# what is tried: the console's own model on the next sign-in that answers, then the other model on
+# the sign-in in force, then the other model on another sign-in. Every half hour the sign-ins ahead
+# of the one in force are asked again, and the first that answers is put back. Putting one in force
+# is a change to the one file every console follows, so the studios move with this console.
+LOGIN_SWITCH = shlex.split(os.environ.get("CONSOLE_LOGIN_SWITCH", ""))
+LOGIN_NOTE = os.path.join(LIVE_DIR, "login-now")
+_LG = {"asked": 0.0, "recheck": 0.0}
+
+
+def login_now():
+    """Which sign-in is in force, as the switch last noted it: {name, place, of, at, why}; {} with
+    no switch or no note. No token is in it."""
+    if not LOGIN_SWITCH:
+        return {}
+    try:
+        with open(LOGIN_NOTE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) and d.get("name") else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _switch(verb, model):
+    """Ask the switch to put another sign-in in force (`next`: any other that answers on this
+    model; `home`: one ahead of the one in force). The name of the one it chose, "" for none."""
+    if not LOGIN_SWITCH or not re.fullmatch(r"[A-Za-z0-9._-]+", model or ""):
+        return ""
+    # A sign-in whose week of the console's own model is spent is not one to move to (ADR 0044): it
+    # still answers, and would be left again a minute later.
+    spent = sorted(_spent()) if model == MODEL else []
+    try:
+        r = subprocess.run(LOGIN_SWITCH + (["--skip", ",".join(spent)] if spent else []) + [verb, model],
+                           capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    said = (r.stdout or "").strip().splitlines()
+    return said[-1].strip() if r.returncode == 0 and said and re.fullmatch(r"[a-z0-9-]+", said[-1].strip()) else ""
+
+
+def _other_login(w, k, now, model):
+    """A chat cannot go on with the sign-in it has. Returns "moved" when another is already in
+    force and the chat was started again on it, "new-login" when another was found and put in
+    force, "" for nothing."""
+    tok = _tok_now()
+    if tok and _window_tok(w["wid"]) not in ("", tok):
+        if now - k.get("moved", 0) < 90 or not _restart_chat(w):
+            return ""
+        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
+        return "moved"
+    note = login_now()
+    if not LOGIN_SWITCH or now - _LG["asked"] < 600 or (note.get("why") in ("fallback", "back") and now - note.get("at", 0) < 600):
+        return ""  # asked, or moved, within the last ten minutes (the note's time outlives a restart of this service)
+    _LG["asked"] = now
+    if not _switch("next", model):
+        return ""
+    if model == MODEL:
+        try:
+            os.remove(OVERRIDE)  # the console's own model answers there: the stand-in for it goes before the chat is started
+        except OSError:
+            pass
+    # The file has changed: its watch gives the backbone the new sign-in within a few seconds (and
+    # restarts this service, which holds the old one: the chats it has not yet moved are moved by
+    # the look above once it is back).
+    end = time.time() + 40
+    while time.time() < end:
+        _TOK["at"] = 0.0
+        if _tok_now() != tok:
+            break
+        time.sleep(1)
+    _PROBE.update(asked=0.0, bad=0)
+    if _restart_chat(w):
+        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
+    return "new-login"
+
+
+def login_news():
+    """Once for each change of the sign-in in force: (title, words, priority) to tell the admin,
+    or None. Kept in a file, so a restart of this service neither repeats it nor loses it."""
+    now = login_now()
+    if not now:
+        return None
+    key = "%s:%s" % (now.get("name"), now.get("at"))
+    told = os.path.join(LIVE_DIR, "login-told")
+    try:
+        with open(told, encoding="utf-8") as f:
+            if f.read().strip() == key:
+                return None
+    except OSError:
+        pass
+    try:
+        with open(told + ".tmp", "w", encoding="utf-8") as f:
+            f.write(key + "\n")
+        os.replace(told + ".tmp", told)
+    except OSError:
+        return None
+    where = "sign-in %s of %s (%s)" % (now.get("place"), now.get("of"), now.get("name"))
+    if now.get("why") == "fallback":
+        return ("Carrying on with another sign-in", f"The sign-in in force ran out of usage or stopped working. Chats carry on with {where}, "
+                "and go back by themselves when one ahead of it answers again.", "high")
+    if now.get("why") == "back":
+        return ("Back on an earlier sign-in", f"It answers again. Chats are on {where}; one still at work moves when it finishes.", "default")
+    return None
 
 
 def _fall_back(w, k, now):
     """A chat's answer failed for lack of usage. Returns what was done, "" for nothing."""
     if now - k.get("moved", 0) < 90:
         return ""  # it has only just been started again
+    # The console's own model on another sign-in comes before another model on this one: also
+    # while the other model is in force (it is then the way back as well as the way on).
     cur = model_now()
+    did = _other_login(w, k, now, MODEL)
+    if did:
+        return did
     if _window_model(w["wid"]) != cur:
         # Another model is already in force and this chat is still on the one that ran out.
         if not _restart_chat(w):
             return ""
         k.update(moved=now, tries=0, next=0, idle=0, revive=True)
         return "moved"
-    if cur != MODEL or not FALLBACK or FALLBACK == MODEL:
-        return ""  # already on the other model (or there is none): the usual retries
+    if not FALLBACK or FALLBACK == MODEL:
+        return ""  # there is no other model: the usual retries
     if now - _FB["asked"] < 600:
         return ""
     _FB["asked"] = now
-    if not _answers(FALLBACK):
+    if cur != MODEL:
+        # The other model is in force and is refused too: the same model on another sign-in is what is left.
+        if _other_login_on_other_model(w, k, now):
+            return "new-login"
         told, _FB["told"] = _FB["told"], True
         return "" if told else "usage-out"
+    if not _answers(FALLBACK):
+        # Nothing answers on the sign-in in force. The other model on another sign-in is the last thing to try.
+        if not _other_login_on_other_model(w, k, now):
+            told, _FB["told"] = _FB["told"], True
+            return "" if told else "usage-out"
+        return "new-login"
     tmp = OVERRIDE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(FALLBACK + "\n")
     os.replace(tmp, OVERRIDE)
     _FB.update(told=False, recheck=now)
+    _PROBE.update(asked=0.0, bad=0)
     if _restart_chat(w):
         k.update(moved=now, tries=0, next=0, idle=0, revive=True)
     return "fell-back"
+
+
+def _other_login_on_other_model(w, k, now):
+    tok = _tok_now()
+    if not LOGIN_SWITCH or not _switch("next", FALLBACK):
+        return False
+    with open(OVERRIDE + ".tmp", "w", encoding="utf-8") as f:
+        f.write(FALLBACK + "\n")
+    os.replace(OVERRIDE + ".tmp", OVERRIDE)
+    _FB.update(told=False, recheck=now)
+    end = time.time() + 40
+    while time.time() < end:
+        _TOK["at"] = 0.0
+        if _tok_now() != tok:
+            break
+        time.sleep(1)
+    if _restart_chat(w):
+        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
+    return True
+
+
+def recover_login(now=None):
+    """While a sign-in other than the first choice is in force: every half hour, ask the ones ahead
+    of it on the console's own model, and put the first that answers back in force. With it the
+    other model's stand-in goes too. True when it went back."""
+    now = now or time.time()
+    note = login_now()
+    # Only a move this console made itself is undone by it (a fallback, or a step back that stopped
+    # short of the first choice): a sign-in put in force by hand stays.
+    # And not within half an hour of the move (told from the note's own time, which a restart of
+    # this service does not forget): an account that comes and goes must not have every chat
+    # started again each minute.
+    if not LOGIN_SWITCH or note.get("place", 1) <= 1 or note.get("why") not in ("fallback", "back") \
+            or now - note.get("at", 0) < 1800 or now - _LG["recheck"] < 1800:
+        return False
+    _LG["recheck"] = now
+    if not _switch("home", MODEL):
+        return False
+    try:
+        os.remove(OVERRIDE)
+    except OSError:
+        pass
+    _FB.update(told=False, asked=0.0)
+    _PROBE.update(asked=0.0, bad=0)
+    return True
 
 
 def recover_step(now=None):
@@ -3284,16 +4050,27 @@ def recover_step(now=None):
     (never one at work, asking, cut off, or with a command of its own still running). Returns the
     notification to send, or None."""
     now = now or time.time()
-    if model_now() == MODEL or now - _FB["recheck"] < 1800:
+    try:
+        since = os.path.getmtime(OVERRIDE)  # (a restart of this service does not forget when the override began)
+    except OSError:
+        since = 0
+    if model_now() == MODEL or now - max(_FB["recheck"], since) < 1800:
         return None
     _FB["recheck"] = now
-    if not _answers(MODEL):
+    # A model a few percent from the end of its week still answers: asked, it would be taken back
+    # and left again within the hour (ADR 0044). It is not asked until that week starts again.
+    if _held_back(now) or not _answers(MODEL):
+        # Not on the sign-in in force. Another may have it: put in force, this service is started
+        # again, and its first look here finds the model answering.
+        if _switch("next", MODEL):
+            _FB["recheck"] = 0.0
         return None
     try:
         os.remove(OVERRIDE)
     except OSError:
         pass
     _FB.update(told=False, asked=0.0)
+    _PROBE.update(asked=0.0, bad=0)
     for s in _admin_sessions():
         for w in _windows(s):
             if not w["conv"] or _window_model(w["wid"]) == MODEL:
@@ -3305,6 +4082,183 @@ def recover_step(now=None):
             if la.get("activity") == "idle" and not _agents(la) and not still_open and not _has_jobs(w["wid"]):
                 _restart_chat(w)
     return (f"{_short(MODEL)} is back", "New chats use it again; a chat still at work moves when it finishes.", "")
+
+
+# --- before the wall: moving while the model still answers (ADR 0044) -----------------------
+# On 2026-12-18 Fable ran out at 19:03 and every chat stood still; a move made after a refusal
+# still costs each chat that refusal and a minute. The reading held of the sign-in in force (ADR
+# 0033) says when the console's own model is RESERVE from the end of its week, and the move is
+# made then: to another kept sign-in not known to be spent, else to the stand-in model. Every
+# chat is moved where it stands, at work or not, by Claude Code's own /model, which it takes for
+# its next step with no restart. The stand-in is kept until that week starts again. A chat's
+# helpers already running, and its small model, stay on the model they started on.
+RESERVE = min(0.5, max(0.0, float(os.environ.get("CONSOLE_MODEL_RESERVE") or 0.05)))
+SPENT_FILE = os.path.join(LIVE_DIR, "model-spent.json")
+_AHEAD = {"at": 0.0, "busy": False, "failed": 0.0}
+_MOVING_IN_PLACE = set()
+_SWITCH_ASK = re.compile(r"^\s*Switch model\?\s*$")
+_SWITCH_YES = re.compile(r"^\s*❯\s*1\.\s*Yes, switch to ")
+
+
+def _own_week():
+    """The reading held of the console's own model's week on the sign-in in force ({used, resets,
+    at}), or None. The meter reads Fable's own week: a console on another model has none here."""
+    return _usage_held()["windows"].get("fable") if _short(MODEL) == "Fable" else None
+
+
+def _near_end(w, now):
+    """Within RESERVE of the end of that week, and the week not over (a reading that did not say
+    when it ends is taken to last seven days from when it was read)."""
+    return bool(w) and w["used"] >= 1 - RESERVE and not _ended(w, now) \
+        and (bool(w.get("resets")) or now - (w.get("at") or 0) < 7 * 86400)
+
+
+def _spent_file(now):
+    try:
+        with open(SPENT_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    return {k: int(v) for k, v in d.items() if isinstance(k, str) and _SIGNIN_NAME.fullmatch(k)
+            and type(v) in (int, float) and now < v < 1e11} if isinstance(d, dict) else {}
+
+
+def _spent(now=None):
+    """{sign-in: when its week of the console's own model starts again}, for each sign-in a reading
+    found within RESERVE of the end of it: the sign-in in force when it was left (kept in a file,
+    since every change of sign-in restarts this service), and the others the meter's sheet read."""
+    now = now or time.time()
+    out = _spent_file(now)
+    if _short(MODEL) == "Fable":
+        for e in _signins_held().get("signins", []):
+            w = e["windows"].get("fable")
+            if _near_end(w, now) and w.get("resets"):
+                out.setdefault(e["name"], int(w["resets"]))
+    return out
+
+
+def _spent_keep(name, resets, now):
+    d = _spent_file(now)
+    if d.get(name) == int(resets):
+        return
+    d[name] = int(resets)
+    try:
+        with open(SPENT_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(SPENT_FILE + ".tmp", SPENT_FILE)
+    except OSError:
+        pass
+
+
+def _held_back(now):
+    """Not the time to go back to the console's own model: the reading held says it is within
+    RESERVE of the end of its week on the sign-in in force, or that sign-in was found so before."""
+    return _near_end(_own_week(), now) or (login_now().get("name") or "") in _spent(now)
+
+
+def _in_place(wid, model):
+    """Move one chat's agent to `model` with Claude Code's own /model, with no restart. Typed only
+    into an empty input box with no question on screen; the yes is given only to its own confirm
+    ("Switch model?", the cursor on "1. Yes, switch to ..."). True when the screen says it was set,
+    and the window is then marked with the model, so it is not started again to be moved."""
+    with _TYPING:
+        pane = _pane(wid)
+        box = _box(pane)
+        if not box or _dialog(pane) or len(box[1]) != 1 or box[1][0].strip() != "❯":
+            return False
+        if not _type(wid, "/model " + model):
+            return False
+        time.sleep(0.05)
+        # A question that came up between the look and the typing would take the Enter as its yes.
+        if _in_box(_pane(wid)) != "/model " + model or _tmux("send-keys", "-t", wid, "Enter").returncode != 0:
+            return False
+    said = re.compile(r"Set model to " + re.escape(_short(model)))
+    yes = False
+    for _ in range(20):
+        time.sleep(0.5)
+        pane = _pane(wid)
+        box = _box(pane)
+        if box and any(said.search(l) for l in box[2] + [l for l in box[0] if l.strip()][-3:]):
+            _tmux("set-option", "-w", "-t", wid, "@model", model)
+            _tmux("set-option", "-w", "-t", wid, "@inplace", "1")  # its helpers are still pinned to the old model
+            return True
+        lines = pane.splitlines()
+        if not yes and any(_SWITCH_ASK.match(l) for l in lines) and any(_SWITCH_YES.match(l) for l in lines):
+            yes = _tmux("send-keys", "-t", wid, "Enter").returncode == 0
+    return False
+
+
+def _moved_in_place(wid):
+    """The chat took another model where it stood: its own agent is on it, but the helpers it starts
+    and its small model are still on the one it was started on. Started again when it is free."""
+    return _tmux("display-message", "-p", "-t", wid, "#{@inplace}", timeout=6).stdout.strip() == "1"
+
+
+def _in_place_all(model):
+    """Every chat still on the console's own model that is not free is moved to `model` where it
+    stands, one after another, away from the keeper's own look (each takes a few seconds). Once at
+    a time. A free one is login_step's, which starts it again on the model in force."""
+    if _AHEAD["busy"]:
+        return
+    _AHEAD["busy"] = True
+
+    def each():
+        try:
+            for s in _admin_sessions():
+                for w in _windows(s):
+                    if not w["conv"] or _window_model(w["wid"]) != MODEL or _free(s, w):
+                        continue  # a free chat is started again on the model in force by login_step
+                    with _guard("moving before the wall", s, w["conv"]):
+                        _MOVING_IN_PLACE.add(w["wid"])
+                        try:
+                            if _in_place(w["wid"], model):
+                                _keeper_log(s, w["conv"], f"moved to {_short(model)} where it stands: {_chat_name(w['conv'])}")
+                        finally:
+                            _MOVING_IN_PLACE.discard(w["wid"])
+        finally:
+            _AHEAD["busy"] = False
+    threading.Thread(target=each, daemon=True).start()
+
+
+def ahead_step(now=None):
+    """One look (the keeper's): when the console's own model is within RESERVE of the end of its
+    week on the sign-in in force, move before it runs out. Returns the notification to send, or None."""
+    now = now or time.time()
+    if now - _AHEAD["at"] < 60:
+        return None
+    if model_now() != MODEL:
+        if FALLBACK and model_now() == FALLBACK:
+            _AHEAD["at"] = now
+            _in_place_all(FALLBACK)  # a chat started, or left at a question, since the move
+        return None
+    w = _own_week()
+    if not _near_end(w, now) or now - _AHEAD["failed"] < 600:
+        return None
+    _AHEAD["at"] = now
+    note = login_now()
+    name = note.get("name") or ""
+    if name:
+        _spent_keep(name, w.get("resets") or now + 7 * 86400, now)
+    left = max(0, round((1 - w["used"]) * 100))
+    # A sign-in he put in force by hand stays in force (ADR 0031): only the model moves.
+    if note.get("why") != "chosen" and _switch("next", MODEL):
+        _PROBE.update(asked=0.0, bad=0)
+        _keeper_log("", "", f"{_short(MODEL)} had {left}% left on {name or 'the sign-in in force'}: another sign-in put in force before it ran out")
+        return None  # login_news says it, from the note the switch left
+    if not FALLBACK or FALLBACK == MODEL or not _answers(FALLBACK):
+        _AHEAD["failed"] = now  # nothing to move to: asked again in ten minutes, not every minute
+        return None
+    with open(OVERRIDE + ".tmp", "w", encoding="utf-8") as f:
+        f.write(FALLBACK + "\n")
+    os.replace(OVERRIDE + ".tmp", OVERRIDE)
+    _FB.update(told=False, recheck=now)
+    _PROBE.update(asked=0.0, bad=0)
+    _keeper_log("", "", f"{_short(MODEL)} had {left}% left on every sign-in: chats moved to {_short(FALLBACK)} before it ran out")
+    _in_place_all(FALLBACK)
+    back = time.strftime(" on %a %d %b at %H:%M UTC", time.gmtime(w["resets"])) if w.get("resets") else " when its week starts again"
+    return (f"Chats moved to {_short(FALLBACK)} before {_short(MODEL)} ran out",
+            f"{left}% of {_short(MODEL)} was left, and no other sign-in has any. Every chat changed model where it stands, "
+            f"with nothing stopped; new chats start on {_short(FALLBACK)}. {_short(MODEL)} comes back by itself{back}.", "")
 
 
 def _session_born(s):
@@ -3418,23 +4372,29 @@ def _window_tok(wid):
         return ""
 
 
+def _free(s, w):
+    """A chat that can be started again with nothing lost: idle, no helper or shell of its own at
+    work, nothing held for it, no request left open, and not just put on screen."""
+    la = _live_activity(w["wid"])
+    with _QLOCK:
+        held = bool(_for(_q_load(s), w["conv"], w["active"]))
+    return la.get("activity") == "idle" and not _agents(la) and not (la.get("helpers") or {}).get("shells") \
+        and not held and not _open_tail(w["conv"]) and time.time() >= _TOUCHED.get(w["wid"], 0)
+
+
 def login_step(s, w):
-    """One look at one chat: start it again when it runs on a sign-in that is no longer the one in
-    force and it is free (idle two looks running, nothing held for it, nothing of its own running,
-    no request left open). Returns True when it did."""
+    """One look at one chat: start it again when it runs on a sign-in or a model that is no longer
+    the one in force, or took the model in force where it stood (ADR 0044), and it is free (idle
+    two looks running, nothing held for it, nothing of its own running, no request left open).
+    Returns True when it did."""
     wid, now_tok = w["wid"], _tok_now()
     if not now_tok or not w["conv"]:
         return False
-    la = _live_activity(wid)
-    with _QLOCK:
-        held = bool(_for(_q_load(s), w["conv"], w["active"]))
-    free = la.get("activity") == "idle" and not _agents(la) and not (la.get("helpers") or {}).get("shells") \
-        and not held and not _open_tail(w["conv"]) and time.time() >= _TOUCHED.get(wid, 0)
-    if not free:
+    if not _free(s, w) or wid in _MOVING_IN_PLACE:
         _MOVING.pop(wid, None)
         return False
     was = _window_tok(wid)
-    if not was or was == now_tok or _has_jobs(wid):
+    if not ((was and was != now_tok) or _off_model(wid) or _moved_in_place(wid)) or _has_jobs(wid):
         _MOVING.pop(wid, None)
         return False
     _MOVING[wid] = _MOVING.get(wid, 0) + 1
@@ -3471,31 +4431,48 @@ def keeper_loop():
     noted, born = {}, {}
     while True:
         time.sleep(10)
+        _BEAT["keeper"] = time.monotonic()
         try:
             n = signout_step()
             if n:
                 _keeper_log("", "", f"signed out everywhere: {n} notification subscription(s) dropped")
             for s in _admin_sessions():
-                for w in _windows(s):
-                    if login_step(s, w):
-                        _keeper_log(s, w["conv"], f"started again on the new sign-in to Claude: {_chat_name(w['conv'])}")
+                for w in _each("the keeper", s):
+                    with _guard("the keeper", s, w["conv"]):
+                        if login_step(s, w):
+                            _keeper_log(s, w["conv"], f"started again on the new sign-in to Claude: {_chat_name(w['conv'])}")
         except Exception:  # noqa: BLE001
-            pass
-        try:
+            _fault("the keeper")
+        with _guard("the keeper"):
             for s, back in reconcile(born).items():
                 _keeper_log(s, "", f"reopened {len(back)} chats after a restart")
+        with _guard("the keeper"):
+            recover_login()
             said = recover_step()
             if said:
                 for s in _admin_sessions():
                     notify(s, *said)
-            for s in _admin_sessions():
-                working, waiting = [], []
-                for w in _windows(s):
+        with _guard("the keeper"):
+            said = ahead_step()
+            if said:
+                for s in _admin_sessions():
+                    notify(s, *said)
+        with _guard("the keeper"):
+            news = login_news()
+            if news:
+                for s in _admin_sessions():
+                    notify(s, news[0], news[1], "", "high" if news[2] == "high" else "normal", news[2], "warning" if news[2] == "high" else "white_check_mark")
+        # (Each chat in a guard of its own: a fault in one used to end the look for every chat after
+        # it, and the list of chats at work, which a restart of the box reads, is left as it was.)
+        for s in _admin_sessions():
+            working, waiting, bad = [], [], []
+            for w in _each("the keeper", s, bad):
+                with _guard("the keeper", s, w["conv"], bad):
                     if not w["conv"]:
                         continue
                     k = _KEEPER.setdefault(w["conv"], {})
                     did = keeper_step(s, w, k)
-                    if k.get("saw") or k.get("state") == "will":
+                    if k.get("saw") or k.get("state") in ("will", "out", "sign-in"):
                         working.append(w["conv"])
                     else:
                         h = (_live_activity(w["wid"]).get("helpers") or {})
@@ -3509,10 +4486,10 @@ def keeper_loop():
                         notify(s, f"Out of usage on {_short(MODEL)}", f"Chats carry on with {_short(FALLBACK)} until it is back. First: {name}", w["conv"], "high", "high", "warning")
                         continue
                     if did == "usage-out":
-                        notify(s, "Out of usage", f"{_short(MODEL)} has run out and {_short(FALLBACK) if FALLBACK else 'no other model'} did not answer either. Chats wait and are tried again.", w["conv"], "high", "high", "warning")
+                        notify(s, "Claude is not answering", f"{_short(MODEL)} does not answer on any sign-in, and neither does {_short(FALLBACK) if FALLBACK else 'any other model'}. Chats wait and are tried again.", w["conv"], "high", "high", "warning")
                         continue
-                    if did == "moved":
-                        continue
+                    if did in ("moved", "new-login"):
+                        continue  # (a new sign-in is told once, from the switch's own note: see login_news)
                     if did == "told-lost":
                         notify(s, f"Picked up again: {name}", "A restart took away the helpers it was waiting for. It has been told and carries on.", w["conv"])
                         continue
@@ -3529,13 +4506,12 @@ def keeper_loop():
                         notify(s, f"Stopped: {name}", f"It stopped {k.get('tries', 0)} times in a row and needs you.", w["conv"], "high", "high", "warning")
                     elif did == "sign-in":
                         notify(s, "Sign-in problem on the box", "Claude cannot sign in, so chats cannot run. It needs you.", w["conv"], "high", "high", "warning")
-                if noted.get(s) != (working, waiting):
+            if not bad and noted.get(s) != (working, waiting):
+                with _guard("the keeper", s):
                     with open(_open_note(s) + ".tmp", "w", encoding="utf-8") as f:
                         json.dump({"working": working, "waiting": waiting}, f)
                     os.replace(_open_note(s) + ".tmp", _open_note(s))
                     noted[s] = (working, waiting)
-        except Exception:  # noqa: BLE001
-            pass
 
 
 def _keeper_log(s, conv, what):
@@ -3768,6 +4744,420 @@ def restore_conversation(s, sid):
     return {"ok": True, "id": sid}
 
 
+# --- how much of the week is left ------------------------------------------------------------
+# With "usage" among CONSOLE_FEATURES the page draws how much of the sign-in's week is left: for
+# every model, and for Fable alone (ADR 0033). Claude Code gives a status line only the first of
+# the two, and the address behind its own /usage screen refuses a box that asks it often. Every
+# answer carries both, so a reading is one small real request, as `_answers` makes, read for the
+# rate-limit event that comes with it. What starts a reading is a chat's own step, not a clock:
+# while a page has the console in view, one is taken when a chat on this box has worked since the
+# last (no more often than USAGE_LIVE seconds: a reading is some 3,600 cached tokens, a hundredth
+# of one step of a long chat). Use from anywhere else (his laptop, the studios) is looked for
+# every USAGE_EVERY, and no reading is taken sooner than that after one that failed.
+# It is kept in a file with a fingerprint of the sign-in it is of, so a restart of this service
+# costs no request and another sign-in's figures are never shown as this one's.
+USAGE_EVERY = int(os.environ.get("CONSOLE_USAGE_EVERY") or 600)
+USAGE_LIVE = max(15, int(os.environ.get("CONSOLE_USAGE_LIVE") or 30))
+USAGE_FILE = os.path.join(LIVE_DIR, "usage.json")
+_METERS = (("week", "seven_day"), ("fable", "seven_day_overage_included"), ("session", "five_hour"))
+_METER = {"tried": 0.0, "held": None, "ok": True}
+
+
+def _usage_num(v, lo, hi):
+    """A number that was read, kept inside what it can be; None for anything else (a string, NaN)."""
+    return min(hi, max(lo, v)) if type(v) in (int, float) and lo - 1 < v < float("inf") else None
+
+
+def _usage_parse(text):
+    """The windows in what `claude -p --output-format stream-json` printed, as {week|fable|session:
+    {used: 0 to 1, resets: epoch seconds}}. A window the request was refused for is used up."""
+    out = {}
+    for line in (text or "").splitlines():
+        if '"rate_limit_event"' not in line:
+            continue
+        try:
+            info = json.loads(line).get("rate_limit_info")
+        except (ValueError, AttributeError):
+            continue
+        if not isinstance(info, dict):
+            continue
+        wins = info.get("unifiedWindows") if isinstance(info.get("unifiedWindows"), dict) else {}
+        for key, name in _METERS:
+            w = wins.get(name)
+            used = _usage_num(w.get("utilization"), 0.0, 1.0) if isinstance(w, dict) else None
+            if used is not None:
+                out[key] = {"used": float(used), "resets": int(_usage_num(w.get("resetsAt"), 0, 1e11) or 0)}
+            if info.get("status") == "rejected" and info.get("rateLimitType") == name:
+                out[key] = {"used": 1.0, "resets": int(_usage_num(info.get("resetsAt"), 0, 1e11) or (out.get(key) or {}).get("resets", 0))}
+    return out
+
+
+def _usage_held():
+    """The reading held, of the sign-in this service runs on: {tok, windows: {key: {used, resets, at}}}.
+    What the file holds is taken only in that shape: a file that was damaged is an empty reading,
+    never a fault in every status the page asks for."""
+    tok = _tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""))
+    held = _METER["held"]
+    if held is None:
+        try:
+            with open(USAGE_FILE, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = None
+        d = d if isinstance(d, dict) else {}
+        wins = {}
+        for key, _ in _METERS:
+            w = d["windows"].get(key) if isinstance(d.get("windows"), dict) else None
+            used = _usage_num(w.get("used"), 0.0, 1.0) if isinstance(w, dict) else None
+            if used is not None:
+                wins[key] = {"used": used, "resets": int(_usage_num(w.get("resets"), 0, 1e11) or 0), "at": int(_usage_num(w.get("at"), 0, 1e11) or 0)}
+        held = {"tok": d.get("tok") if isinstance(d.get("tok"), str) else "", "windows": wins}
+        # A reading that failed is remembered across a restart of this service too.
+        if held["tok"] == tok and (_usage_num(d.get("tried"), 0, 1e11) or 0) > _METER["tried"]:
+            _METER.update(tried=_usage_num(d.get("tried"), 0, 1e11), ok=d.get("ok") is True)
+    if held.get("tok") != tok:
+        held = {"tok": tok, "windows": {}}
+    _METER["held"] = held
+    return held
+
+
+def _usage_keep(held, tried, ok):
+    _METER.update(tried=tried, ok=ok)
+    try:
+        with open(USAGE_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(dict(held, tried=int(tried), ok=ok), f)
+        os.replace(USAGE_FILE + ".tmp", USAGE_FILE)
+    except OSError:
+        pass
+
+
+def _ended(w, now):
+    return bool(w.get("resets")) and w["resets"] <= now
+
+
+def usage_now(now=None):
+    """What the page is sent: for each window read, the percent of it left, when it starts again
+    and when that was read. A window that has started again since is left out: its figure is of
+    the week before."""
+    now = now or time.time()
+    wins = _usage_held()["windows"]
+    return {"every": USAGE_LIVE, "windows": [
+        {"key": key, "left": max(0, min(100, round((1 - wins[key]["used"]) * 100))),
+         "resets": int(wins[key].get("resets") or 0), "at": int(wins[key].get("at") or 0)}
+        for key, _ in _METERS if key in wins and not _ended(wins[key], now)]}
+
+
+def _usage_wanted(now=None):
+    """How old a reading may be, in seconds, for whoever would see a new one. With a page in view
+    (in the last minute and a half): USAGE_LIVE when a chat here, or a helper of one, has been at
+    work since the reading held (the figures have moved), else USAGE_EVERY (they move only by use
+    from somewhere else). With no page: USAGE_EVERY while a chat is at work, 0 with nobody there.
+    ("At work" is the keeper having read its screen so, not "a chat the keeper is looking after":
+    one it gave up on, or one waiting days for an answer, would keep this asking for nobody.)"""
+    now = now or time.time()
+    page = any(0 <= now - at < 90 for at in list(_SEEN.values()))
+    worked = max([k.get("worked") or 0 for k in list(_KEEPER.values())] or [0])
+    read = max([w.get("at") or 0 for w in _usage_held()["windows"].values()] or [0])
+    recent = 0 <= now - worked < 90
+    # A chat's work moves the figures: they are read after it whether or not a page is open, so the
+    # one a page finds when it opens already counts every use made on this box (Zac, 2026-12-18:
+    # "I don't want to see a stale value").
+    if read < worked <= now and (page or recent):
+        return USAGE_LIVE
+    return USAGE_EVERY if page or recent else 0
+
+
+def usage_step(wanted, now=None):
+    """One look: take a reading when one is wanted and the one held is `wanted` seconds old (see
+    _usage_wanted), or is of a week that has ended. Never two inside `wanted` seconds, and after
+    one that failed none for USAGE_EVERY; what was held stays. A window the answer did not speak
+    of (Fable's, while chats are on another model) keeps its last figure until it starts again.
+    True when a reading was taken."""
+    now = now or time.time()
+    held = _usage_held()
+    wins = held["windows"]
+    newest = max([w.get("at") or 0 for w in wins.values()] or [0])
+    fresh = 0 <= now - newest < wanted and not any(_ended(w, now) for w in wins.values())
+    if not wanted or fresh or 0 <= now - _METER["tried"] < (wanted if _METER["ok"] else max(wanted, USAGE_EVERY)):
+        return False
+    _usage_keep(held, now, False)
+    # Asked of the console's own model even while chats carry on with another: an answer from the
+    # other speaks of the week alone, and Fable's figure then stood still (34 minutes on 2026-12-18,
+    # showing 1% left). A refusal for lack of Fable still carries both figures, and costs nothing.
+    r = _one_word(MODEL, "--output-format", "stream-json", "--verbose")
+    read = _usage_parse(r.stdout if r else "")
+    if not read:
+        return False
+    keep = {k: w for k, w in wins.items() if k not in read and not _ended(w, now)}
+    keep.update({k: dict(w, at=int(now)) for k, w in read.items()})
+    new = {"tok": held["tok"], "windows": keep}
+    _usage_keep(new, now, True)
+    _METER["held"] = new
+    return True
+
+
+USAGE_WARN = 0.8  # the part of a week used at which the admin is told, once
+USAGE_TOLD = os.path.join(LIVE_DIR, "usage-told.json")
+_USAGE_WORDS = {"week": "The week", "fable": _short(MODEL)}
+
+
+def usage_warn_step(tell, now=None):
+    """Once for each week of each sign-in: say when the week for every model, or the console's own
+    model's, has passed USAGE_WARN on the sign-in in force. On 2026-12-18 the first anyone heard of
+    a week running down was every chat standing still. It is read from the reading held, so no
+    request is made for it, and what was said is kept in a file: a restart of this service does not
+    say it again. `tell(title, words)` says it and answers whether anyone was there to be told.
+    Returns the windows it spoke of."""
+    now = now or time.time()
+    held = _usage_held()
+    try:
+        with open(USAGE_TOLD, encoding="utf-8") as f:
+            told = json.load(f)
+    except (OSError, ValueError):
+        told = {}
+    told = {k: v for k, v in told.items() if type(v) in (int, float) and now - v < 14 * 86400} if isinstance(told, dict) else {}
+    due = []
+    for key in ("week", "fable"):
+        w = held["windows"].get(key)
+        if not w or w["used"] < USAGE_WARN or _ended(w, now):
+            continue
+        # A week is named by when it ends; one that does not say is taken to last seven days from the telling.
+        was = told.get(held["tok"] + ":" + key)
+        if was is not None and (abs(was - w["resets"]) < 3600 if w.get("resets") else now - was < 7 * 86400):
+            continue
+        due.append(key)
+    if not due:
+        return []
+    wins = held["windows"]
+    name = login_now().get("name")
+    lines = ["%s: %d%% used%s." % (_USAGE_WORDS[k], round(wins[k]["used"] * 100),
+                                   time.strftime(", starts again %a %d %b %H:%M UTC", time.gmtime(wins[k]["resets"])) if wins[k].get("resets") else "") for k in due]
+    if not tell("%s is %d%% used" % (_USAGE_WORDS[due[0]], round(wins[due[0]]["used"] * 100)),
+                "\n".join(lines + ["On the sign-in in force" + (f" ({name})" if name else "") + ". The rings in the console's header list the others."])):
+        return []
+    told.update({held["tok"] + ":" + k: wins[k].get("resets") or int(now) for k in due})
+    try:
+        with open(USAGE_TOLD + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(told, f)
+        os.replace(USAGE_TOLD + ".tmp", USAGE_TOLD)
+    except OSError:
+        pass
+    return due
+
+
+def _tell_all(title, message, priority="high", tags="warning"):
+    """Say something that is about no one chat to every admin with a session. False with nobody there."""
+    sessions = _admin_sessions()
+    for s in sessions:
+        notify(s, title, message, "", "normal", priority, tags)
+    return bool(sessions)
+
+
+# A page that has just opened, or come back to the front, must not show the figure it finds held,
+# which can be ten minutes old (Zac, 2026-12-18: "I don't want to see a stale value"): it asks for
+# one, and a reading is taken there and then unless the one held is younger than USAGE_FRESH.
+USAGE_FRESH = 15
+_USAGE_LOCK = threading.Lock()  # one reading at a time: the loop and a page's ask never make two
+
+
+def usage_fresh(now=None):
+    """What the page is sent, after a reading taken now if the one held is older than USAGE_FRESH
+    (none after one that failed in the last USAGE_EVERY: the page then shows what is held, dimmed)."""
+    with _USAGE_LOCK:
+        usage_step(USAGE_FRESH, now)
+    return usage_now(now)
+
+
+def usage_loop():
+    while True:
+        time.sleep(5)
+        with _USAGE_LOCK:
+            usage_step(_usage_wanted())
+        usage_warn_step(_tell_all)
+
+
+# --- every kept sign-in's week (ADR 0033, amendment) ----------------------------------------------------
+# The rings are the sign-in in force. On 2026-12-18 it ran out of Fable with two more kept beside
+# it, and nothing on the page said which of the three had any left, nor could the page put one in
+# force: with every chat stopped there was no agent to ask. So the sheet the rings open lists every
+# kept sign-in with what is left of its week, and any of them can be put in force from there, by
+# this service and not by an agent. A reading of them all is one small real request each (the
+# switch makes them as root, each with its own token, and prints only Claude Code's own lines
+# about limits), so one is taken only when the sheet asks, no more often than SIGNINS_EVERY.
+SIGNINS_EVERY = int(os.environ.get("CONSOLE_SIGNINS_EVERY") or 120)
+SIGNINS_FILE = os.path.join(LIVE_DIR, "usage-signins.json")
+_SIGNINS = {"asked": 0.0, "busy": False, "held": None}
+_SIGNINS_LOCK = threading.Lock()
+_SIGNIN_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
+_NO_KEY = re.compile(r"Invalid API key|Please run /login|expired|revoked|authenticat|Not logged in", re.I)
+
+
+def _signins_parse(text):
+    """What `login-switch.sh usage <model>` printed, as [{name, in_force, answer, windows}] in the
+    order they are kept. `answer` is how that sign-in met the request: "ok" (it answered), "out"
+    (refused for lack of usage: told by the refusal's code and the limit it names, whatever its
+    words), "broken" (the sign-in no longer works) or "none" (nothing could be read)."""
+    blocks, cur = [], None
+    for line in (text or "").splitlines():
+        if line.startswith("== "):
+            # A heading that is not a sign-in's takes what follows it with it: those lines are
+            # nobody's, least of all the sign-in's before.
+            m = re.fullmatch(r"== (%s) (in-force|standby)" % _SIGNIN_NAME.pattern, line.strip())
+            cur = {"name": m.group(1), "in_force": m.group(2) == "in-force", "lines": []} if m else None
+            if cur:
+                blocks.append(cur)
+        elif cur:
+            cur["lines"].append(line)
+    out = []
+    for b in blocks:
+        wins, answer = _usage_parse("\n".join(b["lines"])), "none"
+        for line in b["lines"]:
+            try:
+                d = json.loads(line) if '"result"' in line else None
+            except ValueError:
+                d = None
+            if not isinstance(d, dict) or d.get("type") != "result":
+                continue
+            said = str(d.get("result") or "")
+            if d.get("is_error") is False and "READY" in said:
+                answer = "ok"
+            elif d.get("api_error_status") in (401, 403) or _NO_KEY.search(said):
+                answer = "broken"
+            elif d.get("api_error_status") == 429 or _USAGE.search(said):
+                answer = "out"
+        if answer == "none" and any(w["used"] >= 1 for w in wins.values()):
+            answer = "out"
+        out.append({"name": b["name"], "in_force": b["in_force"], "answer": answer, "windows": wins})
+    return out
+
+
+def _signins_held():
+    """The readings held: {at, signins: [{name, in_force, answer, at, windows: {key: {used, resets, at}}}]}.
+    Taken from the file only in that shape, as the rings' own reading is."""
+    held = _SIGNINS["held"]
+    if held is None:
+        try:
+            with open(SIGNINS_FILE, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = None
+        rows = []
+        for e in (d.get("signins") if isinstance(d, dict) and isinstance(d.get("signins"), list) else []):
+            if not isinstance(e, dict) or not isinstance(e.get("name"), str) or not _SIGNIN_NAME.fullmatch(e["name"]):
+                continue
+            wins = {}
+            for key, _ in _METERS:
+                w = e["windows"].get(key) if isinstance(e.get("windows"), dict) else None
+                used = _usage_num(w.get("used"), 0.0, 1.0) if isinstance(w, dict) else None
+                if used is not None:
+                    wins[key] = {"used": used, "resets": int(_usage_num(w.get("resets"), 0, 1e11) or 0), "at": int(_usage_num(w.get("at"), 0, 1e11) or 0)}
+            rows.append({"name": e["name"], "in_force": e.get("in_force") is True, "at": int(_usage_num(e.get("at"), 0, 1e11) or 0),
+                         "answer": e.get("answer") if e.get("answer") in ("ok", "out", "broken", "none") else "none", "windows": wins})
+        held = {"at": int(_usage_num(d.get("at"), 0, 1e11) or 0) if isinstance(d, dict) else 0, "signins": rows[:12]}
+        _SIGNINS["held"] = held
+    return held
+
+
+def _signins_keep(held):
+    _SIGNINS["held"] = held
+    try:
+        with open(SIGNINS_FILE + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(held, f)
+        os.replace(SIGNINS_FILE + ".tmp", SIGNINS_FILE)
+    except OSError:
+        pass
+
+
+def _signins_take(now=None):
+    """One reading of every kept sign-in. A sign-in that gave no figures this time keeps the ones
+    it had (until their week ends); one that is no longer kept is dropped."""
+    now = now or time.time()
+    read = []
+    try:
+        # The switch is told to give up on its turn before this does: one left waiting would make
+        # its requests after nobody is listening for them.
+        r = subprocess.run(LOGIN_SWITCH + ["--wait", "30", "usage", MODEL], capture_output=True, text=True, errors="replace",
+                           timeout=240, stdin=subprocess.DEVNULL)
+        read = _signins_parse(r.stdout) if r.returncode == 0 else []
+        if read:
+            before = {e["name"]: e for e in _signins_held()["signins"]}
+            rows = []
+            for e in read:
+                old = before.get(e["name"]) or {}
+                wins = {k: w for k, w in (old.get("windows") or {}).items() if k not in e["windows"] and not _ended(w, now)}
+                wins.update({k: dict(w, at=int(now)) for k, w in e["windows"].items()})
+                rows.append({"name": e["name"], "in_force": e["in_force"], "answer": e["answer"], "windows": wins,
+                             "at": int(now) if e["windows"] or e["answer"] != "none" else int(old.get("at") or 0)})
+            _signins_keep({"at": int(now), "signins": rows})
+    except Exception:  # noqa: BLE001  (whatever went wrong, the next reading must still be allowed)
+        read = []
+    finally:
+        _SIGNINS["busy"] = False
+    return bool(read)
+
+
+def signins_read(now=None):
+    """The sheet is open: take a reading of every sign-in, unless one is being taken or the one
+    held is newer than SIGNINS_EVERY. True when one was started."""
+    now = now or time.time()
+    if "usage" not in FEATURES or not LOGIN_SWITCH:
+        return False
+    with _SIGNINS_LOCK:
+        if _SIGNINS["busy"] or 0 <= now - max(_SIGNINS["asked"], _signins_held()["at"]) < SIGNINS_EVERY:
+            return False
+        _SIGNINS.update(busy=True, asked=now)
+    threading.Thread(target=_signins_take, daemon=True).start()
+    return True
+
+
+def signins_now(now=None):
+    """What the sheet is sent: every kept sign-in in order, with the percent left of each window
+    read for it. Which one is in force is what the switch last noted, not what was true at the
+    reading; its figures are the rings' own when those are newer."""
+    now = now or time.time()
+    held, note = _signins_held(), login_now()
+    # The note is the switch's word on a move; a sign-in put into the file by hand (ADR 0024) leaves
+    # it naming the one before, and the reading, which looked at the file itself, then knows better.
+    force = note.get("name") if note.get("at", 0) >= held["at"] else None
+    rows = []
+    for e in held["signins"]:
+        on = e["name"] == force if force else e["in_force"]
+        wins, at = dict(e["windows"]), e["at"]
+        if on:
+            for k, w in _usage_held()["windows"].items():
+                if w.get("at", 0) > (wins.get(k) or {}).get("at", 0):
+                    wins[k] = w
+                    at = max(at, w["at"])
+        rows.append({"name": e["name"], "in_force": on, "answer": e["answer"], "at": at, "windows": [
+            {"key": key, "left": max(0, min(100, round((1 - wins[key]["used"]) * 100))), "resets": int(wins[key].get("resets") or 0)}
+            for key, _ in _METERS if key in wins and not _ended(wins[key], now)]})
+    return {"every": SIGNINS_EVERY, "reading": bool(_SIGNINS["busy"]), "at": held["at"], "can_use": bool(LOGIN_SWITCH), "signins": rows}
+
+
+def signin_use(s, name):
+    """The operator chose a sign-in on the page: put it in force. Every console follows the file
+    the switch writes (this service is started again by it within seconds), idle chats at once and
+    a chat at work when it finishes. One chosen by hand stays until another is chosen or it stops
+    answering (ADR 0031)."""
+    name = str(name or "")
+    if "usage" not in FEATURES or not LOGIN_SWITCH:
+        return {"ok": False, "error": "no-switch"}
+    if not _SIGNIN_NAME.fullmatch(name) or name not in [e["name"] for e in _signins_held()["signins"]]:
+        return {"ok": False, "error": "no-such-sign-in"}
+    try:
+        # Told to wait twenty seconds for its turn, the switch has given up (exit 75, nothing done)
+        # before this stops listening: a move reported as not made must not be made minutes later.
+        r = subprocess.run(LOGIN_SWITCH + ["--wait", "20", "use", name], capture_output=True, text=True, errors="replace",
+                           timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False, "error": "failed"}
+    if r.returncode != 0:
+        # 75: the switch is held, because this service is moving sign-ins itself right now.
+        return {"ok": False, "error": "busy" if r.returncode == 75 else "failed"}
+    _keeper_log(s, "", f"sign-in {name} put in force from the page")
+    return {"ok": True, "name": name}
+
+
 def _health_word(j):
     """A site says it is well as {"status": "ok"} or as {"ok": true}."""
     return j.get("status") or ("ok" if j.get("ok") is True else "unknown")
@@ -3799,6 +5189,8 @@ def status(s, conv=""):
         "site": health, "build": build,
         "admin": s[2:],
         "live_id": conv, "screen": screen, "closed": bool(la.get("closed")),
+        # Which sign-in to Claude the chats are on, when there is more than one (no token: a name and its place).
+        "login": {k2: v for k2, v in login_now().items() if k2 in ("name", "place", "of", "why")},
         "title": _title(conv),
         "keeper": {"state": _KEEPER.get(conv, {}).get("state", ""), "tries": _KEEPER.get(conv, {}).get("tries", 0),
                    "in": max(0, int(_KEEPER.get(conv, {}).get("due", 0) - time.time()))},
@@ -3828,6 +5220,8 @@ def status(s, conv=""):
         "asking": [{"id": w["conv"], "title": _chat_name(w["conv"])} for w, o in rest if o.get("activity") == "needs-you" and w["conv"]],
         "features": sorted(FEATURES),
     }
+    if "usage" in FEATURES:
+        out["usage"] = usage_now()
     if la["activity"] == "needs-you":
         out["permission"] = _permission_prompt(pane, cur["wid"] if cur else "")
     if named and not cur and not os.path.exists(_transcript(conv)):
@@ -3835,6 +5229,77 @@ def status(s, conv=""):
             out["gone"] = not any(i.get("conv") == conv for i in _q_load(s))
     _site("status_extra", s, cur, pane, out)
     return out
+
+
+# --- the service watches itself ----------------------------------------------------------------
+# Nothing asked this service's own port whether it still answered: a hung one stayed hung until
+# someone noticed the page had stopped. Where its unit sets WatchdogSec, systemd expects a word
+# from it and starts it again when the word stops coming. The word is passed on only when the port
+# has answered /alive the way it would answer the page: the loops that were started have each begun
+# a look lately, and the locks every request takes can be had.
+ALIVE_LIMITS = {"dispatcher": 300, "notifier": 300, "keeper": 900}  # seconds a loop may go without beginning a look
+# (Taken out of the environment: what this service starts must not be handed systemd's socket.)
+NOTIFY_SOCKET = os.environ.pop("NOTIFY_SOCKET", "")
+WATCHDOG_USEC = int(os.environ.pop("WATCHDOG_USEC", "") or 0)
+_WATCH = {"said": 0.0}
+
+
+def alive(now=None):
+    now = time.monotonic() if now is None else now
+    late = sorted(name for name, at in list(_BEAT.items()) if now - at > ALIVE_LIMITS.get(name, 900))
+    held = []
+    for name, lock in (("queue", _QLOCK), ("records", _READ_LOCK)):
+        if lock.acquire(timeout=5):
+            lock.release()
+        else:
+            held.append(name)
+    return {"ok": not late and not held, "late": late, "held": held}
+
+
+def _sd_notify(word):
+    """Say a word to systemd on the socket it gave this service; False where there is none."""
+    addr = NOTIFY_SOCKET
+    if not addr:
+        return False
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as so:
+            so.sendto(word.encode(), "\0" + addr[1:] if addr[0] == "@" else addr)
+        return True
+    except OSError:
+        return False
+
+
+def _ask_alive():
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/alive" % PORT, timeout=20) as r:
+            return r.status == 200, ""
+    except urllib.error.HTTPError as exc:
+        return False, exc.read(300).decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)[:200]
+
+
+def watchdog_step(ask=_ask_alive, now=None):
+    """One look: ask the port, and pass the word to systemd only on a good answer. A bad one is
+    written down, once in ten minutes. True when the word was passed on."""
+    now = time.time() if now is None else now
+    ok, why = ask()
+    if ok:
+        return _sd_notify("WATCHDOG=1")
+    if now - _WATCH["said"] >= 600:
+        _WATCH["said"] = now
+        _keeper_log("", "", "the service's own port did not answer as alive (systemd starts it again if this goes on): " + " ".join(why.split()))
+    return False
+
+
+def watchdog_loop():
+    every = max(5.0, WATCHDOG_USEC / 4e6)
+    while True:
+        time.sleep(every)
+        watchdog_step()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -3873,6 +5338,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path.rstrip("/") or "/"
         q = parse_qs(urlparse(self.path).query)
+        if not _host_ok(self.headers):
+            return self._send(403, {"error": "not this console's name"})
+        if path == "/alive":  # (asked by the service's own watch, which is no admin; it says nothing of any chat)
+            a = alive()
+            return self._send(200 if a["ok"] else 503, a)
         s = _user_session(self.headers)
         if not s:
             return self._send(403, {"error": "no console user"})
@@ -3901,6 +5371,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, undo_status())
             if path == "/reply":
                 return self._send(200, latest_reply(s, conv))
+            if path == "/usage/signins" and "usage" in FEATURES:
+                return self._send(200, signins_now())
             if path == "/queue":
                 return self._send(200, {"queue": queue_list(s, conv or None)})
             if path == "/messages":
@@ -3908,7 +5380,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, chat(s, have=q.get("have", [""])[0], conv=conv, after=q.get("after", [""])[0],
                                             before=int(before) if before.isdigit() else None))
             if path == "/step":
-                return self._send(200, step(s, conv, q.get("id", [""])[0]))
+                return self._send(200, step(s, conv, q.get("id", [""])[0], q.get("agent", [""])[0]))
+            if path == "/turn":
+                return self._send(200, turn(s, conv, q.get("id", [""])[0]))
             if path == "/wait":
                 _saw(s, conv)
                 return self._send(200, wait(s, q.get("since", [""])[0], conv=conv))
@@ -3933,6 +5407,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if ct != "application/json" and not self.headers.get("X-Requested-With") \
                 and not self.headers.get("X-CSRFToken"):
             return self._send(403, {"error": "cross-site POST refused (missing non-simple header)"})
+        if not _host_ok(self.headers):
+            return self._send(403, {"error": "not this console's name"})
         s = _user_session(self.headers)
         if not s:
             return self._send(403, {"error": "no console user"})
@@ -3990,6 +5466,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, resume(s, self._body().get("id", "")))
             if path == "/undo" and "versions" in FEATURES:
                 return self._send(200, start_undo(self._body().get("n", 1)))
+            if path == "/usage/signins" and "usage" in FEATURES:
+                signins_read()
+                return self._send(200, signins_now())
+            if path == "/usage/now" and "usage" in FEATURES:
+                return self._send(200, {"usage": usage_fresh()})
+            if path == "/usage/use" and "usage" in FEATURES:
+                return self._send(200, signin_use(s, self._body().get("name", "")))
             if path == "/dismiss":
                 return self._send(200, dismiss(s, self._body().get("id", "")))
             if path == "/delete":
@@ -4026,4 +5509,8 @@ if __name__ == "__main__":
         _forever(keeper_loop)
     if os.environ.get("CONSOLE_NAMES", "1") != "0":
         _forever(namer_loop)
+    if "usage" in FEATURES:
+        _forever(usage_loop)
+    if WATCHDOG_USEC and NOTIFY_SOCKET:
+        _forever(watchdog_loop)
     http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

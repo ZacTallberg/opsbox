@@ -39,11 +39,14 @@ $S dokku apps:exists "$APP" >/dev/null 2>&1 || { $S dokku apps:create "$APP" >/d
 $S dokku domains:report "$APP" 2>/dev/null | grep -q "vhosts:.*\b$HOST\b" || $S dokku domains:set "$APP" "$HOST" >/dev/null 2>&1
 $S dokku ports:report "$APP" 2>/dev/null | grep -q "Ports map:.*http:80:$PORT\b" || $S dokku ports:set "$APP" "http:80:$PORT" >/dev/null 2>&1
 if ! $S dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
-  $S install -d -m 755 "/var/lib/dokku/data/storage/$APP"
+  $S install -d -m 750 "/var/lib/dokku/data/storage/$APP"
   $S dokku storage:mount "$APP" "/var/lib/dokku/data/storage/$APP:/app/data" >/dev/null 2>&1
+  # Closed to every other account on the box from the start, not at the next daily look.
+  gate="$(getent passwd "${OPSBOX_AGENT_USER:-opsagent}" | cut -d: -f6)/claude-control/storage-gate.sh"
+  [ ! -f "$gate" ] || $S env STORAGE_KEEP="${OPSBOX_AGENT_USER:-opsagent} dokku" bash "$gate" >/dev/null 2>&1 || true
   echo "   persistent storage: /var/lib/dokku/data/storage/$APP -> /app/data"
 fi
-$S dokku config:get "$APP" SECRET_KEY >/dev/null 2>&1 || $S dokku config:set --no-restart "$APP" "SECRET_KEY=$(openssl rand -hex 32)" >/dev/null
+$S opsbox-app-secret "$APP" SECRET_KEY --random 32 --keep >/dev/null
 [ "$($S dokku config:get "$APP" APP_HOST 2>/dev/null || true)" = "$HOST" ] || $S dokku config:set --no-restart "$APP" "APP_HOST=$HOST" "PORT=$PORT" >/dev/null
 plugin() { $S dokku plugin:list 2>/dev/null | grep -q "^ *$1 " || { echo "   installing the dokku $1 plugin"; $S dokku plugin:install "https://github.com/dokku/dokku-$1.git" "$1" >/dev/null; }; }
 if [ "$PG" = 1 ]; then

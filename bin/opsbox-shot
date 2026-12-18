@@ -32,10 +32,19 @@ outdir=$(cd "$(dirname "$out")" && pwd)
 tmpname=".shot-$$.png"
 local_host=""
 case "$host" in *".${OPSBOX_DOMAIN:-_none_}") local_host=$host ;; esac
-D run --rm --network host -e URL="$url" -e SIZE="$size" -e FULL="$full" -e LOCAL_HOST="$local_host" \
-  -e OUT="/out/$tmpname" -e OWNER="$(id -u):$(id -g)" -v "$outdir:/out" "$img" python -c '
+# The browser runs as nobody with no privileges and writes into a folder of its own; it is on the
+# box's own network only for a page of this box (docs/SECURITY.md).
+stage=$(mktemp -d); chmod 777 "$stage"
+trap 'rm -rf "${stage:?}" 2>/dev/null || true' EXIT
+net=()
+case "$host" in 127.0.0.1|localhost) net=(--network host) ;; esac
+[ -z "$local_host" ] || net=(--network host)
+D run --rm --init ${net[@]+"${net[@]}"} --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --memory 2g --pids-limit 512 --shm-size 512m \
+  -e HOME=/tmp -e URL="$url" -e SIZE="$size" -e FULL="$full" -e LOCAL_HOST="$local_host" \
+  -e OUT="/out/$tmpname" -v "$stage:/out" "$img" python -c '
 import os
 from playwright.sync_api import sync_playwright
+os.umask(0)
 S = {"phone": (390, 844, 2, True), "tablet": (820, 1180, 2, True), "desktop": (1440, 900, 1, False)}[os.environ["SIZE"]]
 local = os.environ["LOCAL_HOST"]
 url = os.environ["URL"]
@@ -53,8 +62,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(400)
     pg.screenshot(path=os.environ["OUT"], full_page=os.environ["FULL"] == "1")
     b.close()
-uid, gid = os.environ["OWNER"].split(":")
-os.chown(os.environ["OUT"], int(uid), int(gid))
 '
-mv "$outdir/$tmpname" "$out"
+cp "$stage/$tmpname" "$out"
+chmod 644 "$out"
 echo "$out"

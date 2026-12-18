@@ -61,7 +61,7 @@ if grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat' /etc/opsbox/claude.env; then
   [ "$perm" = "600 root" ] && ok "subscription token stored, root only" || fail "/etc/opsbox/claude.env is '$perm', want '600 root'"
   if [ "$LIVE" = 1 ]; then
     d=$(mktemp -d); chown nobody "$d"
-    out=$(cd "$d" && set -a && . /etc/opsbox/claude.env && set +a && runuser -u nobody -- env HOME="$d" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" DISABLE_AUTOUPDATER=1 \
+    out=$(cd "$d" && set -a && . /etc/opsbox/claude.env && set +a && runuser -u nobody -- env HOME="$d" DISABLE_AUTOUPDATER=1 \
       timeout 120 claude -p "Reply with the single word READY." --model "${OPSBOX_MODEL:-fable}" --effort low --tools "" --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
     rm -rf "${d:?}"
     if printf '%s' "$out" | grep -q READY; then ok "Claude answered with ${OPSBOX_MODEL}"; else fail "Claude did not answer: $(printf '%s' "$out" | tail -1 | cut -c1-160)"; fi
@@ -84,7 +84,7 @@ if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$AP/" 2>/dev/null;
 ALOG=/var/log/opsbox/actions-$(date -u +%Y-%m).jsonl; [ -e "$ALOG" ] || ALOG=/var/log/opsbox/actions.jsonl
 if [ -e "$ALOG" ]; then
   if lsattr "$ALOG" 2>/dev/null | cut -d' ' -f1 | grep -q a; then ok "action log is append-only ($(wc -l < "$ALOG") lines)"; else fail "the action log can be rewritten: $ALOG is not append-only"; fi
-  grep -qs 'tool-log.py' "/home/$U/.claude/settings.json" && ok "the agent's actions are logged (hook installed)" || fail "the action-log hook is missing from /home/$U/.claude/settings.json"
+  grep -qs '/usr/local/lib/opsbox/tool-log.py' /etc/claude-code/managed-settings.json && ok "the agent's actions are logged (hook installed)" || fail "the action-log hook is missing from /home/$U/.claude/settings.json"
   [ -n "${OPSBOX_ACTION_LOG_COPY:-}" ] && ok "action log copied to $OPSBOX_ACTION_LOG_COPY every 5 minutes" || info "the action log is not copied off the box (OPSBOX_ACTION_LOG_COPY)"
 else
   fail "there is no action log at $ALOG (install the kit again)"
@@ -109,7 +109,7 @@ if dokku apps:exists "$APP" >/dev/null 2>&1; then
       '!'*) wait_ "the operator has no console password yet: sudo opsbox-setup console password (docs/HUMAN-STEPS.md step 4)" ;;
       *) ok "the operator '$OPERATOR' has a password"
          if [ "$(sqlite3 "file:$db?mode=ro" "select count(*) from studio_secondstep where confirmed=1" 2>/dev/null)" = 1 ]; then ok "the sign-in has its second step (an authenticator code)"
-         else wait_ "the sign-in is a password alone: set up the second step at https://$HOST/studio/console/second-step/ (docs/HUMAN-STEPS.md step 5)"; fi ;;
+         else wait_ "no second step yet: the console opens nothing but the page that sets one up, https://$HOST/studio/console/second-step/ (docs/HUMAN-STEPS.md step 5)"; fi ;;
     esac
   fi
 else
@@ -137,7 +137,7 @@ if [ "$LIVE" = 1 ] && command -v opsbox-update >/dev/null 2>&1; then
   upd=$(opsbox-update --check 2>&1); code=$?
   case "$code" in
     0) ok "nothing upstream that this box does not have" ;;
-    10) info "$(printf '%s' "$upd" | head -1) Run opsbox-update, or ask the console to update itself." ;;
+    10) info "$(printf '%s' "$upd" | head -1) opsbox-update --check shows them and names the version to take; or ask the console to update itself." ;;
     *) info "upstream was not asked: $(printf '%s' "$upd" | tail -1)" ;;
   esac
 fi

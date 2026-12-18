@@ -12,7 +12,9 @@ __ABOUT__
   `/var/lib/dokku/data/storage/__APP__/` on the box and survives every ship. Schema changes are Django
   migrations; they run when the container starts. Before a change to an app that holds real entries,
   keep a copy of that folder and rehearse the migration on the copy.
-- **Settings** come from the environment: `sudo dokku config:set __APP__ KEY=value`. Secrets never go in
+- **Settings** come from the environment: `sudo dokku config:set __APP__ KEY=value`. A secret is set with
+  `sudo opsbox-app-secret __APP__ KEY` instead (the value on its standard input, or `--random`): sudo
+  writes command lines into the system log. Secrets never go in
   the repository (the box's repositories refuse pushes that contain them).
 - **The contract with `ship`:** the image listens on `$PORT` (5000), and the front page carries
   `<meta name="build" content="build-<sha>">` from `app/build_sha.txt`, signed in or not. Keep both when
@@ -41,5 +43,11 @@ __ABOUT__
   `tell_owner("New sign-up", "Maria is bringing lasagne")`. The box passes it on within a minute
   (`opsbox-notify --status` says whether any device would hear it: they turn on "Notify me" in the
   console's menu). Six an hour at most, so keep it to what they would want to be interrupted for.
+- **The look is set once** in `app/static/app/site.css`: colours, typefaces and widths are variables at
+  the top, and `app/templates/app/base.html` holds the header, the menu and the footer. A change of
+  colour or of the menu is one edit there, never one per page.
+- **A form whose messages reach the owner** is ready: `{% include "app/parts/message_form.html" %}` on
+  any page. What is sent is kept (the owner reads it at `/inbox/`, signed in through the console), a
+  hidden field catches robots, sends are limited, and the owner's phone is told (`tell_owner`, above).
 - `NOINDEX=1` in the app's settings keeps search engines out (every answer and `/robots.txt` say so).
   Set it for anything with people's names in it.

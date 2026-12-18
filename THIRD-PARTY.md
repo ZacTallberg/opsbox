@@ -13,3 +13,8 @@ Vendored, unmodified, in `console/studio/static/studio/`:
 Installed by the scripts, not included here: dokku, Docker, nginx, cloudflared, Node.js, Claude Code,
 tmux, Django, uvicorn, whitenoise, Playwright. Each is under its own license and terms.
 Claude Code is used under your own Anthropic subscription and its terms.
+
+## Typefaces
+
+`console/studio/static/studio/fonts/`: **Inter** (Rasmus Andersson) and **Playfair Display** (Claus
+Eggers Sørensen), both under the SIL Open Font License 1.1, served from the console itself.

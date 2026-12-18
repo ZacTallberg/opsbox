@@ -16,7 +16,7 @@ so it runs in this session with their keyboard, or in their own terminal on the 
 | 2 | Authorize the tunnel | public addresses | 2 min |
 | 3 | Link the Claude subscription | the agent | 2 min |
 | 4 | Choose the console password | signing in | 1 min |
-| 5 | Set up the second sign-in step | signing in safely | 2 min |
+| 5 | Set up the second sign-in step | signing in at all | 2 min |
 | 6 | Decide how freely the agent acts | the first chat | 1 min |
 | 7 | Say where backups go | not losing data | 5 min |
 | 8 | Optional: notifications, your git host | convenience | 5 min |
@@ -88,7 +88,7 @@ not an API key and nothing is billed per request.
    the box to use**, and click **Authorize**.
 3. The page shows a code. Paste it into the waiting command. It prints a token starting `sk-ant-oat`,
    good for a year. It is shown once.
-4. On the box run: `sudo ~/opsbox/install/30-agent.sh token` and paste the token when asked. It is not
+4. In your own SSH session on the box (not through the agent's chat) run: `sudo ~/opsbox/install/30-agent.sh token` and paste the token when asked. It is not
    shown, and it is stored in `/etc/opsbox/claude.env`, readable by root only.
 
 The agent then runs `sudo install/30-agent.sh verify`, which makes one real request and says exactly
@@ -102,7 +102,7 @@ console follows by itself, and the old token is kept so you can go back ([RUNBOO
 
 ## 4. Choose the console password
 
-`sudo ~/opsbox/install/40-console.sh password`
+`sudo ~/opsbox/install/40-console.sh password`, typed in your own SSH session on the box.
 
 It asks twice and shows nothing. 14 characters or more; a few random words is fine. This password plus
 step 5 is everything between the internet and an agent with root on your box, so do not reuse one.
@@ -111,7 +111,8 @@ There is one account, yours. Nobody else can be added from the page.
 
 ## 5. Set up the second sign-in step
 
-Sign in at `https://ops.<domain>`, open the menu, choose **Sign-in second step**, and follow the page:
+Sign in at `https://ops.<domain>` with the password. The console opens nothing until this step is
+done: it takes you straight to the page that sets it up.
 
 1. Add the console to an authenticator. Your phone's own Passwords app works, as does any authenticator
    or password manager: tap the link on the phone, or type the key shown.
@@ -119,7 +120,16 @@ Sign in at `https://ops.<domain>`, open the menu, choose **Sign-in second step**
 3. The page shows eight recovery codes **once**. Put them somewhere that is not the phone.
 
 From then on a sign-in needs the password and a code. Lost the phone and the codes? From a shell on the
-box: `sudo dokku run ops python manage.py secondstep off`.
+box: `sudo dokku run ops python manage.py secondstep off`, then set it up again at once. The agent will
+not do this for someone who asks in a chat.
+
+## Keys to other services
+
+When a job needs the agent to act on another service for you (make a server at DigitalOcean, publish
+to Cloudflare), it will ask for a key **on the console's Keys page** (menu, **Keys**), never in a chat.
+Make the key at the service with only the permissions the job needs, paste it on that page, and the
+page tells you what the key reaches. It is kept where only root on your box can read it; the agent can
+use it and is never shown it. Remove it there when the job is done, and revoke it at the service.
 
 ## 6. Decide how freely the agent acts
 

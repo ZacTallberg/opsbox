@@ -1,0 +1,4 @@
+# Who may sign a release of this kit (the format of ssh's allowed_signers). opsbox-update takes a
+# version only when it carries a tag signed by a key named here. Installed once, as
+# /etc/opsbox/release-signers, and never replaced by an update.
+releases@opsbox namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAFdiKe7zobDunKY+wlRcaOiYcenzJvGJx4nzNK7WrJN

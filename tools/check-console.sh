@@ -54,6 +54,30 @@ grep -q 'CONSOLE_ASK_WAIT=' "$b" || { echo "FAIL: a question nobody answers woul
 grep -q "for f in .*login-apply.sh.*; do install" "$b" && grep -q 'opsbox-login.path' "$b" || { echo "FAIL: a changed sign-in to Claude would no longer reach the console by itself"; exit 1; }
 grep -q 'CONSOLE_SIGNOUT_MARK=' "$b" || { echo "FAIL: signing out every device would leave open terminals and notifications behind"; exit 1; }
 if { sed -n '/^common="/,/^RestartSec=[0-9]*"$/p' "$b"; sed -n '/opsbox-tmux.service <<UNIT/,/^UNIT$/p' "$b"; } | grep -n 'SIGNOUT_MARK\|ASK_WAIT\|NTFY'; then echo "FAIL: a setting of the two services was put in the text the backbone's unit shares: installing it would end every conversation"; exit 1; fi
+echo "==> what the security review closed must stay closed (docs/SECURITY.md)"
+[ "$(grep -c 'proxy_set_header Cookie "";' "$b")" = 2 ] || { echo "FAIL: nginx would pass the operator's session cookie to the two host services again"; exit 1; }
+grep -q 'REQUIRE_SECOND_STEP", "1")' "$tmp/console/project_site/settings.py" || { echo "FAIL: a fresh console would open on a password alone"; exit 1; }
+grep -q 'install -o root -g root -m 755 key-store.py /usr/local/bin/opsbox-key' "$b" && grep -q 'install -d -o root -g root -m 700 /etc/console-keys' "$b" \
+  && grep -q 'install -d -o root -g root -m 700 "$KEYS/in" "$KEYS/tmp"' "$b" && grep -q 'DirectoryNotEmpty=$KEYS/in' "$b" && grep -q 'enable -q --now opsbox-keys.path' "$b" \
+  || { echo "FAIL: the Keys page would leave keys where nothing takes them in, or where more than root can read"; exit 1; }
+for f in bin/opsbox-site-capture bin/opsbox-site-compare bin/opsbox-shot; do
+  grep -q -- '--user 65534:65534 --cap-drop ALL --security-opt no-new-privileges' "$tmp/$f" || { echo "FAIL: $f would run its browser as root again"; exit 1; }
+  if grep -n 'D run' "$tmp/$f" | grep -q -- '--network host'; then echo "FAIL: $f would always put its browser on the box's own network"; exit 1; fi
+done
+if grep -n 'CLAUDE_CODE_OAUTH_TOKEN="\$' "$tmp"/bin/* "$tmp"/install/*.sh | grep -v '^\S*:[0-9]*:\s*#'; then echo "FAIL: the Claude token would be on a command line, where every account can read it"; exit 1; fi
+bash "$tmp/tools/test_update.sh" "$tmp/bin/opsbox-update"
+grep -q '/etc/claude-code/managed-settings.json' "$b" && grep -q 'env -u OPS_TOOL_LOG -u OPS_TOOL_LOG_DIR /usr/bin/python3 /usr/local/lib/opsbox/tool-log.py' "$b" \
+  || { echo "FAIL: the action log's hook would be back in a file the agent's own account can change"; exit 1; }
+[ -s "$tmp/install/release-signers" ] && grep -q 'install/release-signers" /etc/opsbox/release-signers' "$tmp/install/40-console.sh" && grep -q 'verify-tag' "$tmp/bin/opsbox-update" \
+  || { echo "FAIL: an update would take whatever was pushed upstream, signed or not"; exit 1; }
+grep -q 'outbox.sh /usr/local/bin/outbox' "$b" && grep -q 'OUTBOX_DIR=%s' "$b" || { echo "FAIL: bringup.sh does not install outbox, or does not say where the outbox is"; exit 1; }
+bash "$tmp/tools/test_outbox.sh" "$tmp/kit/outbox.sh"
+grep -q 'CONSOLE_FW_SERVE=$U' "$b" || { echo "FAIL: another account could answer on the console's ports while a service restarts"; exit 1; }
+grep -q 'Environment=CONSOLE_HOSTS=$HOST' "$b" || { echo "FAIL: the control service would answer under any name a web page gave this machine"; exit 1; }
+grep -q 'studio.passwords.EndSignInsOnChange' "$tmp/console/project_site/settings.py" || { echo "FAIL: a changed password would leave the old sign-ins open"; exit 1; }
+grep -q 'install -o root -g root -m 755 box-state.py /usr/local/bin/opsbox-box' "$b" && grep -q 'install -d -o root -g root -m 700 "$BOX/in" "$BOX/tmp"' "$b" \
+  && grep -q 'enable -q --now opsbox-box.path opsbox-box.timer' "$b" \
+  || { echo "FAIL: the Your box page would show nothing, or leave what it asks for where nothing takes it in"; exit 1; }
 grep -q 'Upholds=opsbox-termd.service opsbox-api.service' "$b" || { echo "FAIL: one failed run of the firewall unit at boot would leave the console down"; exit 1; }
 grep -q 'git archive HEAD kit bin template install' "$tmp/tools/ship-console.sh" && grep -q 'cp -r ../install /usr/local/share/opsbox/install' "$b" || { echo "FAIL: an update would leave the box with the setup scripts it was first installed with (opsbox-setup)"; exit 1; }
 grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }
@@ -76,6 +100,10 @@ if sudo -n true 2>/dev/null && command -v iptables >/dev/null 2>&1; then
   bash "$tmp/tools/test_log_files.sh" "$tmp/kit/log-files.sh" "$tmp/kit/tool-log.py"
   echo "==> a changed sign-in to Claude reaches the backbone without restarting it"
   bash "$tmp/tools/test_login_apply.sh" "$tmp/kit/login-apply.sh"
+  echo "==> keys the operator gives the box: root's alone, used without being seen (docs/ADR/0028)"
+  bash "$tmp/tools/test_key_store.sh" "$tmp/kit/key-store.py"
+  echo "==> the Your box page's watcher: what it finds, what it takes, what it refuses (docs/ADR/0034)"
+  bash "$tmp/tools/test_box_state.sh" "$tmp/kit/box-state.py"
 else
   echo "==> the console's firewall rule: SKIPPED (needs sudo and iptables)"
 fi
@@ -95,14 +123,16 @@ echo "==> app image: sign-in, console, upload, outbox, single sign-on"
 sha=$(git -C "$repo" rev-parse --short=7 HEAD)
 echo "$sha" > "$tmp/console/app/build_sha.txt"
 D build -q -t "$app:$sha" "$tmp/console" >/dev/null
-D run --rm -e SECRET_KEY=check -e DEBUG=0 -e APP_HOST=ops.check.test -e ALLOWED_HOSTS='*' \
+D run --rm -e SECRET_KEY=check -e DEBUG=0 -e APP_HOST=ops.check.test -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 \
   -e SSO_TARGETS=shop=https://shop.check.test/sso/ -w /app -v "$repo/tools/check_console_app.py:/check.py:ro" \
   "$app:$sha" sh -c 'PYTHONPATH=/app python /check.py'
 if [ "${SKIP_BROWSER:-0}" = 1 ]; then
   echo "==> console page in a browser: SKIPPED (SKIP_BROWSER=1)"
 else
   echo "==> console page in a browser at phone size"
-  CONSOLE_CHECK_SIGNIN=1 CONSOLE_MENU_ROWS=files,secondstep,signout "$repo/tools/check_console_page.sh" "$app:$sha"
+  CONSOLE_CHECK_SIGNIN=1 CONSOLE_MENU_ROWS=boxrow,files,secondstep,keys,signout "$repo/tools/check_console_page.sh" "$app:$sha"
+  echo "==> the Files page, run for real and driven in a browser (docs/ADR/0037)"
+  "$repo/tools/check_files_page.sh" "$app:$sha"
   echo "==> an existing site is taken down, and a rebuild is held against it (docs/SITES.md)"
   bash "$tmp/tools/test_site_tools.sh" "$tmp/bin/opsbox-site-capture" "$tmp/bin/opsbox-site-compare"
 fi

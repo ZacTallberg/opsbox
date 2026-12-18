@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# opsbox-uninstall: take this kit off the box.
+#   sudo opsbox-uninstall            say what would be removed and what would be left; changes nothing
+#   sudo opsbox-uninstall --remove   do it (asks you to type this machine's name first)
+#     --and-agent-home               also delete the agent account's home: every conversation, its ssh key
+#     --and-logs                     also delete the action log (/var/log/opsbox)
+# Never touched: your apps and their data (dokku, /var/lib/dokku), the repositories in /srv/git,
+# Docker, nginx, and your backups. Take those away yourself if you mean to.
+# Not something a box can do for you: the Claude token and the Cloudflare tunnel still work
+# elsewhere until you revoke them where they were made. This says where.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run it with sudo" >&2; exit 2; }
+remove=0; home=0; logs=0
+for a in "$@"; do case "$a" in --remove) remove=1 ;; --and-agent-home) home=1 ;; --and-logs) logs=1 ;; *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac; done
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env 2>/dev/null || true
+U="${OPSBOX_AGENT_USER:-opsagent}"; APP="${OPSBOX_OPS_APP:-ops}"
+units=$(ls /etc/systemd/system 2>/dev/null | grep -E '^opsbox-.*\.(service|timer|path)$' || true)
+files="/etc/opsbox /etc/console-keys /etc/sudoers.d/$U /etc/cron.d/opsbox-canary /etc/cron.d/opsbox-backup /etc/needrestart/conf.d/50-opsbox-backbone.conf
+/usr/local/bin/ship /usr/local/bin/chatwork /usr/local/share/opsbox /usr/local/lib/opsbox /var/lib/opsbox /etc/cloudflared /root/.cloudflared
+/etc/systemd/system/cloudflared.service /home/dokku/$APP/nginx.conf.d/console.conf"
+say() { printf '%s\n' "$*"; }
+say "This takes the opsbox kit off $(hostname)."
+say ""
+say "Removed:"
+say "  - the console's services: $(echo $units | wc -w) units (the chats end), the Cloudflare tunnel's service and its credentials"
+say "  - the console app '$APP' and its data (its sign-in, its uploads)"
+say "  - the kit's commands (opsbox-*, ship, chatwork), its settings (/etc/opsbox, with the Claude token), saved keys (/etc/console-keys)"
+say "  - the agent account's right to sudo$([ "$home" = 1 ] && echo ', the account and its home (every conversation)' || echo '; the account is locked and its home kept')"
+say "  - $([ "$logs" = 1 ] && echo 'the action log' || echo 'not the action log (/var/log/opsbox is kept; --and-logs removes it)')"
+say "Left as they are: your other apps and their data, /srv/git, dokku, Docker, nginx, your backups."
+say ""
+say "Still yours to do, because only you can:"
+say "  - revoke the Claude token: claude.ai, Settings, Claude Code (it works for a year wherever a copy is)"
+say "  - delete the tunnel and the '*' DNS record in the Cloudflare dashboard (Zero Trust, Networks, Tunnels)"
+say "  - revoke any key you saved on the Keys page at the service that issued it"
+say "  - your backups hold copies of all of the above"
+[ "$remove" = 1 ] || { say ""; say "Nothing was changed. To do it: sudo opsbox-uninstall --remove"; exit 0; }
+if [ -t 0 ]; then
+  read -r -p "Type this machine's name ($(hostname)) to go ahead: " typed
+  [ "$typed" = "$(hostname)" ] || { echo "not removed" >&2; exit 1; }
+elif [ "${OPSBOX_UNINSTALL_CONFIRM:-}" != "$(hostname)" ]; then
+  echo "not at a terminal: set OPSBOX_UNINSTALL_CONFIRM to this machine's name to go ahead" >&2; exit 1
+fi
+set +e
+for u in $units cloudflared.service; do systemctl disable -q --now "$u" 2>/dev/null; done
+for c in OPSBOX OPSBOXS; do
+  iptables -S OUTPUT 2>/dev/null | grep -- "-j $c\$" | sed 's/^-A/-D/' | while read -r r; do iptables $r; done
+  iptables -F "$c" 2>/dev/null; iptables -X "$c" 2>/dev/null
+done
+dokku apps:exists "$APP" >/dev/null 2>&1 && dokku apps:destroy "$APP" --force >/dev/null 2>&1
+rm -rf "/var/lib/dokku/data/storage/${APP:?}"
+for u in $units; do rm -f "/etc/systemd/system/${u:?}"; done
+for f in $files; do rm -rf "${f:?}"; done
+for f in /usr/local/bin/opsbox-*; do [ "$f" = /usr/local/bin/opsbox-uninstall ] || rm -f "${f:?}"; done
+rm -rf /opt/opsbox-kit-*
+# The log hook is taken out of root's settings for Claude Code; anything else there is left.
+python3 - <<'PY'
+import json, os
+p = "/etc/claude-code/managed-settings.json"
+try:
+    d = json.load(open(p))
+except (OSError, ValueError):
+    d = None
+if isinstance(d, dict):
+    pre = [g for g in d.get("hooks", {}).get("PreToolUse", []) if not any("opsbox/tool-log.py" in h.get("command", "") for h in g.get("hooks", []))]
+    if pre:
+        d["hooks"]["PreToolUse"] = pre
+    else:
+        d.get("hooks", {}).pop("PreToolUse", None)
+        if not d.get("hooks"):
+            d.pop("hooks", None)
+    if d:
+        json.dump(d, open(p, "w"), indent=2)
+    else:
+        os.remove(p)
+PY
+if id "$U" >/dev/null 2>&1; then
+  pkill -u "$U" 2>/dev/null; sleep 1
+  if [ "$home" = 1 ]; then userdel -r "$U" 2>/dev/null; else usermod -L -s /usr/sbin/nologin "$U" 2>/dev/null; fi
+fi
+if [ "$logs" = 1 ]; then chattr -R -a /var/log/opsbox 2>/dev/null; rm -rf /var/log/opsbox; fi
+systemctl daemon-reload
+systemctl reload nginx 2>/dev/null
+rm -f /usr/local/bin/opsbox-uninstall
+say ""
+left=$(ls -d /etc/opsbox /etc/console-keys /etc/sudoers.d/"$U" /opt/opsbox-kit-* /usr/local/bin/opsbox-* 2>/dev/null | tr '\n' ' ')
+say "Removed. What is left of it: ${left:-nothing}."
+say "Now revoke the Claude token and delete the tunnel, as listed above."
