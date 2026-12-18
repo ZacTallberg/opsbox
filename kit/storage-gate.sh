@@ -17,6 +17,7 @@ ROOT="${STORAGE_ROOT:-/var/lib/dokku/data/storage}"
 KEEP="${STORAGE_KEEP:-dokku}"
 check=0; [ "${1:-}" = --check ] && check=1
 open=0
+shopt -s dotglob nullglob  # a folder or file whose name starts with a dot is closed like any other
 for d in "$ROOT"/*/; do
   d="${d%/}"
   [ -d "$d" ] && [ ! -L "$d" ] || continue

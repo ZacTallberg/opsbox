@@ -81,9 +81,18 @@ def handle(route):
         out = {"ok": True, "next": "/studio/console/"} if body.get("code") else {"ok": False, "need": "code"}
         return route.fulfill(status=200 if out["ok"] else 401, content_type="application/json", body=json.dumps(out))
     if path == "studio/console/":
-        return route.fulfill(status=200, content_type="text/html; charset=utf-8", path="/page/console.html")
+        # The policy the app sends with the page, in its report-only form: what it would refuse is
+        # reported (and gathered below) while this check's own probes, which the policy would also
+        # refuse, still run.
+        csp = open("/page/console.csp").read() if os.path.isfile("/page/console.csp") else ""
+        headers = {"Content-Type": "text/html; charset=utf-8"}
+        if csp:
+            headers["Content-Security-Policy-Report-Only"] = csp
+        return route.fulfill(status=200, headers=headers, path="/page/console.html")
     if path.startswith("static/"):
         f = os.path.join("/page/static", path[len("static/"):])
+        if not os.path.isfile(f):
+            state.setdefault("missing", []).append(path)
         return route.fulfill(status=200, path=f) if os.path.isfile(f) else route.fulfill(status=404, body="")
     if path.startswith("console-api/"):
         if state["down"]:
@@ -143,7 +152,11 @@ def handle(route):
             state["deleted"].discard(body["id"])
             out = {"ok": True, "id": body["id"]}
         elif p == "/versions":
-            out = {"versions": [{"sha": "abc1234", "summary": "Hours on the home page", "at": 1797386000, "current": True}]}
+            out = {"versions": state.get("versions") or [{"sha": "abc1234", "summary": "Hours on the home page", "at": 1797386000, "current": True, "back": 0}]}
+        elif p == "/undo":
+            out = {"ok": True, "target": "x"}
+        elif p == "/deploys":
+            out = {"deploys": [{"at": 1797386250, "summary": "A commit, already in the versions"}] + (state.get("changes") or [])}
         elif p == "/undo-status":
             out = {"running": False, "target": "", "done": False}
         elif p == "/dismiss":
@@ -188,7 +201,10 @@ with sync_playwright() as pw:
     if not signin:
         del state["signin"]
         page.goto("http://console.test/studio/console/")
-    page.on("console", lambda m: blocked.append(m.text) if "Content Security Policy" in m.text else None)
+    # What the console page's own policy would refuse (it is sent report-only here, see route()).
+    # This check's probes run as evaluated strings, which the policy also refuses: not the page's.
+    would = []
+    page.on("console", lambda m: (would if "Report Only" in m.text or "report-only" in m.text else blocked).append(m.text) if "Content Security Policy" in m.text else None)
     if signin:
         page.goto("http://console.test/")
         page.fill('input[name="username"]', "zac")
@@ -258,6 +274,26 @@ with sync_playwright() as pw:
     page.click("#tabvers")
     page.wait_for_function("document.getElementById('versionlist').innerText.indexOf('Hours on the home page') >= 0", timeout=8000)
     shown = page.is_visible("#previewtoggle") and page.is_visible("#tabvers") and page.is_visible("#versionlist")
+    # After an undo the live version is not the newest row. Restore is offered only on rows before the
+    # live one, and asks for that many publishes back from it, never for "0" (which once rolled the
+    # newest change away).
+    state["versions"] = [{"sha": "ccc", "summary": "Newest change", "at": 1797386300, "current": False, "back": 0},
+                         {"sha": "bbb", "summary": "Hours on the home page", "at": 1797386200, "current": True, "back": 0},
+                         {"sha": "aaa", "summary": "First version", "at": 1797386100, "current": False, "back": 1}]
+    state["changes"] = [{"at": 1797386280, "summary": "Published the poem 'Salt'", "kind": "magazine"}]
+    page.click("#tabvers")
+    page.wait_for_function("document.getElementById('versionlist').innerText.indexOf('First version') >= 0", timeout=8000)
+    page.wait_for_function("document.getElementById('changelist').innerText.indexOf('Salt') >= 0", timeout=8000)
+    check("a site's changes that are not publishes are listed under the versions, and commits are not repeated there",
+          "Changes to the magazine" in page.inner_text("#changelist") and "A commit" not in page.inner_text("#changelist") and not page.query_selector("#changelist button"), page.inner_text("#changelist"))
+    state["changes"] = None
+    vers = page.eval_on_selector_all("#versionlist .ver", "els => els.map(e => [e.innerText.replace(/\\s+/g, ' ').trim(), (e.querySelector('button.restore') || {dataset: {}}).dataset.n || ''])")
+    page.once("dialog", lambda d: d.accept())
+    page.click("#versionlist button.restore")
+    page.wait_for_timeout(600)
+    check("only a version before the live one can be restored, and Restore asks for it by its distance from the live one",
+          [v[1] for v in vers] == ["", "", "1"] and "Undone" in vers[0][0] and "Live" in vers[1][0] and ("/undo", {"n": 1}) in state["posts"], (vers, state["posts"][-1:]))
+    state["versions"] = None
     state["features"] = []
     page.wait_for_function("document.getElementById('tabs').hidden", timeout=8000)
     check("preview and versions show only when the service has them, and go when it does not",
@@ -326,6 +362,19 @@ with sync_playwright() as pw:
     state["helpers"] = None
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
     check("commands it left running are named too, and the line goes when nothing is left", not page.is_visible("#chatact") and page.query_selector(".cutcard") is None)
+    # An agent that has frozen (ADR 0023): its screen says working and has not moved. The page says
+    # so, with when it is started again, in place of a working line that would be a lie.
+    state["work"] = {"phrase": "Roosting…", "elapsed": 420, "stuck": 70, "restart_in": 110}
+    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('not responding') >= 0", timeout=8000)
+    page.wait_for_timeout(1200)
+    said = (page.inner_text("#chatactx"), page.inner_text("#chatactslow"))
+    page.screenshot(path="/out/console-stuck-390.png")
+    wide = page.evaluate("document.documentElement.scrollWidth")
+    whole = page.evaluate("(function(){var e=document.getElementById('chatactslow');return e.scrollWidth<=e.clientWidth+1})()")
+    state["work"] = None
+    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
+    check("a chat whose agent has frozen says it is not responding and when it is started again, in full at phone width",
+          said[0] == "Not responding" and "Nothing has moved for 1m 1" in said[1] and "It is started again in 1m " in said[1] and wide <= 390 and whole and not page.is_visible("#chatact"), (said, wide, whole))
     # Another chat has stopped to ask (ADR 0018): on 2026-12-17 one waited two hours for an answer
     # behind a small number on the Chats button. The page names it whichever chat is on screen.
     quiet = page.is_hidden("#asking")
@@ -517,6 +566,11 @@ with sync_playwright() as pw:
     page.wait_for_function("document.getElementById('toast').textContent.indexOf('New chat') >= 0", timeout=8000)
     check("New chat asks the service for one and says the last keeps running", any(p == "/new" for p, _ in state["posts"]) and "keeps running" in page.inner_text("#toast"), page.inner_text("#toast"))
     check("no script errors", not errors, errors)
+    own = [w for w in would if "unsafe-eval" not in w and "eval" not in w.lower().split("because")[0]]
+    has_policy = os.path.isfile("/page/console.csp") and bool(open("/page/console.csp").read().strip())
+    check("nothing the page does is refused by the policy the app sends with it (%s), and every file it asks this site for is there"
+          % ("%d refusals seen, all of this check's own probes" % len(would) if has_policy else "this app sends none"),
+          not own and not state.get("missing") and (bool(would) or not has_policy), (own[:3], state.get("missing")))
     # The same with a finger: a touch screen sends a long press its own way (a context menu event on
     # Android, a held pointer on an iPhone), and a tap must still open the chat.
     state.update(live=A, deleted=set(), posts=[])

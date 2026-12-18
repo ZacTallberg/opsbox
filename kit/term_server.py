@@ -30,6 +30,7 @@ import os
 import pty
 import re
 import signal
+import time
 import struct
 import subprocess
 import sys
@@ -57,6 +58,7 @@ LAUNCH = _env("TERM_CMD", "claude")
 SOCK = _env("TERM_TMUX_SOCKET", "claude")
 SESSION = _env("TERM_TMUX_SESSION", "ops")
 LIVE_DIR = os.path.expanduser("~/claude-control/live")
+SIGNOUT_MARK = os.environ.get("CONSOLE_SIGNOUT_MARK", "")
 DEF_COLS, DEF_ROWS = 100, 30
 # The shared tmux window is a FIXED size (window-size manual), independent of any browser
 # client, so the CLI never wraps its "esc to interrupt" footer that the control plane reads.
@@ -209,16 +211,30 @@ async def handler(ws):
         except Exception:
             pass
 
+    async def until_signed_out():
+        # "Sign out every device" in the app starts a new generation in this file. A terminal
+        # opened before that belongs to a sign-in that has ended, wherever it is open.
+        opened = time.time()
+        while True:
+            await asyncio.sleep(15)
+            try:
+                if SIGNOUT_MARK and os.path.getmtime(SIGNOUT_MARK) > opened:
+                    await ws.close(1008, "signed out")
+                    return
+            except OSError:
+                pass
+
     out_task = loop.create_task(pump_out())
     in_task = loop.create_task(pump_in())
+    gone_task = loop.create_task(until_signed_out())
     try:
-        await asyncio.wait({out_task, in_task}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({out_task, in_task, gone_task}, return_when=asyncio.FIRST_COMPLETED)
     finally:
         try:
             loop.remove_reader(fd)
         except Exception:
             pass
-        for tk in (out_task, in_task):
+        for tk in (out_task, in_task, gone_task):
             tk.cancel()
         try:
             os.kill(pid, signal.SIGTERM)   # end THIS tmux attach client (not the session)

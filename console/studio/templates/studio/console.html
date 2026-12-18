@@ -403,7 +403,8 @@
   .undobar .prog { font-size:.78rem; color:var(--work); display:flex; align-items:center; gap:8px; padding:8px 10px;
     background:var(--work-soft); border-radius:10px; }
   .undobar .prog .spin { width:13px; height:13px; border:2px solid var(--line); border-top-color:var(--work); border-radius:99px; animation:spin 1s linear infinite; }
-  #versionlist { position:relative; padding-left:12px; }
+  #versionlist, #changelist { position:relative; padding-left:12px; }
+  #changelist .vhint { margin:14px 0 4px -12px; }
   #versionlist::before { content:''; position:absolute; left:21px; top:18px; bottom:18px; width:1px; background:var(--line2); }
   .ver { display:flex; align-items:center; gap:12px; width:100%; padding:9px 8px 9px 4px; position:relative; border-radius:11px; }
   .ver .vdot { flex:0 0 auto; width:11px; height:11px; border-radius:99px; background:var(--bg); box-shadow:inset 0 0 0 2px var(--line2); position:relative; z-index:1; }
@@ -552,6 +553,7 @@
       <div class="vhint">Every publish is saved. Restore any version to put it back live.</div>
       <div class="undobar" id="undobar"></div>
       <div id="versionlist"></div>
+      <div id="changelist"></div>
     </div>
   </div>
   <div class="dfoot">
@@ -771,7 +773,7 @@
   window.addEventListener('pageshow', function (e) { if (e.persisted) comeBack(); });
   function setSendMode(w) { if (w === working) return; working = w; updateComposer(); }
   sendBtn.onclick = function () { haptic();
-    if (working && !hasText()) { api('/interrupt', {}).then(function () { toast('Stopped'); poll(); pollMessages(); }); return; }
+    if (working && !hasText()) { api('/interrupt', {}).then(function (r) { toast(r && r.restarted ? 'Stopped. It was not responding, so it was started afresh' : 'Stopped'); poll(); pollMessages(); }); return; }
     doSend(false);
   };
   sendNowBtn.onclick = function () { doSend(true); };
@@ -796,7 +798,7 @@
         api('/queue/send-now', { id: b.dataset.now }).then(function (r) {
           renderQueue(r.queue || []);
           if (!r.ok) { if (q) { pendingUsers = pendingUsers.filter(function (p) { return p !== q.text; }); lastChatKey = ''; pollMessages(); }
-            toast(r.error === 'waiting-on-approval' ? 'Answer the Allow / Don’t question first' : 'Could not send'); }
+            toast(r.error === 'waiting-on-approval' ? 'Answer the Allow / Don’t question first' : r.error === 'not responding' ? 'It is not responding: this goes in when it is started again' : 'Could not send'); }
           else poll();
         }).catch(function () { toast('Could not send'); }); };
     });
@@ -1296,6 +1298,12 @@
     var d = { text: act.plain || act.phrase || 'Working…', count: (act.steps ? '· step ' + act.steps : '') + (act.helpers ? (act.steps ? ' ' : '') + '· ' + plural(act.helpers, 'helper') : ''),
       note: act.note || '', slow: '', step: line };
     if (SITE.working) { try { d = SITE.working(act, d, fmtDur) || d; } catch (e) {} }
+    // Its screen says working and has not moved: the agent has frozen. Said in every console's words.
+    var gone = act.stuck ? (Date.now() - act.stuckAt) / 1000 : 0;
+    if (act.stuck) { d.text = 'Not responding'; d.note = ''; d.step = '';
+      d.slow = 'Nothing has moved for ' + fmtDur(act.stuck + gone) + '. ' + (act.restartIn < 0
+        ? 'Starting it again has not helped, or its screen is not one the console can read. It needs you: Stop starts it afresh at its prompt.'
+        : 'It is started again ' + (act.restartIn - gone > 1 ? 'in ' + fmtDur(act.restartIn - gone) : 'in a moment') + ' and carries on from where it was.'); }
     put('chatactx', d.text);
     put('chatacttm', act.at ? fmtDur(act.base + (Date.now() - act.at) / 1000) : '');
     put('chatactcnt', d.count); put('chatactnote', d.note); put('chatactslow', d.slow); put('chatactstep', d.step);
@@ -1350,6 +1358,7 @@
       if (outbox.length) flushOutbox(); else if ($('owed') && !$('owed').hidden) saveOutbox();
       $('dot').className = 'dot ' + (s.activity || '');
       $('statetext').textContent = LABEL[s.activity] || (s.site === 'ok' ? 'ready for you' : 'checking…');
+      if (s.activity === 'working' && s.stuck) $('statetext').textContent = 'not responding…';
       setSendMode(s.activity === 'working');
       if (s.live_id && s.live_id !== lastLiveId) {
         var changed = !!lastLiveId; if (changed) { touchSeen(); idleStreak = 0; tail = null; bgSince = 0; } lastLiveId = s.live_id; arrive();
@@ -1377,11 +1386,12 @@
       if (act.on) {
         if ((s.step || '') !== act.step || (s.steps || 0) !== act.steps || !act.stepAt) act.stepAt = Date.now();
         act.phrase = s.phrase || ''; act.step = s.step || ''; act.quiet = s.quiet || 0; act.quietAt = Date.now();
+        act.stuck = s.stuck || 0; act.stuckAt = Date.now(); act.restartIn = s.restart_in || 0;
         act.plain = s.plain || ''; act.steps = Math.max(s.steps || 0, 0); act.note = s.note || '';
         act.waiting = Array.isArray(s.queue) ? s.queue.length : 0;
         if (typeof s.elapsed === 'number') { act.base = s.elapsed; act.at = Date.now(); }
         else if (!act.at) { act.base = 0; act.at = Date.now(); }
-      } else { act.at = 0; act.base = 0; act.phrase = ''; act.step = ''; act.plain = ''; act.note = ''; act.steps = 0; act.stepAt = 0; }
+      } else { act.stuck = 0; act.at = 0; act.base = 0; act.phrase = ''; act.step = ''; act.plain = ''; act.note = ''; act.steps = 0; act.stepAt = 0; }
       // A command the agent left running after its turn ended (a console whose service reports it).
       act.job = s.activity === 'idle' && s.job && s.job.running ? s.job : null;
       // Its own turn is over and helpers (or a command it started) are still at it: not finished.
@@ -1502,7 +1512,7 @@
     api('/conversations').then(function (r) {
       var html = (r.conversations || []).map(function (c) {
         var badge = (c.activity === 'working' || c.activity === 'needs-you')
-          ? '<span class="badge ' + c.activity + '">' + (c.activity === 'working' ? 'working' : 'needs you') + '</span>' : '';
+          ? '<span class="badge ' + c.activity + '">' + (c.activity === 'working' ? (c.stuck ? 'not responding' : 'working') : 'needs you') + '</span>' : '';
         if (!badge && c.helpers) badge = '<span class="badge working">helpers working</span>';
         if (!badge && c.unfinished) badge = '<span class="badge cut">unfinished</span>';
         if (!badge && c.updated) badge = '<span class="when">' + ago(c.updated) + '</span>';
@@ -1589,11 +1599,23 @@
       list.innerHTML = vs.map(function (v, i) {
         var main = '<span class="vdot"></span><div class="vmain"><div class="vt">' + esc(v.summary || 'a change') + '</div><div class="vw">' + ago(v.at || 0) + '</div></div>';
         if (v.current) return '<div class="ver current">' + main + '<span class="cur">Live</span></div>';
-        return '<div class="ver">' + main + '<button class="restore" data-n="' + i + '"' + (undoing ? ' disabled' : '') + '>Restore</button></div>';
+        // Restore asks for "this many publishes before the live one", which the service worked out.
+        // A version newer than the live one was undone: going forward is not something undo does.
+        if (!(v.back > 0)) return '<div class="ver">' + main + '<span class="cur">Undone</span></div>';
+        return '<div class="ver">' + main + '<button class="restore" data-n="' + v.back + '" data-i="' + i + '"' + (undoing ? ' disabled' : '') + '>Restore</button></div>';
       }).join('') || '<div class="deploy">Nothing published yet.</div>';
       Array.prototype.forEach.call(list.querySelectorAll('button.restore'), function (el) {
-        el.onclick = function () { doUndo(parseInt(el.dataset.n, 10), vs[parseInt(el.dataset.n, 10)]); }; });
+        el.onclick = function () { doUndo(parseInt(el.dataset.n, 10), vs[parseInt(el.dataset.i, 10)]); }; });
     });
+    // A console whose site also changes without a publish (a magazine's pieces and issues) lists
+    // those changes under the versions: they are live as made, and are not something to restore.
+    api('/deploys').then(function (r) {
+      var cs = ((r && r.deploys) || []).filter(function (d) { return d.kind; }).slice(0, 12), box = $('changelist');
+      if (!box) return;
+      box.innerHTML = cs.length ? '<div class="vhint">Changes to the ' + esc(cs[0].kind) + ', live as they were made:</div>' + cs.map(function (d) {
+        return '<div class="ver"><span class="vdot"></span><div class="vmain"><div class="vt">' + esc(d.summary || 'a change') + '</div><div class="vw">' + ago(d.at || 0) + '</div></div></div>';
+      }).join('') : '';
+    }, function () {});
   }
   function doUndo(n, v) {
     if (undoing) return;

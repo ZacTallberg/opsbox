@@ -17,7 +17,7 @@ sudo docker image inspect "$pw" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.co
 tmp="$(mktemp -d)"; trap 'sudo find "$tmp" -depth -delete' EXIT
 mkdir -p "$here/out" "$tmp/page"; chmod 777 "$tmp/page"
 mount=(); [ -z "$src" ] || mount=(-v "$src:/src:ro" --tmpfs /tmp)
-sudo docker run --rm -e SECRET_KEY=check -e DEBUG="${CONSOLE_CHECK_DEBUG:-0}" -e ALLOWED_HOSTS='*' -e CONSOLE_CHECK_SIGNIN="${CONSOLE_CHECK_SIGNIN:-}" \
+sudo docker run --rm -e SECRET_KEY=check -e DEBUG="${CONSOLE_CHECK_DEBUG:-0}" -e ALLOWED_HOSTS='*' -e CONSOLE_CHECK_SIGNIN="${CONSOLE_CHECK_SIGNIN:-}" -e CONSOLE_CHECK_USER="${CONSOLE_CHECK_USER:-}" \
   "${mount[@]}" -v "$tmp/page:/page" "$img" sh -c '
 if [ -d /src ]; then cp -r /src /tmp/w && cd /tmp/w; else cd /app; fi
 python - <<PY
@@ -31,7 +31,7 @@ r = DiscoverRunner(verbosity=0); old = r.setup_databases()
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client
-name = getattr(settings, "OPERATOR_USERNAME", None) or "pagecheck"
+name = os.environ.get("CONSOLE_CHECK_USER") or getattr(settings, "OPERATOR_USERNAME", None) or "pagecheck"
 u, _ = get_user_model().objects.get_or_create(username=name)
 u.is_superuser = u.is_staff = u.is_active = True; u.save()
 c = Client(); c.force_login(u)
@@ -41,6 +41,7 @@ with override_settings(STORAGES=plain):
     pg = c.get("/studio/console/")
     assert pg.status_code == 200, pg.status_code
     open("/page/console.html", "wb").write(pg.content)
+    open("/page/console.csp", "w").write(pg.get("Content-Security-Policy", ""))
     if os.environ.get("CONSOLE_CHECK_SIGNIN") == "1":
         front = Client().get("/"); assert front.status_code == 200, front.status_code
         open("/page/home.html", "wb").write(front.content)
@@ -49,6 +50,11 @@ r.teardown_databases(old)
 for d in sorted(os.listdir(".")):
     if os.path.isdir(os.path.join(d, "static")):
         shutil.copytree(os.path.join(d, "static"), "/page/static", dirs_exist_ok=True)
+# A site may keep static files of its own outside its apps (a theme font, a logo).
+for d in list(getattr(settings, "STATICFILES_DIRS", [])):
+    d = d[1] if isinstance(d, (tuple, list)) else d
+    if os.path.isdir(str(d)):
+        shutil.copytree(str(d), "/page/static", dirs_exist_ok=True)
 PY
 chmod -R a+rX /page'
 sudo docker run --rm --network none -e CONSOLE_MENU_ROWS="${CONSOLE_MENU_ROWS:-}" -v "$here:/tools:ro" -v "$tmp/page:/page:ro" -v "$here/out:/out" "$pw" \

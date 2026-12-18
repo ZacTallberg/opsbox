@@ -34,10 +34,11 @@ the other account, then
 
     sudo ~/opsbox/install/30-agent.sh token        # paste the new token (hidden)
     sudo ~/opsbox/install/30-agent.sh verify       # one real request: does this account answer
-    sudo ~/opsbox/install/30-agent.sh move-chats   # restart idle open chats onto it (conversations resume)
 
-New chats use the new account at once; no conversation is ended. The previous token is kept:
-`sudo install/30-agent.sh previous` goes back.
+That is the whole job ([ADR 0024](ADR/0024-what-the-second-review-found.md)): new chats use the new
+account at once, an idle chat is started again on it within a minute (its conversation resumes), and a
+chat at work moves when it finishes. No conversation is ended and nothing is restarted by hand. The
+previous token is kept: `sudo install/30-agent.sh previous` goes back.
 
 The agent in the console can run the first half for you: ask it to "switch Claude account". It starts
 `claude setup-token` in a scratch terminal, gives you the link, you authorize and paste back the code
@@ -69,6 +70,10 @@ The console reads the CLI's own screen, so the version is pinned and moved on pu
 3. Point the tests at the new fixture where they name the old one, set `OPSBOX_CLAUDE_VERSION` in
    `install/opsbox.env.example` and in `/etc/opsbox/opsbox.env`, and run `tools/check-console.sh`.
 4. Commit, push, `tools/ship-console.sh kit`.
+5. Start a chat on a long step and watch `tmux -L ops list-windows -a -F '#{@conv} #{window_activity}'`
+   for a minute: the working chat's number must move every second or two. The console restarts an
+   agent whose screen says working and has stopped moving ([ADR 0023](ADR/0023-a-chat-that-says-working-must-be-moving.md)),
+   so a version that draws less often would be restarted while it works.
 
 If step 2 or 3 fails and you need the console now: `sudo npm install -g @anthropic-ai/claude-code@<old version>`.
 

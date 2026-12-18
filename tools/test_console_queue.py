@@ -401,6 +401,113 @@ c.keeper_step("u-test", X, k2)
 ok = not k.get("saw") and later == [""] * 8 and not sent and k2.get("saw") is True
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"only a chat seen at work on its own screen's word is the keeper's to restart: {k.get('saw')} {later} {k2.get('saw')}")
+# "Working" needs a second witness too (ADR 0023). A chat at work writes its screen every second.
+# One whose screen reads working and has not moved has a frozen agent while its request is
+# unanswered (said, then started again by the keeper, three times at most in one turn), and has
+# simply finished when its record says so (the reading is wrong: it is idle).
+BUSY = screen("working-six-helpers")
+unmoved = {"s": 0.0}
+c._still = lambda target: (unmoved["s"], "cccc-3333", 1000)
+def frozen(rs, s, pane=None):
+    unmoved["s"] = s
+    record(rs)
+    r = c._read("@9", pane or BUSY)
+    return r["activity"], r.get("still"), r.get("by"), r.get("unread")
+NO_BOX = "\n".join(l for l in BUSY.splitlines() if not l.startswith("────"))
+got = [frozen(cut, 5), frozen(cut, 60), frozen(rows[:3], 60), frozen(stopped, 60), frozen(rows[:3], 5), frozen(cut, 60, NO_BOX)[1:]]
+ok = got == [("working", None, None, None), ("working", 60, None, None), ("idle", None, "still", None), ("idle", None, "still", None),
+             ("working", None, None, None), (60, None, True)] and c._classify(NO_BOX) == "working"
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a screen that reads working and has not moved is a frozen agent under an unanswered request, and a finished chat otherwise: {got}")
+# What tmux says of a window, again: putting a frozen chat on screen stamps its window, and that
+# stamp is this service's own. Looking at a frozen chat does not make it look alive.
+spec = importlib.util.spec_from_file_location("console_api_still", sys.argv[1])
+rs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rs)
+rs.time = type("T", (), {"time": staticmethod(lambda: clock["now"]), "monotonic": staticmethod(lambda: clock["now"])})
+rs._tmux = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "@5\t%d\tcccc-3333\n" % clock["at"]})()
+def stamp(now, at):
+    clock.update(now=now, at=at)
+    return int(rs._still("@5")[0])
+seen = [stamp(5000, 4900), stamp(5004, 4900)]
+clock["now"] = 5005
+rs._touch("@5")
+seen += [stamp(5005.5, 5005), stamp(5010, 5005), stamp(5012, 5011)]
+clock["now"] = 5020
+rs._touch("@5", 30)
+seen += [stamp(5021, 5020)]
+ok = seen == [100, 104, 105, 110, 1, 1]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a window this service put on screen is as still as it was; a write after that, and a new agent in it, count: {seen}")
+record(cut)
+again_started, marks = [], {}
+c._restart_chat = lambda w: (again_started.append(w["wid"]), True)[1]
+real_tmux = c._tmux
+def fake_tmux(*a, **kw):
+    if a[0] == "set-option":
+        marks.pop("@stuck", None) if "-u" in a else marks.update({"@stuck": a[-1]})
+        return type("R", (), {"returncode": 0, "stdout": ""})()
+    if a[0] == "display-message" and a[-1] == "#{@stuck}":
+        return type("R", (), {"returncode": 0, "stdout": marks.get("@stuck", "") + "\n"})()
+    return real_tmux(*a, **kw)
+c._tmux = fake_tmux
+k, T0 = {}, time.time()
+def at(still, ahead, stamp=1000, **more):
+    c._live_activity = lambda t: dict({"activity": "working", "still": still, "stamp": stamp}, **more)
+    return c.keeper_step("u-test", X, k, now=T0 + ahead)
+c.STUCK_WATCHED = 0.3
+unwatched = [at(60, 0), at(200, 1)]
+time.sleep(0.35)
+moved_stamp = at(200, 2, stamp=1001)
+time.sleep(0.35)
+did = unwatched + [moved_stamp, at(200, 3, stamp=1001), at(260, 60, stamp=1001)]
+c.STUCK_WATCHED = 0
+did += [at(200, 700), at(200, 1400)]
+c._KEEPER["cccc-3333"] = k
+wait_then = c._restart_in("cccc-3333", {"still": 200})
+c._KEEPER.pop("cccc-3333", None)
+k2_before = dict(k)
+k.clear()  # the service is restarted: what it knew of the chat is gone, what is written on the window is not
+did += [at(200, 1500), at(200, 2100), at(200, 2800)]
+ok = did == ["", "", "", "restarted", "", "restarted", "restarted", "stuck", "", ""] and again_started == ["@9"] * 3 and k2_before.get("revive") is True \
+    and k2_before.get("state") == "will" and marks.get("@stuck", "").startswith("3 ") and wait_then == -1
+k3 = {}
+k, keep = k3, k
+unread = [at(200, 5000, unread=True), at(200, 5001, unread=True)]
+k = keep
+c._live_activity = lambda t: {"activity": "idle"}
+record(rows[:3])
+c.keeper_step("u-test", X, k)
+ok = ok and unread == ["stuck", ""] and again_started == ["@9"] * 3 and k.get("stuck") == 0 and k.get("state") == "" and "@stuck" not in marks
+c._tmux = real_tmux
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the keeper starts a frozen agent again only after watching it not move, not twice in ten minutes, three times at most whatever is restarted, and never a screen with no input box: {did} {unread} {again_started} {marks}")
+# Stop and Send now on a frozen chat. A frozen agent reads no keys: Stop starts it afresh and the
+# keeper leaves it stopped; a message is held for the agent started in its place, not typed into
+# the one about to be closed. And any Stop is the admin's decision, whatever the record then says.
+record(cut)
+c._current = lambda s, wins=None: X
+c._live_activity = lambda t: {"activity": "working", "still": 70, "stamp": 1000}
+again_started.clear(); sent.clear()
+left = []
+c.dismiss = lambda s, conv: left.append(conv) or {"ok": True}
+r1 = c.submit("u-test", "read this now", now=True)
+qid = (r1.get("queue") or [{}])[0].get("id", "") if isinstance(r1.get("queue"), list) else r1.get("id", "")
+r2 = c.queue_send_now("u-test", r1.get("id") or qid)
+r3 = c.interrupt("u-test")
+ok = r1.get("state") == "queued" and r2.get("ok") is False and r2.get("error") == "not responding" and not sent \
+    and r3.get("restarted") is True and again_started == ["@9"] and left == ["cccc-3333"] and not c._KEEPER.get("cccc-3333", {}).get("revive")
+c.queue_remove("u-test", r1.get("id") or qid)
+c._live_activity = lambda t: {"activity": "working"}
+keys = []
+c._tmux = lambda *a, **kw: keys.append(a) or type("R", (), {"returncode": 0, "stdout": ""})()
+left.clear()
+r4 = c.interrupt("u-test")
+time.sleep(2.4)
+c._tmux = real_tmux
+ok = ok and r4 == {"ok": True} and any("C-c" in a for a in keys) and left == ["cccc-3333"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"Send now into a frozen chat is held, Stop starts it afresh and leaves it stopped, and any Stop is marked as the admin's: {r1.get('state')} {r2.get('error')} {r3} {left}")
 # What only one console does lives in a module of its own; the service calls it and is never broken by it.
 site = os.path.join(os.environ["HOME"], "site_console.py")
 with open(site, "w") as f:
@@ -521,4 +628,85 @@ c._ntfy_cfg, c.NTFY_MIN = keep3
 ok = sent == [("https://ntfy.example/topic-1", "Needs you: a chat"), ("https://ntfy.example/t2", "Done: a chat")]
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"ntfy takes an address with or without its topic, and a console can keep it for what needs its owner: {sent}")
+# --- versions: the live one is marked, and Restore is counted from it ---
+keepv = (c._publish_seq, c._site_health, c.FEATURES, c.UNDO_CMD)
+c._publish_seq = lambda: [{"sha": "aaa", "summary": "first", "at": 1}, {"sha": "bbb", "summary": "second", "at": 2}, {"sha": "ccc", "summary": "third", "at": 3}]
+c._site_health = lambda: ("ok", "build-ccc")
+newest = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
+c._site_health = lambda: ("ok", "build-bbb")
+undone = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
+c._site_health = lambda: ("unreachable", "")
+blind = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
+c.FEATURES, c.UNDO_CMD = {"versions"}, ["true"]
+zero = c.start_undo(0)
+ok = newest == [("ccc", True, 0), ("bbb", False, 1), ("aaa", False, 2)] and undone == [("ccc", False, 0), ("bbb", True, 0), ("aaa", False, 1)] \
+    and blind == newest and zero.get("ok") is False and not c._undo["running"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the version that is live is marked, Restore counts back from it, and 'none back' is refused: {undone} {zero}")
+c._publish_seq, c._site_health, c.FEATURES, c.UNDO_CMD = keepv
+
+# --- a message is not typed into a chat that is still starting, nor twice ---
+keeps = (c._tmux, c._pane, c._live_activity)
+keys = []
+class R:  # noqa: E701
+    def __init__(self, out="", rc=0): self.stdout, self.returncode = out, rc
+spec2 = importlib.util.spec_from_file_location("console_api_fresh", sys.argv[1])
+c2 = importlib.util.module_from_spec(spec2)  # send_text itself: the tests above stand in for it
+spec2.loader.exec_module(c2)
+c2._tmux = lambda *a, **k: keys.append(a) or R("@5\n")
+c2._live_activity = lambda t: {"activity": "idle"}
+c2._pane = lambda t, lines=0: "\n\n"
+c2._site = lambda *a: None
+real_sleep, c2.time.sleep = c2.time.sleep, lambda x: None
+c2._touch("@5", 30)
+blank = c2.send_text("@5", "hello")
+c2._pane = lambda t, lines=0: PROMPT + BOX
+there = c2.send_text("@5", "hello")
+c2.time.sleep = real_sleep
+ok = blank == {"ok": False, "error": "starting"} and there.get("ok") and [k for k in keys if k[0] == "send-keys"][0][-1] == "hello"
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a chat this service has just started gets a message only once its input box is on screen: {blank}")
+c._TOUCHED.clear()
+typed2 = []
+c.send_text = lambda t, text: typed2.append(text) or {"ok": True}
+c._q_save("u-test", [{"id": "q1", "text": "held one", "at": 1, "conv": "conv-x", "sending": __import__("time").time()}])
+st2 = {"idle_streak": 5, "waiting_since": 0.0}
+c.dispatch_step("u-test", {"wid": "@5", "conv": "conv-x", "active": True}, st2)
+ok = typed2 == [] and len(c._q_load("u-test")) == 1
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a held message that 'Send now' is typing this moment is not typed by the queue as well")
+c._q_save("u-test", [])
+c._tmux, c._pane, c._live_activity = keeps
+
+# --- a new sign-in to Claude reaches idle chats; "sign out every device" reaches notifications ---
+keepl = (c._tok_now, c._window_tok, c._live_activity, c._open_tail, c._has_jobs, c._restart_chat)
+moved = []
+c._tok_now = lambda: "newnewnewnew"
+c._window_tok = lambda wid: {"@1": "oldoldoldold", "@2": "newnewnewnew", "@3": "oldoldoldold", "@4": "", "@6": "oldoldoldold"}[wid]
+c._live_activity = lambda wid: {"activity": "working" if wid == "@3" else "idle", "helpers": {"agents": 0, "shells": 1 if wid == "@6" else 0}}
+c._open_tail = lambda conv: False
+c._has_jobs = lambda wid: False
+c._restart_chat = lambda w: moved.append(w["wid"]) or True
+c._MOVING.clear()
+wins = [{"wid": f"@{i}", "conv": f"conv-{i}", "active": False} for i in (1, 2, 3, 4, 6)]
+first_look = [c.login_step("u-test", w) for w in wins]
+second_look = [c.login_step("u-test", w) for w in wins]
+ok = first_look == [False] * 5 and second_look == [True, False, False, False, False] and moved == ["@1"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"only an idle chat on an old sign-in, with nothing of its own running, is started again, on the second look: {moved}")
+c._tok_now, c._window_tok, c._live_activity, c._open_tail, c._has_jobs, c._restart_chat = keepl
+
+mark = os.path.join(c.LIVE_DIR, "known-gen")
+keepm = (c.SIGNOUT_MARK, c._admin_sessions)
+c._admin_sessions = lambda: ["u-test"]
+c._subs_save("u-test", [{"endpoint": "https://a", "keys": {}, "added": 100}, {"endpoint": "https://b", "keys": {}, "added": 9999999999}])
+c.SIGNOUT_MARK = mark
+none_yet = c.signout_step()
+with open(mark, "w") as f:
+    f.write("1")
+dropped = c.signout_step()
+ok = none_yet == 0 and dropped == 1 and [x["endpoint"] for x in c._subs("u-test")] == ["https://b"] and c.signout_step() == 0
+bad += not ok
+print(("ok  " if ok else "FAIL"), "signing out everywhere drops the notifications subscribed to before it, and only those")
+c.SIGNOUT_MARK, c._admin_sessions = keepm
 sys.exit(1 if bad else 0)

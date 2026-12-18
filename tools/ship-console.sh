@@ -54,7 +54,12 @@ wait_for() {  # <unit>: sets $log; returns 0 when the bring-up completed
     log=$(sudo journalctl -u "$1" --no-pager -o cat 2>/dev/null || true)
     if grep -q "bring-up complete" <<<"$log"; then return 0; fi
     state=$(systemctl show "$1" -p ActiveState --value 2>/dev/null || true)
-    case "$state" in failed|inactive) [ "$i" -gt 2 ] && return 1 ;; esac
+    case "$state" in failed|inactive)
+      # It may have said so and stopped between the two looks above: read once more before judging.
+      log=$(sudo journalctl -u "$1" --no-pager -o cat 2>/dev/null || true)
+      if grep -q "bring-up complete" <<<"$log"; then return 0; fi
+      [ "$i" -gt 2 ] && return 1 ;;
+    esac
     sleep 2
   done
   return 1

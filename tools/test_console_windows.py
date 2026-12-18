@@ -332,6 +332,67 @@ try:
     check("a chat whose window wrote a moment ago is not told to continue", wrote == [""] * 6 and len(record(old)) == 2, (wrote, record(old)))
     still = looks(old, k, 5, ahead=40)
     check("and is, once its screen has been still", still.count("continued") == 1 and until(lambda: any(c.KEEP_TEXT in x for x in record(old))), (still, record(old)[-2:]))
+    # --- an agent that freezes (ADR 0023) -------------------------------------------------------
+    # A chat at work writes its screen every second. This one's screen says working and nothing
+    # writes to it: the status says so, looking at it changes nothing, and the keeper starts its
+    # agent again in the same window, with its conversation, and tells it to carry on. The frozen
+    # one here does not hear tmux hang up on it either, and is ended all the same.
+    until(lambda: c.chat(S)["tail"]["open"] is False)
+    ready(old)
+    c.submit(S, "deaf 600")
+    until(lambda: act(old) == "working", 6)
+    wid = win(old)["wid"]
+    moving = c._live_activity(wid).get("still")
+    was = c.STUCK, c.STUCK_RESTART, c.STUCK_WATCHED
+    c.STUCK, c.STUCK_RESTART, c.STUCK_WATCHED = 2, 7, 1
+    time.sleep(2.6)
+    k = {}
+    early = c.keeper_step(S, win(old), k)
+    st = c.status(S)
+    check("a chat whose screen says working and has not moved is still called working, and the status says for how long and when it is started again",
+          moving is None and st["activity"] == "working" and st.get("stuck", 0) >= 2 and st.get("restart_in", 0) > 0 and early == "", (moving, st["activity"], st.get("stuck"), st.get("restart_in"), early))
+    c._show(S, cur)
+    c._show(S, old)
+    seen = c._live_activity(wid).get("still", 0)
+    check("putting it on screen does not make it look alive", seen >= 2, seen)
+    before = pid_of(old)
+    until(lambda: c._live_activity(wid).get("still", 0) >= 7, 12)
+    did = c.keeper_step(S, win(old), k)
+    check("the keeper starts a frozen agent again in its own window, with its conversation",
+          did == "restarted" and until(lambda: act(old) == "idle" and pid_of(old) and pid_of(old) != before, 15)
+          and "FAKE claude resume" in (c._pane(wid) or "") and c.chat(S)["tail"]["open"] is True, (did, before, pid_of(old), act(old)))
+    check("and the frozen one, which did not hear the hang-up, is ended", bool(before) and until(lambda: not os.path.exists("/proc/" + before), 8), before)
+    did = looks(old, k, 6, ahead=60)
+    check("and tells the new one to carry on, once", did.count("continued") == 1 and until(lambda: any(c.KEEP_TEXT in x for x in record(old)[-2:])), (did, record(old)[-2:]))
+    until(lambda: c.chat(S)["tail"]["open"] is False)
+    # Stop and Send now on a frozen chat: a frozen agent reads no keys, so the message is held for
+    # the agent started in its place, and Stop starts it afresh and leaves the turn stopped.
+    ready(old)
+    c.submit(S, "work 600")
+    until(lambda: act(old) == "working", 6)
+    until(lambda: c._live_activity(wid).get("still", 0) >= 2, 8)
+    before, rows_then = pid_of(old), len(record(old))
+    r = c.submit(S, "read this now", now=True)
+    again = c.queue_send_now(S, r.get("id", ""))
+    check("a message sent now into a frozen chat is held, not typed into an agent about to be closed",
+          r.get("state") == "queued" and again.get("ok") is False and len(record(old)) == rows_then, (r, again))
+    c.queue_remove(S, r.get("id", ""))
+    r = c.interrupt(S)
+    check("Stop on a frozen chat starts its agent afresh",
+          r.get("restarted") is True and until(lambda: act(old) == "idle" and pid_of(old) and pid_of(old) != before, 15), (r, act(old)))
+    left = looks(old, {"saw": True}, 6, ahead=300)
+    check("and the keeper leaves it stopped", left == [""] * 6 and c.chat(S)["tail"]["open"] is True and len(record(old)) == rows_then, (left, record(old)[-2:]))
+    c.STUCK, c.STUCK_RESTART, c.STUCK_WATCHED = was
+    # Any Stop is the admin's decision. A turn stopped before its first answer leaves a record that
+    # ends on the request alone, with no stopped mark: the keeper took that for a cut-off chat.
+    with open(c._transcript(old), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "message": {"content": "a request stopped at once"}}) + "\n")
+    keys, c._tmux = c._tmux, lambda *a, **kw: None if "C-c" in a else keys(*a, **kw)  # the stand-in would exit on it
+    c.interrupt(S)
+    c._tmux = keys
+    time.sleep(2.6)
+    left = looks(old, {"saw": True}, 6, ahead=300)
+    check("a turn the admin stopped before its first answer is not told to continue", left == [""] * 6 and c.KEEP_TEXT not in record(old)[-1], (left, record(old)[-2:]))
     c._show(S, cur)
     c.PRIMARY = "absent"
     c._ensure("u-guard")

@@ -26,6 +26,8 @@ what it costs, what was turned down. Code comments cite these by number.
 - [0019](0019-a-page-opens-in-the-browser-as-paper.md) A page the agent leaves opens in the browser, as paper and not as a program
 - [0021](0021-a-question-nobody-answers.md) A question nobody answers
 - [0022](0022-made-from-the-console-it-came-out-of.md) This kit's console files are made from the console it came out of
+- [0023](0023-a-chat-that-says-working-must-be-moving.md) A chat that says working must be moving: a frozen agent is named and started again
+- [0024](0024-what-the-second-review-found.md) What a second independent review found: a new sign-in follows by itself, sign-out everywhere, counted tries
 
 The numbers are the upstream console's, so a comment in a file made there finds its decision here.
 0020 is about that box's own disk and is not carried.

@@ -5,7 +5,8 @@
 #   sudo install/30-agent.sh token       HUMAN: store the long-lived token that `claude setup-token` printed.
 #                                        Asked for at the terminal, hidden; never on the command line, never echoed.
 #   sudo install/30-agent.sh previous    go back to the token that was in use before the last `token`
-#   sudo install/30-agent.sh move-chats  restart idle open chats so they use the current token and model
+#   sudo install/30-agent.sh move-chats  restart idle open chats now, for a changed model (a changed token
+#                                        reaches them by itself)
 #   sudo install/30-agent.sh verify      one real request with that token and the configured model, as a
 #                                        throwaway account; says exactly what the subscription answered
 #
@@ -19,11 +20,19 @@ load_conf
 TOKFILE=/etc/opsbox/claude.env
 cmd="${1:-}"
 
-# New chat windows take their environment from the tmux server that holds the conversations, and
-# that server is not restarted for a new token (restarting it ends every conversation). The token
-# is handed to it through a private file, never on a command line.
+# The sign-in is the one file $TOKFILE. The console follows a change to it by itself (a path unit runs
+# kit/login-apply.sh): the tmux server that holds the conversations is given the new token without
+# being restarted, the two services are restarted, and the control service moves each chat over once
+# it is idle. It is run here as well so the answer is on the screen. The token is never on a command line.
 hand_over() {
   systemctl is-active -q opsbox-tmux.service 2>/dev/null || { note "the console services are not installed yet: they read the token when they are"; return 0; }
+  local apply; apply="$(getent passwd "$AGENT" | cut -d: -f6)/claude-control/login-apply.sh"
+  if [ -f "$apply" ]; then
+    bash "$apply" "$AGENT" ops opsbox-api.service opsbox-termd.service | sed 's/^/   /'
+    note "new chats use this sign-in from now on. An idle chat moves to it within a minute, a chat at work when it finishes."
+    return 0
+  fi
+  # A kit from before the follower: hand the token over through a private file.
   local f; f=$(mktemp); chmod 600 "$f"
   sed -E 's/^CLAUDE_CODE_OAUTH_TOKEN=(.*)$/set-environment -g CLAUDE_CODE_OAUTH_TOKEN "\1"/' "$TOKFILE" > "$f"
   chown "$AGENT" "$f"

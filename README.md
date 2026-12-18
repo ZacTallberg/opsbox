@@ -57,13 +57,15 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 - A chat that was cut off (a crash, an API error, a reboot) is picked up again by itself.
 - Notifications to your own browser or phone when a chat finishes, needs you, or stops.
 - A chat at work always says so: the page does not trust one reading of the screen to call it stopped.
+- An agent that freezes is named within a minute ("Not responding") and started again by itself on
+  the same conversation.
 - Attach photos and files; the agent hands files back through "Files left for you", and a report it
   writes opens in your browser as a page.
 - A long press on a chat deletes it; it can be brought back for 30 days.
 - A question nobody answers is said on your phone and answered "no" after three minutes, so a chat
   never waits for good.
 - Sign-in is one account, a password plus an authenticator code, with wrong tries limited by browser and
-  in total. Every page sends HSTS and a content policy; each app's data is closed to other accounts.
+  in total. "Sign out every device" ends open terminals and notifications as well. Every page sends HSTS and a content policy; each app's data is closed to other accounts.
 - Each chat works in its own copy of a repository, so two chats never write over each other.
 
 ## What it was proven on

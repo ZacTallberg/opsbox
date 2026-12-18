@@ -103,6 +103,14 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   sends "Continue from where you stopped." by itself. Pick up from what the record shows, and first check
   the state of anything that was half done (a build, a deploy, a migration, a file being written) rather
   than assuming it finished or repeating it blind.
+- **A screen that says working and has not moved for 3 minutes is a frozen agent** (docs/ADR/0023): the
+  console starts it again in the same conversation and sends the same "Continue from where you
+  stopped." (`~/claude-control/live/keeper.log` says "restarted"). If that was you, check what was half
+  done before repeating it.
+- **A new Claude account** (docs/ADR/0024): the sign-in is the one file `/etc/opsbox/claude.env`,
+  replaced with `sudo ~/work/opsbox/install/30-agent.sh token` (the token on stdin from a scratch tmux, never printed). That is the whole job: new chats use
+  it at once, idle chats within a minute, a chat at work when it finishes. Do not restart windows or
+  services for it.
 - **The tmux backbone holds every live conversation, including this one** (`opsbox-tmux`; stopping it runs
   `tmux kill-server`). Bring-up restarts it only when `tmux-backbone.sh`, its unit or the settings in
   `/etc/opsbox/opsbox.env` that feed the unit change (its memory limits excepted); if you change any of

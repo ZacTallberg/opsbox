@@ -79,7 +79,7 @@ install -d -o "$U" -g "$U" -m 755 "$CTRL/live" "$CTRL/owners"
 # unit on daemon-reload, so they can be corrected without ending anyone's conversation.
 backbone_sig() { { cat "$CTRL/tmux-backbone.sh" || true; grep -vE '^(#|Memory[A-Za-z]*=|OOMPolicy=|$)' /etc/systemd/system/opsbox-tmux.service || true; } 2>/dev/null | sha256sum; }
 BACKBONE_BEFORE=$(backbone_sig)
-for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh login-apply.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
 touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
 # What every chat ships with and works in: `ship <app>` and `chatwork <repo>` (see each file's head).
 install -o root -g root -m 755 ship.sh /usr/local/bin/ship
@@ -233,6 +233,10 @@ if [ "${OPSBOX_PIN_MODELS:-1}" = 1 ]; then
 Environment=ANTHROPIC_DEFAULT_SONNET_MODEL=$MODEL ANTHROPIC_DEFAULT_OPUS_MODEL=$MODEL
 Environment=CLAUDE_CODE_SUBAGENT_MODEL=$MODEL"
 fi
+# "Sign out every device" starts a new generation in this file (the app's data folder). The terminal
+# bridge and the control service read it, so terminals and notifications end with the sign-in.
+# Set on those two services only: the backbone's unit does not change, so no conversation ends.
+SIGNOUT_MARK=$STORAGE/known-gen
 common="User=$U
 WorkingDirectory=$WORK
 Environment=HOME=$H
@@ -281,6 +285,7 @@ Requires=opsbox-firewall.service
 Type=simple
 $common
 Environment=TERM_PORT=$TERM_PORT
+Environment=CONSOLE_SIGNOUT_MARK=$SIGNOUT_MARK
 ExecStart=/usr/bin/python3 $CTRL/term_server.py
 
 [Install]
@@ -297,6 +302,7 @@ Type=simple
 $common
 Environment=API_PORT=$API_PORT
 Environment=HEALTH_HOST=$HOST APP_SLUG=$APP CONSOLE_MAX_LIVE=$MAX_LIVE
+Environment=CONSOLE_SIGNOUT_MARK=$SIGNOUT_MARK
 # When the console's model runs out of usage, chats carry on with this one until it is back
 # (OPSBOX_FALLBACK_MODEL; empty leaves them waiting). Set on this service only: the tmux unit is not
 # touched, so no conversation ends when it changes.
@@ -352,11 +358,40 @@ Description=Operator console: only nginx and the agent reach its ports
 After=network-online.target
 # In place before the ports open, at boot as well.
 Before=opsbox-termd.service opsbox-api.service
+# The two services require this unit, so one failed run at boot would leave the console down with
+# nobody on the box to start it. A failed run is tried again, and once the rule is in the two
+# services are started by it.
+Upholds=opsbox-termd.service opsbox-api.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Restart=on-failure
+RestartSec=10
 ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOX /bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# The sign-in to Claude is the one file /etc/opsbox/claude.env. When it changes, the backbone's
+# environment and the two services follow by themselves (login-apply.sh), and the control service
+# moves each chat over once it is idle. Nobody has to restart anything by hand.
+cat > /etc/systemd/system/opsbox-login.service <<UNIT
+[Unit]
+Description=Operator console: follow a changed sign-in to Claude
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $CTRL/login-apply.sh $U ops opsbox-api.service opsbox-termd.service
+UNIT
+cat > /etc/systemd/system/opsbox-login.path <<UNIT
+[Unit]
+Description=Operator console: watch the sign-in to Claude
+
+[Path]
+PathChanged=/etc/opsbox/claude.env
+Unit=opsbox-login.service
 
 [Install]
 WantedBy=multi-user.target
@@ -375,6 +410,8 @@ else
 fi
 sleep 2
 systemctl restart opsbox-termd.service opsbox-api.service
+systemctl enable -q --now opsbox-login.path
+bash "$CTRL/login-apply.sh" "$U" ops opsbox-api.service opsbox-termd.service | sed 's/^/   /'
 sleep 2
 for s in opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
 

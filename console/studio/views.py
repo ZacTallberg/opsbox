@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -200,6 +201,9 @@ def mark_known(resp):
     return resp
 
 
+_COUNT_LOCK = threading.Lock()
+
+
 def _client_ip(request):
     return (request.META.get("HTTP_CF_CONNECTING_IP")
             or request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
@@ -219,16 +223,27 @@ def site_login(request):
     throttle = caches["throttle"]
     known = known_device(request)
     key = "studio-login:mark:" + known if known else "studio-login:" + _client_ip(request)
-    tries = throttle.get(key, 0)
-    if tries >= LOGIN_TRIES:
-        return _secure(JsonResponse({"ok": False, "error": "Too many tries. Wait a few minutes, then try again."}, status=429))
-    if not known and throttle.get(ALL_KEY, 0) >= ALL_TRIES:
-        return _secure(JsonResponse({"ok": False, "error": "Too many wrong tries. Sign-in from a new browser is paused for now."}, status=429))
-
-    def wrong():
+    # The try is counted before the password is looked at, under a lock: guesses sent together each
+    # take a place, instead of all reading the same count and writing it once.
+    with _COUNT_LOCK:
+        tries = throttle.get(key, 0)
+        if tries >= LOGIN_TRIES:
+            return _secure(JsonResponse({"ok": False, "error": "Too many tries. Wait a few minutes, then try again."}, status=429))
+        if not known and throttle.get(ALL_KEY, 0) >= ALL_TRIES:
+            return _secure(JsonResponse({"ok": False, "error": "Too many wrong tries. Sign-in from a new browser is paused for now."}, status=429))
         throttle.set(key, tries + 1, LOGIN_WINDOW)
         if not known:
             throttle.set(ALL_KEY, throttle.get(ALL_KEY, 0) + 1, ALL_WINDOW)
+
+    def uncount(whole=False):
+        """This try was not a wrong one: take it off the counts (`whole`: a sign-in clears the key)."""
+        with _COUNT_LOCK:
+            if whole:
+                throttle.delete(key)
+            else:
+                throttle.set(key, max(0, throttle.get(key, 1) - 1), LOGIN_WINDOW)
+            if not known:
+                throttle.set(ALL_KEY, max(0, throttle.get(ALL_KEY, 1) - 1), ALL_WINDOW)
     try:
         data = json.loads(request.body or b"{}")
     except ValueError:
@@ -237,19 +252,19 @@ def site_login(request):
         data = {}
     user = authenticate(request, username=str(data.get("username", ""))[:150], password=str(data.get("password", ""))[:256])
     if user is None or not is_operator(user):
-        wrong()
         return _secure(JsonResponse({"ok": False, "error": "That username and password didn't match the operator."}, status=400))
     if second.is_on(user):
         code = str(data.get("code", ""))[:40].strip()
         if not code:
+            uncount()
             return _secure(JsonResponse({"ok": False, "need": "code"}, status=401))
         if second.locked(user):
+            uncount()
             return _secure(JsonResponse({"ok": False, "need": "code", "error": "Too many wrong codes. Wait an hour, then try again."}, status=429))
         if not second.check(user, code):
-            wrong()
             return _secure(JsonResponse({"ok": False, "need": "code", "error": "That code didn't match. Use the newest one."}, status=400))
     login(request, user)
-    throttle.delete(key)
+    uncount(whole=True)
     resp = _secure(JsonResponse({"ok": True, "next": "/studio/console/"}))
     resp.set_cookie(HINT, "1", max_age=60 * 60 * 24 * 30, samesite="Lax", secure=not settings.DEBUG, httponly=False)
     return mark_known(resp)

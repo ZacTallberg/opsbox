@@ -51,6 +51,10 @@ echo "==> what keeps chats going must stay"
 grep -q 'reconcile(born)' "$tmp/kit/console_api.py" || { echo "FAIL: after a restart, chats would come back only when the page is closed"; exit 1; }
 grep -q 'model-override' "$tmp/kit/claude-launch.sh" && grep -q 'CONSOLE_FALLBACK_MODEL=' "$b" || { echo "FAIL: a chat out of usage could no longer carry on with another model"; exit 1; }
 grep -q 'CONSOLE_ASK_WAIT=' "$b" || { echo "FAIL: a question nobody answers would hold its chat for good"; exit 1; }
+grep -q "for f in .*login-apply.sh.*; do install" "$b" && grep -q 'opsbox-login.path' "$b" || { echo "FAIL: a changed sign-in to Claude would no longer reach the console by itself"; exit 1; }
+grep -q 'CONSOLE_SIGNOUT_MARK=' "$b" || { echo "FAIL: signing out every device would leave open terminals and notifications behind"; exit 1; }
+if sed -n '/^common="/,/^RestartSec=[0-9]*"$/p' "$b" | grep -n 'SIGNOUT_MARK\|ASK_WAIT\|NTFY'; then echo "FAIL: a setting of the two services was put in the text the backbone's unit shares: installing it would end every conversation"; exit 1; fi
+grep -q 'Upholds=opsbox-termd.service opsbox-api.service' "$b" || { echo "FAIL: one failed run of the firewall unit at boot would leave the console down"; exit 1; }
 grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }
 echo "==> the screen fixtures were captured from the Claude Code this kit pins (docs/ADR/0006)"
 pin=$(grep '^OPSBOX_CLAUDE_VERSION=' "$tmp/install/opsbox.env.example" | cut -d= -f2)
@@ -69,6 +73,8 @@ if sudo -n true 2>/dev/null && command -v iptables >/dev/null 2>&1; then
   bash "$tmp/tools/test_storage_gate.sh" "$tmp/kit/storage-gate.sh"
   echo "==> the action log's monthly files"
   bash "$tmp/tools/test_log_files.sh" "$tmp/kit/log-files.sh" "$tmp/kit/tool-log.py"
+  echo "==> a changed sign-in to Claude reaches the backbone without restarting it"
+  bash "$tmp/tools/test_login_apply.sh" "$tmp/kit/login-apply.sh"
 else
   echo "==> the console's firewall rule: SKIPPED (needs sudo and iptables)"
 fi

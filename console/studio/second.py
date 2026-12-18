@@ -7,6 +7,7 @@ one-time recovery codes. It is off until the operator sets it up, signed in, at
 /studio/console/second-step/, and from a shell on the box `manage.py secondstep off` removes it.
 """
 import base64
+import threading
 import hashlib
 import hmac
 import secrets
@@ -61,6 +62,9 @@ def is_on(user):
     return SecondStep.objects.filter(user=user, confirmed=True).exists()
 
 
+_COUNT_LOCK = threading.Lock()
+
+
 def _locked(user):
     return caches["throttle"].get("second-step-fails:%d" % user.pk, 0) >= CODE_TRIES
 
@@ -69,19 +73,29 @@ def check(user, code, now=None):
     """True when `code` is this moment's code, not used before, or an unused recovery code (which
     is then spent). Wrong codes are counted for the account, whatever address they come from."""
     row = SecondStep.objects.filter(user=user, confirmed=True).first()
-    if row is None or _locked(user):
+    if row is None:
         return False
+    # The try is counted before the code is looked at, under a lock, so codes sent together each
+    # take a place. A right code gives its place back.
+    key = "second-step-fails:%d" % user.pk
+    with _COUNT_LOCK:
+        if _locked(user):
+            return False
+        caches["throttle"].set(key, caches["throttle"].get(key, 0) + 1, CODE_WINDOW)
+
+    def right():
+        with _COUNT_LOCK:
+            caches["throttle"].set(key, max(0, caches["throttle"].get(key, 1) - 1), CODE_WINDOW)
+        return True
     step = matching_step(row.secret, code, now)
     # One statement decides and records it, so two requests with the same code cannot both pass.
     if step and SecondStep.objects.filter(pk=row.pk, last_step__lt=step).update(last_step=step):
-        return True
+        return right()
     h = _hash(code)
     if not step and h in row.recovery:
         left = [r for r in row.recovery if r != h]
         if SecondStep.objects.filter(pk=row.pk, recovery=row.recovery).update(recovery=left):
-            return True
-    key = "second-step-fails:%d" % user.pk
-    caches["throttle"].set(key, caches["throttle"].get(key, 0) + 1, CODE_WINDOW)
+            return right()
     return False
 
 

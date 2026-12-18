@@ -131,6 +131,11 @@ while true; do
   # What only one console does (another login to fall back to, switches for its own mode) lives there.
   if [ -n "${CC_LAUNCH_HOOK:-}" ] && [ -r "$CC_LAUNCH_HOOK" ]; then . "$CC_LAUNCH_HOOK"; fi
   [ -n "${TMUX_PANE:-}" ] && tmux set-option -w -t "$TMUX_PANE" @model "$model" 2>/dev/null
+  # Which sign-in this chat starts with (a hash, never the token): the control service starts an
+  # idle chat again when the sign-in in force is no longer this one.
+  if [ -n "${TMUX_PANE:-}" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    tmux set-option -w -t "$TMUX_PANE" @tok "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | sha256sum | cut -c1-12)" 2>/dev/null
+  fi
   # CC_EFFORT set to nothing leaves the effort to Claude Code's own default.
   effort=(--effort "${CC_EFFORT-high}")
   [ -n "${effort[1]}" ] || effort=()

@@ -52,6 +52,13 @@ while IFS= read -r line; do
       sleep "$n"
       rec assistant "done work $n"
       printf '● done work %s\n✻ Baked for %ss\n' "$n" "$n"; box "" ;;
+    deaf\ *)
+      n="${line#deaf }"
+      rec step "sleep $n"
+      trap '' HUP
+      printf '❯ %s\n* Working… (1s · ↓ 1 tokens)\n' "$line"; box " · esc to interrupt"
+      sleep "$n"
+      rec assistant "done deaf $n" ;;
     team\ *)
       n="${line#team }"
       rec step "helpers $n"

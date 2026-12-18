@@ -107,6 +107,28 @@ check("every page says: https only, this site's scripts only, and no rewriting o
       (dict(home.items()), listing.get("Content-Security-Policy")))
 check("the sign-in page allows its own script and nothing else", bool(nonce) and ('nonce="%s"' % nonce.group(1)).encode() in home.content
       and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp, csp)
+# Guesses sent at the same moment each take a place in the count: the sixth is refused whether or
+# not the first five have been answered yet.
+caches["throttle"].clear()
+import threading as _th
+from studio.views import LOGIN_TRIES
+codes_seen = []
+
+
+def _guess():
+    r, _ = sign_in(password="wrong", ip="198.51.100.99", cl=Client())
+    codes_seen.append(r.status_code)
+
+
+burst = [_th.Thread(target=_guess) for _ in range(LOGIN_TRIES * 4)]
+[t.start() for t in burst]
+[t.join() for t in burst]
+check("wrong tries sent together are each counted", codes_seen.count(400) == LOGIN_TRIES and codes_seen.count(429) == LOGIN_TRIES * 3,
+      (codes_seen.count(400), codes_seen.count(429)))
+resp, inside = sign_in(ip="198.51.100.98")
+check("a sign-in that succeeds takes none of anyone's tries", resp.status_code == 200 and inside
+      and caches["throttle"].get("studio-login:198.51.100.98", 0) == 0, resp.status_code)
+caches["throttle"].clear()
 # A guesser who claims a new address for every try is stopped by the count of all wrong tries; a
 # browser the operator has signed in from is not shut out by it.
 mine = Client()
