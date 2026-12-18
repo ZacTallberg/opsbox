@@ -1,4 +1,4 @@
-# K004: An app is born beautiful, and is held to more than working
+# K006: An app is born beautiful, and is held to more than working
 
 Date: 2026-12-18. Status: accepted.
 

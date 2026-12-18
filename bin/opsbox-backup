@@ -19,12 +19,18 @@ DEST="${OPSBOX_BACKUP_DEST:-}"; KEEP="${OPSBOX_BACKUP_KEEP:-30}"
 case "$DEST" in /*/*) ;; *) echo "OPSBOX_BACKUP_DEST must be an absolute path at least two levels deep, like /mnt/backup/opsbox" >&2; exit 1 ;; esac
 if [ "${1:-}" = --list ]; then ls -1d "$DEST"/2* 2>/dev/null || echo "no runs yet in $DEST"; exit 0; fi
 if [ "${OPSBOX_BACKUP_REQUIRE_MOUNT:-1}" = 1 ]; then
-  [ "$(stat -c %d "$(dirname "$DEST")" 2>/dev/null)" != "$(stat -c %d /)" ] \
-    || { echo "$(dirname "$DEST") is on the system disk: the backup disk is not mounted (or set OPSBOX_BACKUP_REQUIRE_MOUNT=0)" >&2; exit 1; }
+  # A folder that is not there cannot be on another disk: that is "not mounted" too.
+  on=$(stat -c %d "$(dirname "$DEST")" 2>/dev/null || true)
+  [ -n "$on" ] && [ "$on" != "$(stat -c %d /)" ] \
+    || { echo "$(dirname "$DEST") is missing or on the system disk: the backup disk is not mounted (or set OPSBOX_BACKUP_REQUIRE_MOUNT=0)" >&2; exit 1; }
 fi
 AGENT="${OPSBOX_AGENT_USER:-opsagent}"
 STORAGE=/var/lib/dokku/data/storage
 install -d -m 700 "$DEST"
+# The backup holds the keys to this box (the Claude token, the tunnel's credentials, sign-in data):
+# a place that cannot keep it to root alone (a disk formatted for Windows, a shared folder) is refused.
+[ "$(stat -c '%a %u' "$DEST")" = "700 0" ] \
+  || { echo "$DEST cannot be kept to root alone (it is '$(stat -c '%a %U' "$DEST")'): a backup there could be read by others. Use a disk with Linux permissions." >&2; exit 1; }
 day=$(date -u +%Y%m%dT%H%MZ)
 new="$DEST/.incoming"
 last=$(ls -1d "$DEST"/2* 2>/dev/null | tail -1 || true)
@@ -42,17 +48,32 @@ copy "$STORAGE" storage
 copy /srv/git git
 copy /etc/opsbox etc-opsbox
 copy /etc/cloudflared etc-cloudflared
+copy /etc/console-keys etc-console-keys
+# Each app's own settings (what `dokku config` holds): without them a rebuilt box has every app's data
+# and none of its secrets.
+for e in /home/dokku/*/ENV; do
+  [ -f "$e" ] || continue
+  install -D -m 600 "$e" "$new/app-settings/$(basename "$(dirname "$e")").env"
+done
 copy "/home/$AGENT/.claude/projects" agent-conversations
 copy "/home/$AGENT/claude-control/live" agent-console-state
 if [ -f "/home/$AGENT/work/BOX.md" ]; then install -D -m 600 "/home/$AGENT/work/BOX.md" "$new/agent-notes/BOX.md"; fi
-n=0
+n=0; odd=0
 mkdir -p "$new/sqlite"
 while IFS= read -r -d '' f; do
   out="$new/sqlite$f"
   mkdir -p "$(dirname "$out")"
-  sqlite3 "file:$f?mode=ro" ".timeout 20000" ".backup '$out'"
-  [ "$(sqlite3 "$out" 'pragma integrity_check;' | head -1)" = ok ] || { echo "the copy of $f fails its integrity check" >&2; exit 1; }
-  n=$((n + 1))
+  # One file that is not a database (an upload an app kept under such a name, a name with a quote
+  # in it) must not end the whole night's backup: it is copied as the file it is, said, and counted.
+  case "$f" in *"'"*) ok=0 ;; *) ok=1 ;; esac
+  if [ "$ok" = 1 ] && sqlite3 "file:$f?mode=ro" ".timeout 20000" ".backup '$out'" 2>/dev/null \
+     && [ "$(sqlite3 "$out" 'pragma integrity_check;' 2>/dev/null | head -1)" = ok ]; then
+    n=$((n + 1))
+  else
+    rm -f "$out"; cp -p "$f" "$out.as-found" 2>/dev/null || true
+    echo "NOT A WHOLE DATABASE COPY: $f (kept as the plain file it is)" >&2
+    odd=$((odd + 1))
+  fi
 done < <(find "$STORAGE" \( -name '*.sqlite3' -o -name '*.db' \) -type f -size +0 -print0 2>/dev/null)
 p=0
 mkdir -p "$new/postgres"
@@ -66,7 +87,10 @@ for c in $(docker ps --format '{{.Names}}' | grep '^dokku\.postgres\.' || true);
 done
 mv "$new" "$DEST/$day"
 # Keep the newest KEEP runs. Only dated folders directly under DEST are ever removed.
+[ "$KEEP" -ge 1 ] 2>/dev/null || KEEP=1
 ls -1d "$DEST"/2* | head -n -"$KEEP" | while read -r old; do
   case "$old" in "$DEST"/2[0-9]*T[0-9]*Z) rm -rf "${old:?}" ;; esac
 done
 echo "$(date -u +%FT%TZ) $DEST/$day: $n sqlite databases, $p postgres dumps, $(du -sh "$DEST/$day" | cut -f1)"
+# A run that could not copy something as a database still happened, and is still wrong.
+[ "$odd" = 0 ] || { echo "$odd file(s) could not be copied as databases: see above" >&2; exit 3; }

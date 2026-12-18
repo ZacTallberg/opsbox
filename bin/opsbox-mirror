@@ -40,5 +40,9 @@ $S chmod 755 "$R/hooks/pre-receive"
 $S chgrp -R gitops "$R"
 $S chmod -R g+rwX "$R"
 $S find "$R" -type d -exec chmod g+s {} +
+# The group may push; it may not change what runs when someone pushes, nor delete the main branch.
+$S chown -R root:root "$R/hooks" "$R/config"
+$S chmod -R go-w "$R/hooks" "$R/config"
+$S git --git-dir="$R" config receive.denyDeletes true 2>/dev/null || true
 $S git config --system --get-all safe.directory 2>/dev/null | grep -qx "$R" || $S git config --system --add safe.directory "$R"
 echo "$R ready"

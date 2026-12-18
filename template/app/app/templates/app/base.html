@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="{{ app_title }}">
 <title>{% block title %}{{ app_title }}{% endblock %}</title>
+<meta name="description" content="{% block description %}{% filter force_escape %}__ABOUT__{% endfilter %}{% endblock %}">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preload" href="{% static 'app/fonts/inter.woff2' %}" as="font" type="font/woff2" crossorigin>
@@ -22,6 +23,7 @@
     <div class="row">{% block top_actions %}{% endblock %}</div>
   </nav>
   <main>{% block body %}{% endblock %}</main>
+  {% block foot %}{% endblock %}
 </div>
 {% if messages %}<div class="toasts" role="status">{% for m in messages %}<div class="toast{% if m.level_tag == 'error' %} error{% endif %}">{{ m }}</div>{% endfor %}</div>{% endif %}
 </body>

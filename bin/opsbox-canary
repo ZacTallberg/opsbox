@@ -56,8 +56,11 @@ for f in "$BLESSED"/*; do
   if [ $((now - last)) -ge 21600 ]; then
     echo "$now" > "$flag"
     if [ -n "${NTFY_URL:-}" ] && [ -n "${NTFY_TOPIC:-}" ]; then
-      curl -s -m 15 ${NTFY_TOKEN:+-H "Authorization: Bearer $NTFY_TOKEN"} -H "Title: Canary: $app" -H "Priority: high" \
-        -d "$msg" "${NTFY_URL%/}/$NTFY_TOPIC" >/dev/null
+      # The topic and the token reach curl on its standard input, not its command line, which every
+      # account on the box can read while it runs.
+      { printf 'url = "%s/%s"\n' "${NTFY_URL%/}" "$NTFY_TOPIC"
+        [ -z "${NTFY_TOKEN:-}" ] || printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN"
+      } | curl -s -m 15 -K - -H "Title: Canary: $app" -H "Priority: high" -d "$msg" >/dev/null
     fi
   fi
 done

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import files, views
 
 urlpatterns = [
     path("console/", views.console, name="studio-console"),
@@ -9,10 +9,14 @@ urlpatterns = [
     path("login", views.site_login, name="studio-login"),
     path("logout", views.sign_out, name="studio-logout"),
     path("console/upload", views.console_upload, name="studio-console-upload"),
+    path("console/upload/<str:name>", views.console_upload_file, name="studio-console-upload-file"),
     path("console/second-step/", views.console_second_step, name="studio-console-second-step"),
+    path("console/keys/", views.console_keys, name="studio-console-keys"),
+    path("console/box/", views.console_box, name="studio-console-box"),
     path("console/sso/<slug:app>", views.console_sso, name="studio-console-sso"),
-    path("console/files/", views.console_files, name="studio-console-files"),
-    path("console/files/<path:name>", views.console_file, name="studio-console-file"),
+    path("console/files/", files.console_files, name="studio-console-files"),
+    path("console/files-act", files.console_files_act, name="studio-console-files-act"),
+    path("console/files/<path:name>", files.console_file, name="studio-console-file"),
     path("console/sw.js", views.console_sw, name="studio-console-sw"),
     path("console/manifest.json", views.console_manifest, name="studio-console-manifest"),
 ]

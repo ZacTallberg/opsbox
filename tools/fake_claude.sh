@@ -9,6 +9,7 @@
 #   ask      shows the approval dialog; Enter records "approved", Esc "denied"
 #   words    prints the phrases the console must not mistake for state, as output
 #   limit    the answer fails for lack of usage, as long as $HOME/out-of-usage names this model
+#            (in the words of $HOME/out-of-usage-words when that file is there)
 # With -p it is the one-line question the console asks to learn whether a model answers: READY,
 # unless $HOME/out-of-usage names the model.
 id=""; mode=""; model=""; print=0
@@ -22,13 +23,15 @@ while [ $# -gt 0 ]; do
   shift
 done
 out_of_usage() { grep -qxF "$model" "$HOME/out-of-usage" 2>/dev/null; }
+# What it says then: as the CLI did on the box on 2026-12-18, or whatever $HOME/out-of-usage-words holds.
+say_out() { if [ -s "$HOME/out-of-usage-words" ]; then cat "$HOME/out-of-usage-words"; else echo "You've reached your Fable limit. /model to switch models."; fi; }
 if [ "$print" = 1 ]; then
-  if out_of_usage; then echo "You're out of usage credits. /model to switch models."; exit 1; fi
+  if out_of_usage; then say_out; exit 1; fi
   echo READY; exit 0
 fi
 proj="$HOME/.claude/projects/$(pwd | sed 's#[/.]#-#g')"
 mkdir -p "$proj"
-now() { date -u +%Y-%m-%dT%H:%M:%S.000Z; }
+now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
 # Rows shaped as the CLI writes them: what was typed, a step in progress, a finished answer.
 rec() {
   case "$1" in
@@ -39,7 +42,7 @@ rec() {
 }
 rule="────────────────────────────────────────────────────────────"
 box() { printf '%s\n❯ \n%s\n  ⏵⏵ bypass permissions on (shift+tab to cycle)%s\n' "$rule" "$rule" "$1"; }
-echo "FAKE claude $mode $id model=$model"
+echo "FAKE claude $mode $id model=$model opus=${ANTHROPIC_DEFAULT_OPUS_MODEL:-itself}"
 box ""
 while IFS= read -r line; do
   [ -n "$line" ] || continue
@@ -82,8 +85,11 @@ while IFS= read -r line; do
       box "" ;;
     limit)
       if out_of_usage; then
-        printf '{"type":"assistant","isApiErrorMessage":true,"timestamp":"%s","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"You'"'"'re out of usage credits. /model to switch models."}]}}\n' "$(now)" >> "$proj/$id.jsonl"
-        printf '❯ limit\n  ⎿  You'"'"'re out of usage credits. /model to switch models.\n'; box ""
+        words="$(say_out)"
+        printf '{"type":"assistant","isApiErrorMessage":true,"error":"%s","timestamp":"%s","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"%s"}]}}\n' "$( [ -s "$HOME/out-of-usage-words" ] && echo unknown || echo rate_limit)" "$(now)" "$words" >> "$proj/$id.jsonl"
+        printf '❯ limit\n  ⎿  %s\n' "$words"
+        [ -s "$HOME/out-of-usage-words" ] || printf '     /usage-credits to finish what you are working on.\n'
+        printf '\n✻ Cooked for 0s\n\n'; box ""
       else
         rec assistant "echo limit"; printf '● echo limit\n'; box ""
       fi ;;

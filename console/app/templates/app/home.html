@@ -1,49 +1,93 @@
-<!doctype html>
+{% load static %}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="build" content="build-{{ build_sha }}">
-<title>Operator</title>
+<meta name="theme-color" content="#141013" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#faf4ee" media="(prefers-color-scheme: light)">
+<title>{{ console_name|default:"Console" }}</title>
+<link rel="icon" type="image/svg+xml" href="{% static 'studio/icons/icon.svg' %}">
+<link rel="icon" type="image/png" sizes="32x32" href="{% static 'studio/icons/favicon-32.png' %}">
+<link rel="apple-touch-icon" href="{% static 'studio/icons/apple-touch-icon.png' %}">
+<script nonce="{{ csp_nonce }}">
+  /* The same light or dark the console behind this page was last left in. */
+  try { var t = localStorage.getItem('con.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+</script>
 <style>
-  :root { color-scheme: dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0d1117; color:#e6edf3;
-         font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
-  form { width:min(340px, calc(100vw - 48px)); display:grid; gap:12px; }
-  h1 { font-size:20px; font-weight:600; margin:0 0 6px; }
-  label { display:grid; gap:4px; font-size:13px; color:#9da7b3; }
+  /* The console's own colours and type: the first screen is the same place as the ones behind it. */
+  :root { --bg:#141013; --panel:#1c1619; --line:#3a2e34; --line2:#4a3b42; --ink:#f6eef0; --ink2:#d8c9ce; --muted:#a3929a;
+          --accent:#f0a9a9; --accent2:#e48f8f; --accent-ink:#2a0e10; --bad:#f0817a; color-scheme:dark; }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) { --bg:#faf4ee; --panel:#ffffff; --line:#ead9d2; --line2:#dcc6bd; --ink:#2a1d20; --ink2:#4b3a3f; --muted:#7d6a70;
+          --accent:#b05656; --accent2:#964444; --accent-ink:#ffffff; --bad:#cf4f47; color-scheme:light; }
+  }
+  :root[data-theme="light"] { --bg:#faf4ee; --panel:#ffffff; --line:#ead9d2; --line2:#dcc6bd; --ink:#2a1d20; --ink2:#4b3a3f; --muted:#7d6a70;
+          --accent:#b05656; --accent2:#964444; --accent-ink:#ffffff; --bad:#cf4f47; color-scheme:light; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   [hidden] { display:none !important; }
-  input { font:inherit; padding:11px 12px; border-radius:8px; border:1px solid #30363d; background:#161b22; color:inherit; }
-  input:focus { outline:2px solid #58a6ff; outline-offset:1px; }
-  button { font:inherit; font-weight:600; padding:12px; border:0; border-radius:8px; background:#238636; color:#fff; cursor:pointer; }
+  html, body { margin:0; background:var(--bg); color:var(--ink); }
+  body { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; justify-content:center;
+         padding:calc(28px + env(safe-area-inset-top,0px)) 26px calc(28px + env(safe-area-inset-bottom,0px));
+         font:16px/1.5 "Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  form { width:100%; max-width:380px; margin:0 auto; display:grid; gap:14px; }
+  h1 { font-family:"playfair",Georgia,"Times New Roman",serif; font-style:italic; font-weight:400; font-size:2.9rem; line-height:1.02;
+       letter-spacing:-.012em; margin:0; text-wrap:balance; overflow-wrap:anywhere; }
+  .lede { margin:0 0 14px; color:var(--muted); font-size:.95rem; }
+  .back { justify-self:start; color:var(--muted); font-size:.95rem; text-decoration:none; padding:6px 0; }
+  .rule { height:1px; background:var(--line); margin:0 0 8px; }
+  label { display:grid; gap:6px; font-size:.68rem; letter-spacing:.11em; text-transform:uppercase; font-weight:600; color:var(--muted); }
+  input { font:inherit; font-size:1.05rem; letter-spacing:0; text-transform:none; font-weight:400; width:100%; padding:14px 15px; border-radius:14px;
+          border:1px solid var(--line2); background:var(--panel); color:var(--ink); }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; border-color:transparent; }
+  button { font:inherit; font-weight:650; font-size:1.02rem; margin-top:6px; padding:15px; border:0; border-radius:14px;
+           background:var(--accent); color:var(--accent-ink); cursor:pointer; }
+  button:active { background:var(--accent2); }
   button[disabled] { opacity:.6; cursor:default; }
-  p { margin:0; min-height:1.4em; font-size:14px; color:#f85149; }
+  #e { margin:0; min-height:1.5em; font-size:.92rem; color:var(--bad); }
 </style>
 </head>
 <body>
 <form id="f" autocomplete="on">
-  <h1>Operator</h1>
-  <label>Username <input name="username" autocomplete="username" autocapitalize="none" required></label>
-  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <label id="cl" hidden>Code from your authenticator, or a recovery code <input name="code" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+{% if back %}  <a class="back" href="/">Back</a>
+{% endif %}  <h1>{{ console_name|default:"Console" }}</h1>
+  <p class="lede" id="lede">Sign in to carry on.</p>
+  <div class="rule"></div>
+  <label>Your name <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+  <label id="pl">Password <input name="password" type="password" autocomplete="current-password"></label>
+  <label id="nl" hidden>Choose a password <input name="new_password" type="password" autocomplete="new-password" minlength="8"></label>
+  <label id="nl2" hidden>Type it again <input name="new2" type="password" autocomplete="new-password"></label>
+  <label id="cl" hidden>Code from your authenticator, or a recovery code <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
   <button id="b">Sign in</button>
   <p id="e" role="alert"></p>
 </form>
 <script nonce="{{ csp_nonce }}">
 (function () {
   var f = document.getElementById("f"), b = document.getElementById("b"), e = document.getElementById("e");
+  var choosing = false;
+  // Someone the operator added signs in the first time with their name alone, then chooses a password (ADR 0049).
+  function choose(name) {
+    if (choosing) return; choosing = true;
+    document.getElementById("pl").hidden = true; document.getElementById("nl").hidden = false; document.getElementById("nl2").hidden = false;
+    f.new_password.required = f.new2.required = true; f.username.readOnly = true;
+    document.getElementById("lede").textContent = "Hello" + (name ? ", " + name : "") + ". Choose a password: from now on you sign in with your name and it.";
+    b.textContent = "Save and sign in"; f.new_password.focus();
+  }
   function csrf() { var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; }
   f.addEventListener("submit", function (ev) {
     ev.preventDefault();
+    if (choosing && f.new_password.value !== f.new2.value) { e.textContent = "The two passwords are not the same."; f.new2.focus(); return; }
     b.disabled = true; e.textContent = "";
     fetch("/studio/login", { method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() },
-      body: JSON.stringify({ username: f.username.value, password: f.password.value, code: f.code.value }) })
+      body: JSON.stringify({ username: f.username.value, password: f.password.value, code: f.code.value, new_password: choosing ? f.new_password.value : "" }) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "The server did not answer. Try again." }; }); })
       .then(function (d) {
         if (d.ok) { location.href = d.next || "/studio/console/"; return; }
         b.disabled = false;
+        if (d.need === "new") { choose(d.name); e.textContent = d.error || ""; return; }
+        if (d.need === "password") { e.textContent = d.error || ""; f.password.focus(); return; }
         if (d.need === "code") { document.getElementById("cl").hidden = false; f.code.required = true; f.code.value = ""; f.code.focus(); e.textContent = d.error || ""; return; }
         e.textContent = d.error || "Sign-in failed.";
       })

@@ -118,7 +118,10 @@ while true; do
   # pick for itself. Effort is set with the flag, not with emphatic words in the brief.
   # While the console's own model is out of usage, live/model-override names the one to carry on
   # with (ADR 0014): every model Claude Code would pick for itself is pointed at it too.
-  model="${CC_MODEL:-claude-fable-5-2}"; menv=()
+  # The name "opus" is left meaning Opus for the agent itself, so that `/model opus` typed in the
+  # terminal view is a way out by hand (on 2026-12-18 it answered "Set model to Fable" while Fable
+  # was the model that had run out). Nothing picks that name by itself: helpers are pinned above.
+  model="${CC_MODEL:-claude-fable-5-2}"; menv=(env -u ANTHROPIC_DEFAULT_OPUS_MODEL)
   if [ -s "$LIVE/model-override" ]; then
     o="$(head -c 80 "$LIVE/model-override" | tr -dc 'A-Za-z0-9._-')"
     if [ -n "$o" ]; then
@@ -136,6 +139,11 @@ while true; do
   if [ -n "${TMUX_PANE:-}" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
     tmux set-option -w -t "$TMUX_PANE" @tok "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | sha256sum | cut -c1-12)" 2>/dev/null
   fi
+  # A chat's whole context is read again at every step, so a long chat's steps cost by its length
+  # (ADR 0035): on 2026-12-18 chats grew to 960k tokens before Claude Code compacted them, and the
+  # same day replayed with this window re-read half as much. CC_COMPACT_WINDOW set to nothing leaves
+  # it to Claude Code's own (the model's full window).
+  if [ -n "${CC_COMPACT_WINDOW-300000}" ]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CC_COMPACT_WINDOW-300000}"; fi
   # CC_EFFORT set to nothing leaves the effort to Claude Code's own default.
   effort=(--effort "${CC_EFFORT-high}")
   [ -n "${effort[1]}" ] || effort=()

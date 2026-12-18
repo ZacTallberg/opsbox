@@ -60,11 +60,28 @@ self.addEventListener('sync', function (e) { if (e.tag === 'outbox') e.waitUntil
 // A notification from the console service (a chat finished, needs an answer, or was cut off and
 // restarted). A tap opens the chat it is about: in the console if it is already open, else in a
 // new window whose address names the chat.
+// It carries the console's mark with a disc that says what kind of news it is (finished, a question,
+// a problem), a small mark for the phone's status bar, the time it happened, and its own buzz. A
+// question stays on a desktop screen until it is looked at. A console with no icons of its own at
+// this address shows the notification as the browser draws one without.
+var ICONS = '/static/studio/icons/';
+var KINDS = { done: [90], ask: [140, 70, 140], warn: [220, 90, 220, 90, 220], info: [70] };
 self.addEventListener('push', function (e) {
   var d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) {}
-  e.waitUntil(self.registration.showNotification(d.title || 'Operator console', {
-    body: d.body || '', tag: d.tag || 'console', renotify: true, data: { url: d.url || '/studio/console/', chat: d.chat || '' } }));
+  var kind = KINDS.hasOwnProperty(d.kind) ? d.kind : 'info';
+  var options = {
+    body: d.body || '', tag: d.tag || 'console', renotify: true,
+    icon: ICONS + 'note-' + kind + '.png', badge: ICONS + 'badge.png',
+    timestamp: d.at > 0 ? d.at * 1000 : Date.now(), requireInteraction: kind === 'ask',
+    data: { url: d.url || '/studio/console/', chat: d.chat || '' } };
+  // Word that is there to be read and not to interrupt (a chat pausing on its own background work)
+  // makes no sound; a browser refuses a silent notification that also names a buzz.
+  if (d.quiet) options.silent = true; else options.vibrate = KINDS[kind];
+  e.waitUntil(self.registration.showNotification(d.title || 'Operator console', options)
+    // A phone can go weeks without loading the page again. Each notification is a moment the
+    // worker is awake anyway: it asks then whether there is a newer one of itself.
+    .then(function () { return self.registration.update(); }).catch(function () {}));
 });
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();

@@ -1,0 +1,18 @@
+✻ Waiting for 1 background agent to finish
+
+● Background command "Run every check on this change" completed (exit code 0)
+
+  Read 1 file (ctrl+o to expand)
+
+● The full check passed for this change. The independent review is still running; I'm waiting on its findings before landing
+  and shipping.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Checking the fixture is exported                                                                                                   5m 19s · ↓ 109.9k tokens
+
+

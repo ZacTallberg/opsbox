@@ -19,7 +19,12 @@ app=$1; ops="${OPSBOX_OPS_APP:-ops}"
 dokku apps:exists "$app" >/dev/null 2>&1 || { echo "no dokku app '$app'" >&2; exit 1; }
 var="SSO_KEY_$(printf '%s' "$app" | tr 'a-z-' 'A-Z_')"
 key=$(dokku config:get "$app" SSO_KEY 2>/dev/null || true)
-[ "${#key}" -ge 32 ] || { key=$(openssl rand -hex 32); dokku config:set "${later[@]}" "$app" "SSO_KEY=$key" "OPERATOR_USERNAME=${OPSBOX_OPERATOR:-operator}" >/dev/null; }
+# The key is handed to opsbox-app-secret on its standard input: a command line would be written down.
+if [ "${#key}" -lt 32 ]; then
+  key=$(openssl rand -hex 32); printf '%s' "$key" | opsbox-app-secret "$app" SSO_KEY >/dev/null
+  dokku config:set --no-restart "$app" "OPERATOR_USERNAME=${OPSBOX_OPERATOR:-operator}" >/dev/null
+  [ ${#later[@]} = 1 ] || dokku ps:restart "$app" >/dev/null 2>&1 || true
+fi
 targets=$(dokku config:get "$ops" SSO_TARGETS 2>/dev/null || true)
 entry="$app=https://$app.$OPSBOX_DOMAIN/sso/"
 case ",$targets," in *",$entry,"*) ;; *) targets="${targets:+$targets,}$entry" ;; esac
@@ -27,8 +32,9 @@ case ",$targets," in *",$entry,"*) ;; *) targets="${targets:+$targets,}$entry" ;
 if [ ${#later[@]} = 1 ]; then
   for _ in $(seq 150); do systemctl is-active -q opsbox-console-restart 2>/dev/null || break; sleep 2; done
 fi
-dokku config:set "${later[@]}" "$ops" "$var=$key" "SSO_TARGETS=$targets" >/dev/null
+printf '%s' "$key" | opsbox-app-secret "$ops" "$var" >/dev/null
 unset key
+dokku config:set "${later[@]}" "$ops" "SSO_TARGETS=$targets" >/dev/null
 if [ ${#later[@]} = 1 ]; then
   systemd-run -q --collect --unit=opsbox-console-restart dokku ps:restart "$ops" >/dev/null 2>&1 \
     || echo "the console could not be restarted in the background: sudo dokku ps:restart $ops"

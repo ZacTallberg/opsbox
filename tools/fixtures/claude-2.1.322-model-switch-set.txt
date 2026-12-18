@@ -1,0 +1,45 @@
+ ▐▛███▛█   Claude Code v2.1.322
+▝▜██████▀  Opus 5.5 · Claude API
+ ▝▝   ▝▝   /tmp/usage-probe-420940d8/ip
+
+
+❯ /model claude-sonnet-5-5
+  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions
+
+❯ Run these one at a time, each as its own Bash call: sleep 8; then sleep 8; then sleep 8; then reply DONE.
+
+● Bash(sleep 8)
+  ⎿  (No output)
+
+● Bash(sleep 8)
+  ⎿  (No output)
+
+● Bash(sleep 8)
+  ⎿  Running…
+
+* Ebbing… (19s · ↓ 130 tokens)
+  ⎿  Tip: Try setting environment variable COLORTERM=truecolor for richer colors
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt                            Set model to Opus 5.5 and saved as your default for new sessions
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

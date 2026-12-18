@@ -54,15 +54,23 @@ def tool(sid, kind, label, **more):
 MSGS[D] = [{"role": "user", "text": "the venue list hides one venue", "at": LEFT + 600},
            tool("s1", "cmd", "Count the venues the page shows against the ones in the database"),
            tool("s2", "edit", "Edited views.py", add=3, **{"del": 1}),
-           tool("s3", "cmd", "Run the venue tests", err=True),
+           tool("s3", "cmd", "Run the venue tests", err=True, took=72),
            {"role": "assistant", "blocks": [{"kind": "text", "text": "The filter dropped venues with no postcode."}], "at": LEFT + 800},
-           tool("s4", "read", "Read venues.png"), tool("s5", "find", "Searched for “postcode” in openmic"),
-           tool("s6", "agent", "Helper: check the other lists"), tool("s7", "cmd", "Ship openmic and confirm the live stamp"),
+           tool("s4", "read", "Read venues.png"), tool("r1", "read", "Read views.py"), tool("s5", "find", "Searched for “postcode” in openmic"),
+           tool("s6", "agent", "Helper: check the other lists"), tool("s7", "cmd", "Ship openmic and confirm the live stamp", bg=True),
            {"role": "assistant", "blocks": [{"kind": "text", "text": "Fixed and live."}], "at": LEFT + 900, "end": True}]
 PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+TURN = {"ok": True, "asked": "the venue list hides one venue", "steps": 10, "at": LEFT + 900, "took": 300, "add": 4, "del": 2, "unnamed": 2, "files": [
+    {"file": "~/work/openmic/gigs/gigs.py", "new": False, "add": 1, "del": 1, "blind": False, "by": [],
+     "parts": [{"id": "h2", "agent": "a1b2c3d4", "label": "Edited gigs.py", "cut": 0,
+                "hunks": [{"a": 7, "b": 7, "lines": ["-    gigs = Gig.objects.exclude(town='')", "+    gigs = Gig.objects.exclude(town=None)"]}]}]},
+    {"file": "~/work/openmic/venues/views.py", "new": False, "add": 3, "del": 1, "blind": False, "by": ["Run the venue tests"],
+     "parts": [{"id": "s2", "agent": "", "label": "Edited views.py", "cut": 0,
+                "hunks": [{"a": 41, "b": 41, "lines": [" def venue_list(request):", "-    venues = Venue.objects.exclude(postcode='')", "+    venues = Venue.objects.all()"]}]}]},
+    {"file": "venues/tests.py", "new": False, "add": 0, "del": 0, "blind": True, "by": ["Run the venue tests"], "parts": []}]}
 STEPS = {
     "s1": {"tool": "cmd", "state": "done", "at": LEFT + 700, "took": 3, "facts": [],
-           "parts": [{"t": "code", "label": "Command", "text": "cd ~/work/openmic && python manage.py shell -c 'from venues.models import Venue; print(Venue.objects.count())' && curl -s https://openmic.example.com/ | grep -c venue-card", "cut": 0},
+           "parts": [{"t": "code", "label": "Command", "lang": "sh", "text": "cd ~/work/openmic && python manage.py shell -c 'from venues.models import Venue; print(Venue.objects.count())' && curl -s https://openmic.example.com/ | grep -c venue-card", "cut": 0},
                      {"t": "out", "label": "Output", "text": "\n".join("venue %d  a-very-long-unbroken-token-%s" % (i, "x" * 90) for i in range(60)), "cut": 1200}]},
     "s2": {"tool": "edit", "state": "done", "at": LEFT + 720, "took": 0, "facts": [],
            "parts": [{"t": "diff", "file": "~/work/openmic/venues/views.py", "new": False, "add": 3, "del": 1, "cut": 0,
@@ -76,7 +84,16 @@ STEPS = {
            "parts": [{"t": "img", "label": "What it saw", "src": PIXEL}]},
     "s6": {"tool": "agent", "state": "done", "at": LEFT + 830, "took": 95, "facts": [["Helper", "general-purpose"]],
            "parts": [{"t": "md", "label": "Asked", "text": "Check **every other list** for the same filter.", "cut": 0},
+                     {"t": "steps", "label": "What it did", "agent": "a1b2c3d4", "more": 0, "going": False,
+                      "rows": [{"kind": "tool", "id": "h1", "tool": "find", "label": "Searched for “exclude” in openmic", "done": True},
+                               {"kind": "tool", "id": "h2", "tool": "edit", "label": "Edited gigs.py", "done": True, "add": 1, "del": 1}]},
                      {"t": "md", "label": "Came back", "text": "None of them has it.\n\n```\ngrep -rn exclude\n```", "cut": 0}]},
+    "a1b2c3d4/h2": {"tool": "edit", "state": "done", "at": LEFT + 850, "took": 0, "facts": [],
+                    "parts": [{"t": "diff", "file": "~/work/openmic/gigs/gigs.py", "new": False, "add": 1, "del": 1, "cut": 0,
+                               "hunks": [{"a": 7, "b": 7, "lines": ["-    gigs = Gig.objects.exclude(town='')  # hidden", "+    gigs = Gig.objects.exclude(town=None)  # hidden"]}]}]},
+    "r1": {"tool": "read", "state": "done", "at": LEFT + 815, "took": 0, "facts": [["File", "~/work/openmic/venues/views.py"], ["Lines", "40 to 42 of 90"]],
+           "parts": [{"t": "code", "label": "What it read", "file": "~/work/openmic/venues/views.py", "from": 40, "cut": 0,
+                      "text": "# the list\ndef venue_list(request):\n    return render(request, 'venues/list.html')"}]},
     "s7": {"tool": "cmd", "state": "open", "at": LEFT + 890, "took": None, "facts": [], "parts": [{"t": "code", "label": "Command", "text": "ship openmic", "cut": 0}]},
 }
 # A long chat: forty turns, of which the service sends the newest and keeps the rest to be asked for.
@@ -120,7 +137,7 @@ def chat(conv, q):
 def status(conv=None):
     conv = conv or state["live"]
     other = B if conv != B else A
-    s = {"site": "ok", "build": "", "admin": "zac", "live_id": conv, "screen": state["live"], "title": NAMES.get(conv, ""), "keeper": state.get("keeper") or {"state": "", "tries": 0, "in": 0}, "push": False, "activity": "needs-you" if state["perm"] else "working" if state.get("work") else "idle",
+    s = {"site": "ok", "build": state.get("build", ""), "admin": "zac", "live_id": conv, "screen": state["live"], "title": NAMES.get(conv, ""), "keeper": state.get("keeper") or {"state": "", "tries": 0, "in": 0}, "push": False, "activity": "needs-you" if state["perm"] else "working" if state.get("work") else "idle",
          "doing": "", "phrase": "", "elapsed": None, "step": "", "session_up": True, "notice": "", "quiet": 0, "queue": [],
          "background": {"working": 1 if other == B else 0, "needs_you": 0, "running": 1}, "features": state.get("features", [])}
     if state["perm"]:
@@ -132,6 +149,10 @@ def status(conv=None):
         s["job"] = state["job"]
     if state.get("helpers"):
         s["helpers"] = state["helpers"]
+    if state.get("usage"):
+        s["usage"] = state["usage"]
+    if state.get("login"):
+        s["login"] = state["login"]
     if state.get("asking"):
         s["asking"] = state["asking"]
         s["background"]["needs_you"] = len(state["asking"])
@@ -147,6 +168,29 @@ def all_convs():
         {"id": A, "title": "Open mic list", "preview": "fix the open mic list", "activity": "idle", "live": state["live"] == A, "running": True, "updated": 1797386000},
         {"id": B, "title": "Shareable console", "preview": "Write · README.md", "activity": "working", "live": state["live"] == B, "running": True, "updated": 1797386100, "queued": 2},
         {"id": C, "title": "Homelab failover", "preview": "set up failover", "activity": "idle", "live": state["live"] == C, "running": False, "unfinished": True, "updated": 1797000000}]
+
+
+def png(w, h, seed=7):
+    """A real picture of the size asked for (noise, so it is as big on disk as it looks)."""
+    import random, struct, zlib
+    rnd = random.Random(seed)
+    raw = b"".join(b"\x00" + bytes(rnd.getrandbits(8) for _ in range(w * 3)) for _ in range(h))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b"")
+
+
+# A chat with files in it (ADR 0036): one sent before attachments had a line of their own, when the
+# page wrote the file into the words, and one of a kind this browser cannot draw.
+UPLOADS = "/var/lib/dokku/data/storage/ops/media/uploads"
+PNG_SMALL, PNG_BIG = png(64, 48), png(300, 200)
+F = "ffffffff-0000-4000-8000-00000000000f"
+NAMES[F] = "Beach pictures"
+TAIL[F] = {"open": False, "stopped": False, "at": LEFT + 900, "age": 300}
+MSGS[F] = [{"role": "user", "text": "I added 20261216-090000-old-photo.png (in " + UPLOADS + "). crop this one square", "at": LEFT + 700},
+           {"role": "assistant", "blocks": [{"kind": "text", "text": "Cropped."}], "at": LEFT + 720, "end": True},
+           {"role": "user", "text": "[attached: " + UPLOADS + "/20261217-080000-IMG_0042.heic]", "at": LEFT + 800},
+           {"role": "assistant", "blocks": [{"kind": "text", "text": "Got it."}], "at": LEFT + 900, "end": True}]
 
 
 def handle(route):
@@ -203,6 +247,18 @@ def handle(route):
             out["queue"] = list(state["queues"].get(conv, []))
             if conv in state["deleted"]:
                 out["gone"] = True
+        elif p == "/usage/signins":
+            out = state.get("signins") or {}
+        elif p == "/usage/now":
+            out = {"usage": state.get("usage_now", state.get("usage"))}
+        elif p == "/usage/use":
+            if state.get("use_fails"):
+                out = {"ok": False, "error": state["use_fails"]}
+            else:
+                for e in state["signins"]["signins"]:
+                    e["in_force"] = e["name"] == body.get("name")
+                state["login"] = dict(state.get("login") or {}, name=body.get("name"))
+                out = {"ok": True, "name": body.get("name")}
         elif p == "/conversations":
             out = convs()
         elif p == "/messages":
@@ -211,7 +267,12 @@ def handle(route):
             sid = q.get("id", [""])[0]
             state.setdefault("steps", []).append((q.get("conv", [""])[0], sid))
             block = next((b for m in MSGS.get(conv, []) for b in m.get("blocks", []) if b.get("id") == sid), None)
+            if q.get("agent", [""])[0]:
+                sid, block = q["agent"][0] + "/" + sid, {"label": "Edited gigs.py"}
             out = dict(STEPS[sid], ok=True, id=sid, label=block["label"]) if block and sid in STEPS else {"ok": False, "error": "no such step"}
+        elif p == "/turn":
+            state.setdefault("turns", []).append(q.get("id", [""])[0])
+            out = TURN
         elif p == "/wait":
             state["waits"].append(q.get("since", [""])[0])
             out = {"stamp": stamp(conv) + "|idle"}
@@ -274,6 +335,30 @@ def handle(route):
         elif p == "/reply":
             out = {"text": "", "id": ""}
         return route.fulfill(status=200, content_type="application/json", body=json.dumps(out))
+    if path == "studio/console/upload" and req.method == "POST":
+        # What the app answers an upload with: the name it kept the file under and where the agent finds it.
+        raw = req.post_data_buffer or b""
+        sent = raw.split(b'filename="', 2)[1].split(b'"', 1)[0].decode()
+        name = "20261218-1015%02d-%s" % (len(state.setdefault("uploads", [])), "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in sent))
+        state["uploads"].append({"name": name, "thumb": b'name="thumbs"; filename="0.jpg"' in raw})
+        if state.get("up_fail"):
+            state["up_fail"] -= 1
+            return route.fulfill(status=502, content_type="text/html", body="<h1>502 Bad Gateway</h1>")
+        answer = dict(status=200, content_type="application/json", body=json.dumps({"ok": True, "names": [name], "host_dir": UPLOADS}))
+        if state.get("up_hold"):
+            state["held"] = (route, answer)
+            return None
+        return route.fulfill(**answer)
+    if path.startswith("studio/console/upload/"):
+        name = path.rsplit("/", 1)[1]
+        state.setdefault("files", []).append(name + ("?" + urlparse(req.url).query if urlparse(req.url).query else ""))
+        if name.endswith(".md"):
+            return route.fulfill(status=200, content_type="text/plain; charset=utf-8", body="# Notes\nthe beach at noon")
+        if name.endswith(".heic"):
+            return route.fulfill(status=200, content_type="image/heic", body="not a picture this browser draws")
+        if name.endswith(".png"):
+            return route.fulfill(status=200, content_type="image/png", body=PNG_SMALL if "thumb=1" in req.url else PNG_BIG)
+        return route.fulfill(status=200, content_type="application/octet-stream", body=b"%PDF-1.4")
     return route.fulfill(status=404, body="")
 
 
@@ -322,6 +407,13 @@ with sync_playwright() as pw:
         page.fill('input[name="username"]', "zac")
         page.fill('input[name="password"]', "a password")
         hidden_first = page.is_hidden('input[name="code"]')
+        # The first screen is the console's own: its colours, its display type, its name, and it fits a phone.
+        look = page.evaluate("""(function(){var h=document.querySelector('h1'), b=document.getElementById('b');
+          return [getComputedStyle(document.body).backgroundColor, getComputedStyle(h).fontStyle, parseFloat(getComputedStyle(h).fontSize),
+                  getComputedStyle(b).backgroundColor, document.documentElement.scrollWidth, h.textContent, document.title];})()""")
+        page.screenshot(path="/out/console-signin-390.png")
+        check("the sign-in page is the console's own: its paper, its rose, its display type, its name, no wider than the phone",
+              look[0] == "rgb(250, 244, 238)" and look[1] == "italic" and look[2] >= 40 and look[3] == "rgb(176, 86, 86)" and look[4] <= 390 and look[5] == look[6] and len(look[5]) > 1, look)
         page.click("#b")
         page.wait_for_selector('input[name="code"]', state="visible", timeout=8000)
         page.fill('input[name="code"]', "123456")
@@ -338,9 +430,158 @@ with sync_playwright() as pw:
     page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=10000)
     page.screenshot(path="/out/console-header-390.png", clip={"x": 0, "y": 0, "width": 390, "height": 120})
     check("the header and the tab name the chat on screen", page.inner_text("#brandname") == "Open mic list" and page.title() == "Open mic list", (page.inner_text("#brandname"), page.title()))
+    # How much of the week is left (ADR 0033). A console whose service does not send it shows no meter.
+    # One that does shows two rings in the header, each as long as what is left and coloured by it,
+    # and a tap opens the figures in words.
+    def rings():
+        return page.evaluate("""['uaWeek', 'uaFable', 'ubWeek', 'ubFable'].map(function (id) { var e = document.getElementById(id), cs = getComputedStyle(e);
+          return [parseFloat(e.dataset.left), e.getAttribute('class').replace('ua', '').trim(), cs.visibility, cs.stroke, parseFloat(e.style.strokeDasharray), parseFloat(e.style.strokeDashoffset) || 0]; })""")
+    no_meter = page.is_hidden("#usagebtn")
+    now = int(time.time())
+    state["usage"] = {"every": 600, "windows": [{"key": "week", "left": 64, "resets": now + 3 * 86400, "at": now - 240}, {"key": "fable", "left": 27, "resets": now + 3 * 86400, "at": now - 240}]}
+    page.wait_for_function("!document.getElementById('usagebtn').hidden", timeout=8000)
+    small = rings()[:2]
+    said = page.get_attribute("#usagebtn", "aria-label")
+    box = page.eval_on_selector("#usagebtn", "e => { var r = e.getBoundingClientRect(); return [r.width, r.height, r.right]; }")
+    page.screenshot(path="/out/console-usage-header-390.png", clip={"x": 0, "y": 0, "width": 390, "height": 120})
+    page.click("#usagebtn")
+    page.wait_for_selector("#usageSheet.open", timeout=4000)
+    page.wait_for_timeout(350)
+    words = page.inner_text("#usageSheet").replace("\n", " ")
+    big = rings()[2:]
+    page.screenshot(path="/out/console-usage-390.png")
+    fits = page.evaluate("[document.documentElement.scrollWidth, document.querySelector('#usageSheet .sheet-in').getBoundingClientRect().bottom, innerHeight]")
+    check("a console that is sent the usage left shows it as two rings, the week outside and Fable inside, each as long as what is left; one that is not shows none",
+          no_meter and [r[:3] for r in small] == [[64, "g", "visible"], [27, "y", "visible"]] and small[0][3] != small[1][3] and [r[4] for r in small] == [64, 27]
+          and "64% of the week" in said and "27% of Fable" in said and box[0] >= 36 and box[1] >= 36 and box[2] <= 390, (no_meter, small, said, box))
+    keys = page.evaluate("""['week', 'fable'].map(function (k) { var e = document.querySelector('#usageRows [data-key=' + k + '] .u-key'), cs = getComputedStyle(e);
+      return [e.getBoundingClientRect().width, cs.backgroundColor === 'rgba(0, 0, 0, 0)']; })""")
+    check("a tap on the meter opens the figures in words: what is left of each, set large; which ring it is (a ring for the outer, a dot for the inner); when it resets and when it was read",
+          [r[:2] for r in big] == [[64, "g"], [27, "y"]] and all(0 < r[0] - r[4] < 6 and abs(r[5] + (r[0] - r[4]) / 2) < .01 for r in big) and "64%" in words and "27%" in words and "THIS WEEK" in words.upper() and "FABLE" in words.upper()
+          and words.count("Resets ") == 1 and "read 4m ago" in words.lower() and fits[0] <= 390 and fits[1] <= fits[2]
+          and keys[0][0] > keys[1][0] and keys[0][1] and not keys[1][1] and page.is_hidden("#usageAll"), (big, words, fits, keys))
+    state["usage"]["windows"] = [{"key": "week", "left": 12, "resets": now + 3 * 86400, "at": now - 7200}, {"key": "fable", "left": 0, "resets": now + 3 * 86400, "at": now - 7200}]
+    page.wait_for_function("document.getElementById('usageRows').innerText.indexOf('12') >= 0", timeout=8000)
+    low, words = rings(), page.inner_text("#usageSheet").replace("\n", " ").upper()
+    # Escape closes the sheet and reaches nothing behind it: framed in another app's page, the
+    # listener behind it closes the whole console.
+    page.evaluate("window.__escBehind = 0; document.addEventListener('keydown', function (e) { if (e.key === 'Escape') window.__escBehind++; })")
+    page.keyboard.press("Escape")
+    closed = not page.evaluate("document.getElementById('usageSheet').classList.contains('open')") and page.evaluate("window.__escBehind") == 0
+    check("a week nearly gone is red and says so, a ring with nothing left is empty, and figures two hours old are shown dimmed",
+          [r[:3] for r in low] == [[12, "r", "visible"], [0, "r", "hidden"], [12, "r", "visible"], [0, "r", "hidden"]] and "NEARLY OUT" in words and "USED UP" in words
+          and "usagebtn stale" in page.get_attribute("#usagebtn", "class") and closed, (low, words, closed))
+    # With more than one sign-in kept, the sheet lists them all under the rings (ADR 0033, amendment): what is
+    # left of each one's Fable and week, which is in use, and a button that puts another in force.
+    alone = page.is_hidden("#usageAll")
+    state["usage"]["windows"] = [{"key": "week", "left": 67, "resets": now + 80000, "at": now - 60}, {"key": "fable", "left": 36, "resets": now + 80000, "at": now - 60}]
+    state["login"] = {"name": "second", "place": 2, "of": 3, "why": "chosen"}
+    state["signins"] = {"every": 120, "reading": False, "at": now - 60, "can_use": True, "signins": [
+        {"name": "first", "in_force": False, "answer": "out", "at": now - 60, "windows": [{"key": "week", "left": 50, "resets": now + 3 * 86400}, {"key": "fable", "left": 0, "resets": now + 3 * 86400}]},
+        {"name": "second", "in_force": True, "answer": "ok", "at": now - 60, "windows": [{"key": "week", "left": 67, "resets": now + 80000}, {"key": "fable", "left": 36, "resets": now + 80000}]},
+        {"name": "a-sign-in-with-a-very-long-name", "in_force": False, "answer": "ok", "at": now - 60, "windows": [{"key": "week", "left": 31, "resets": now + 90000}, {"key": "fable", "left": 100, "resets": now + 90000}]}]}
+    page.wait_for_function("document.getElementById('usagebtn').getAttribute('aria-label').indexOf('36% of Fable') >= 0", timeout=8000)
+    asked = len([1 for p, b in state["posts"] if p == "/usage/signins"])
+    page.click("#usagebtn")
+    page.wait_for_function("document.querySelectorAll('#usageSignins .u-si').length === 2", timeout=6000)
+    page.wait_for_timeout(350)
+    listed = """Array.prototype.map.call(document.querySelectorAll('#usageSignins .u-si'), function (r) {
+      var c = r.querySelectorAll('svg .ut');
+      return [r.dataset.name, r.querySelector('.u-sin > span').innerText.replace(/\\s+/g, ' '), r.querySelector('.u-sin small').innerText, !!r.querySelector('[data-use]'),
+              c[0].getAttribute('class').replace('ut', '').trim() + c[1].getAttribute('class').replace('ut', '').trim(), r.querySelectorAll('svg .ua').length]; })"""
+    rows = page.evaluate(listed)
+    say = (page.inner_text("#usageAllSay"), page.inner_text("#usageEye"))
+    page.screenshot(path="/out/console-usage-signins-390.png")
+    fits = page.evaluate("""(function () { var s = document.querySelector('#usageSheet .sheet-in').getBoundingClientRect(), wide = 0;
+      document.querySelectorAll('#usageSignins *').forEach(function (e) { wide = Math.max(wide, e.getBoundingClientRect().right); });
+      var b = document.querySelector('#usageSignins [data-use]').getBoundingClientRect();
+      return [document.documentElement.scrollWidth, s.top, s.bottom, innerHeight, wide, b.height]; })()""")
+    check("the sheet names the sign-in in use over the large rings and lists the others under them, each with its own rings, what is left of its week and Fable, and when one with no Fable has it again",
+          alone and [r[0] for r in rows] == ["first", "a-sign-in-with-a-very-long-name"] and "second" in say[1].lower() and "in use" in say[1].lower()
+          and [r[1] for r in rows] == ["Week 50% · Fable 0%", "Week 31% · Fable 100%"] and rows[0][2].startswith("No Fable until ") and rows[1][2].startswith("Resets ")
+          and [r[3] for r in rows] == [True, True] and [r[4] for r in rows] == ["yr", "yg"] and [r[5] for r in rows] == [1, 2]
+          and say[0] == "read 1m ago" and len([1 for p, b in state["posts"] if p == "/usage/signins"]) == asked + 1, (alone, rows, say))
+    check("the list of sign-ins fits a phone: nothing wider than the screen, the sheet inside it, a button a thumb can press",
+          fits[0] <= 390 and fits[1] >= 0 and fits[2] <= fits[3] and fits[4] <= 390 and fits[5] >= 30, fits)
+    # One tap arms the button and says what it will do (a tap anywhere else takes it back); the second
+    # puts that sign-in in force, and it becomes the one drawn large.
+    use = "#usageSignins .u-si[data-name=first] [data-use]"
+    page.click(use)
+    armed = (page.inner_text(use), page.inner_text("#usageSignins .u-si[data-name=first] .u-sin small"), [b for p, b in state["posts"] if p == "/usage/use"])
+    page.click("#usageTitle")
+    taken_back = (page.inner_text(use), [b for p, b in state["posts"] if p == "/usage/use"], page.evaluate("document.getElementById('usageSheet').classList.contains('open')"))
+    page.click(use)
+    page.click(use)
+    page.wait_for_function("document.getElementById('usageEye').innerText.toLowerCase().indexOf('first') >= 0", timeout=8000)
+    page.wait_for_function("document.querySelectorAll('#usageSignins .u-si').length === 2 && !document.querySelector('#usageSignins .u-si[data-name=first]')", timeout=8000)
+    after = (page.evaluate(listed), page.inner_text("#usageNote"))
+    check("a sign-in is put in force from the sheet with two taps, by the service and with no agent: the first says what will happen and can be taken back, the second does it",
+          armed[0] == "Switch now" and armed[1].startswith("Every chat moves here. No Fable until ") and "fall back" in armed[1] and armed[2] == []
+          and taken_back == ("Switch", [], True) and [b for p, b in state["posts"] if p == "/usage/use"] == [{"name": "first"}]
+          and [r[0] for r in after[0]] == ["second", "a-sign-in-with-a-very-long-name"] and all(r[3] for r in after[0]) and "Now on first" in after[1], (armed, taken_back, after))
+    state["use_fails"] = "busy"
+    use = "#usageSignins .u-si[data-name=second] [data-use]"
+    page.click(use)
+    page.click(use)
+    page.wait_for_function("document.getElementById('usageNote').innerText.indexOf('Try again') >= 0", timeout=8000)
+    refused = page.evaluate("[document.getElementById('usageEye').innerText.toLowerCase().indexOf('first') >= 0, document.querySelector('#usageSignins .u-si[data-name=second] [data-use]').disabled, document.querySelector('#usageSignins .u-si[data-name=second] [data-use]').innerText]")
+    check("a move the service refuses is said in words, the sign-in in use stays the one it was, and the button can be pressed again", refused == [True, False, "Switch"], refused)
+    state["use_fails"] = None
+    page.keyboard.press("Escape")
+    # Nothing could be read of the sign-in in force (it was revoked, or the reading has not come):
+    # with others kept the meter stays, empty, because the list behind it is the way to another.
+    state["usage"]["windows"] = []
+    page.wait_for_function("document.getElementById('usagebtn').getAttribute('aria-label').indexOf('not read yet') >= 0", timeout=8000)
+    kept_open = (page.is_visible("#usagebtn"), page.get_attribute("#usagebtn", "aria-label"))
+    page.click("#usagebtn")
+    page.wait_for_function("document.querySelectorAll('#usageSignins .u-si').length === 2", timeout=6000)
+    foot = page.inner_text("#usageFoot")
+    page.keyboard.press("Escape")
+    state["login"] = {"name": "first", "place": 1, "of": 1, "why": "listed"}
+    page.wait_for_function("document.getElementById('usagebtn').hidden", timeout=8000)
+    check("with nothing read of the sign-in in force the meter stays when other sign-ins are kept, and still opens the list of them; with one sign-in it goes",
+          kept_open == (True, "Usage left: not read yet") and "not read yet" in foot.lower() and "NaN" not in foot and "Infinity" not in foot, (kept_open, foot))
+    state["login"] = None
+    state["signins"] = None
+    state["usage"] = None
+    page.wait_for_function("document.getElementById('usagebtn').hidden", timeout=8000)
+    # Figures that are not figures (another service's, a damaged one) show no meter and stop nothing:
+    # a fault here used to cut short everything the page does with a status after it.
+    faults = len(errors)
+    for odd in ({"windows": "64"}, {"windows": [None, "x", {"key": "week"}, {"key": "fable", "left": "27"}, {"key": "session", "left": 80, "resets": 0, "at": 0}]}):
+        state["usage"], polls = odd, len(state["gets"])
+        page.wait_for_function("document.getElementById('usagebtn').hidden", timeout=8000)
+        for _ in range(40):
+            if sum(1 for p, q in state["gets"][polls:] if p == "/status") >= 2:
+                break
+            page.wait_for_timeout(250)
+    check("figures that are not figures show no meter and fault nothing",
+          page.is_hidden("#usagebtn") and len(errors) == faults and page.inner_text("#statetext") != "", (errors[faults:], page.is_hidden("#usagebtn")))
+    state["usage"] = None
     label = page.evaluate("""(function(){var d=document.querySelector('.report .doc'), p=d.querySelectorAll('p');
       return [p.length, p[0].innerHTML, p[1] ? p[1].textContent : '', getComputedStyle(d.querySelector('strong')).fontWeight];})()""")
     check("a bold line stands as a label above the text, not run into it", label[0] == 2 and label[1] == "<strong>Checked</strong>" and label[2] == "Fixed and live." and int(label[3]) >= 600, label)
+    # What the agent prints is words, never page (ADR 0029): markup in it, its own or passed on from a
+    # web page, cannot restyle the console, add a form, or put a control where a finger will land.
+    probe = page.evaluate("""(function(){
+      var evil = 'MARKUP-PROBE <style>#msg{display:none}#permyes{position:fixed;inset:0;opacity:0}</style>'
+        + '<form action="https://evil.example"><input type="password" name="p"><button id="bnAccept" class="conv" data-id="x" style="position:fixed;inset:0">tap</button></form>'
+        + '<img src="https://evil.example/x.png" style="position:fixed"><a href="https://ok.example" id="toast" style="position:fixed;inset:0">link</a>';
+      var d = document.createElement('div'); d.innerHTML = window.__md(evil); document.getElementById('chat').appendChild(d);
+      var out = [d.querySelectorAll('style,form,input,button,[style],[id],[data-id],[name]').length,
+                 getComputedStyle(document.getElementById('msg')).display, d.innerText.indexOf('<style>') >= 0 && d.innerText.indexOf('<form') >= 0,
+                 document.getElementById('toast') && d.contains(document.getElementById('toast')), d.querySelectorAll('a[href^="https://ok.example"]').length];
+      d.remove(); return out; })()""")
+    check("markup in what the agent prints is shown as words: no style, form, control or name of the page's own gets through",
+          probe[0] == 0 and probe[1] != "none" and probe[2] and not probe[3], probe)
+    # A file left for him downloads from the chat (ADR 0019, amendment): its link says "Download", saves
+    # in place and opens no tab. The same address with ?open=1, and any other link, still opens beside.
+    links = page.evaluate("""(function(){
+      var o = location.origin, d = document.createElement('div');
+      d.innerHTML = window.__md(o + '/studio/console/files/big%20report.md and ' + o + '/studio/console/files/page.html?open=1 and [the list](' + o + '/studio/console/files/) and https://ok.example/studio/console/files/x.md');
+      return Array.prototype.map.call(d.querySelectorAll('a'), function (a) { return [a.textContent, a.getAttribute('download'), a.target]; }); })()""")
+    check("a link to a file left for him says Download and saves in place; a page to open, the list and another site's link open beside",
+          len(links) == 4 and links[0] == ["Download big report.md", "big report.md", ""] and all(l[1] is None and l[2] == "_blank" for l in links[1:]), links)
     # A new step shows without waiting for the timed poll, and an unchanged chat is not sent again.
     page.wait_for_timeout(3200)
     check("an unchanged chat is not downloaded again", state["same"] >= 1 and state["full"] <= 2, (state["same"], state["full"]))
@@ -348,22 +589,30 @@ with sync_playwright() as pw:
     # numbering starts over, as the service does when a record is not the one it read before.)
     MSGS[A].insert(4, {"role": "assistant", "blocks": [{"kind": "tool", "label": "Read urls.py"}], "at": LEFT + 200})
     state["rev"] += 1; state["gen"] += 1
-    page.wait_for_function("document.getElementById('chat').innerText.indexOf('3 steps') >= 0", timeout=6000)
+    page.wait_for_function("document.getElementById('chat').innerText.toLowerCase().indexOf('3 steps') >= 0", timeout=6000)
     page.wait_for_timeout(1300)
     check("the page waits on the server for changes and takes up each new state", state["waits"][-1] == stamp() + "|idle" and len(state["waits"]) < 40, state["waits"][-3:])
     page.wait_for_selector(".awayline", timeout=8000)
-    line = page.inner_text(".awayline")
+    line = page.inner_text(".awayline").lower()
     order = page.evaluate("""(function(){var y=function(q){var e=document.querySelector(q);return e?e.getBoundingClientRect().top:-1;};
       var acts=document.querySelectorAll('.acts');
       return [acts.length, acts[0].getBoundingClientRect().top, y('.awayline'), acts[1].getBoundingClientRect().top, y('.report')];})()""")
     check("coming back shows what was done while away, at the point the page was left",
-          "Since you left at" in line and "3 steps" in line and "finished" in line
+          "since you left at" in line and "3 steps" in line and "finished" in line
           and order[0] == 2 and order[1] < order[2] < order[3] < order[4], (line, order))
     fin = page.inner_text(".report .fin")
-    check("a finished answer says when it finished and how long it took", fin.startswith("Finished ") and fin.endswith("15 min") and page.query_selector(".cutcard") is None, fin)
+    fin = " ".join(fin.split())
+    check("a finished answer says how long it took, when it finished and how many steps it was",
+          fin.lower().startswith("15min finished ") and fin.lower().endswith(" steps") and page.query_selector(".cutcard") is None, fin)
     page.screenshot(path="/out/console-away-390.png")
     st = page.evaluate("(function(){var e=document.querySelector('.brand .st');return [e.scrollWidth, e.clientWidth];})()")
     check("the status line is not cut off", st[0] <= st[1], st)
+    faces = page.evaluate("""document.fonts.ready.then(function () { return Promise.all([document.fonts.load('16px Inter'),
+      document.fonts.load('italic 20px playfair')]); }).then(function () { return [document.fonts.check('16px Inter'),
+      document.fonts.check('italic 20px playfair'), Array.from(document.fonts).filter(function (f) { return f.status === 'loaded'; })
+      .map(function (f) { return f.family.replace(/"/g, '') + ' ' + f.style; })]; })""")
+    check("the page draws in its own typefaces, served by the console (Inter, and Playfair for display; ADR 0041)",
+          faces[0] and faces[1] and "Inter normal" in faces[2] and "playfair italic" in faces[2], faces)
     wide = page.evaluate("document.documentElement.scrollWidth")
     check("nothing is wider than the phone screen", wide <= 390, wide)
 
@@ -455,6 +704,19 @@ with sync_playwright() as pw:
           len(rows) == 3 and "live" in rows[0][1] and "working" in rows[1][2] and rows[1][3] == "1"
           and "Homelab failover" in rows[2][2] and "unfinished" in rows[2][2], rows)
     check("a chat with messages waiting for it says how many, in the list", "2 queued" in rows[1][2] and "queued" not in rows[0][2], rows[1][2])
+    # On a sign-in other than the first choice (ADR 0031), the menu says so; on the first, it says nothing.
+    quiet_first = page.is_hidden("#loginnote")
+    state["work"] = {"login": {"name": "second", "place": 2, "of": 3, "why": "fallback"}}
+    page.wait_for_function("!document.getElementById('loginnote').hidden", timeout=8000)
+    lw = page.inner_text("#loginnote")
+    state["work"] = {"login": {"name": "second", "place": 2, "of": 3, "why": "chosen"}}
+    page.wait_for_function("document.getElementById('loginnote').textContent.indexOf('by hand') > 0", timeout=8000)
+    lh = page.inner_text("#loginnote")
+    state["work"] = None
+    page.wait_for_function("document.getElementById('loginnote').hidden", timeout=8000)
+    check("the menu says when the chats are on a sign-in other than the first (one put there by hand is not said to go back), and stops saying it when they are back",
+          quiet_first and "sign-in 2 of 3 (second)" in lw and "goes back by itself" in lw and "sign-in 2 of 3 (second)" in lh and "goes back" not in lh
+          and page.evaluate("document.documentElement.scrollWidth") <= 390, (lw, lh))
     foot = page.eval_on_selector_all(".dfoot .drow", "els => els.map(e => e.id)")
     rows = [x for x in os.environ.get("CONSOLE_MENU_ROWS", "").split(",") if x]
     check("the menu has this console's own rows (%s), and preview and versions are out of sight until the service has them" % (", ".join(rows) or "none"),
@@ -506,7 +768,7 @@ with sync_playwright() as pw:
     state["job"] = None
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
     check("plain words, a step count and a command left running show when the service reports them",
-          said == ["Editing the home page", "· step 3", "Changing the opening hours"] and job and not page.is_visible("#chatact"), (said, job))
+          [said[0], said[1].lower(), said[2]] == ["Editing the home page", "step 3", "Changing the opening hours"] and job and not page.is_visible("#chatact"), (said, job))
     # A chat with helper agents, and a message sent into its work (ADR 0018). On 2026-12-17 such a
     # chat looked stopped: nothing said it was working, the messages sent to it sat in the page with
     # no word of what became of them, and a card called it cut off.
@@ -527,6 +789,13 @@ with sync_playwright() as pw:
     page.screenshot(path="/out/console-helpers-390.png")
     check("a message sent into a chat's work says it was read and that the chat is still working, and the working line counts its helpers",
           got.startswith("Read while it was working") and got.endswith("still working") and page.is_visible("#chatact"), got)
+    rail = page.evaluate("""(function(){var rows=Array.prototype.map.call(document.querySelectorAll('#chat .trail .step'),function(e){return Math.round(e.getBoundingClientRect().height);});
+      var mid=document.querySelector('#chat .trail .mid').getBoundingClientRect(), above=document.querySelector('#chat .trail .mid').previousElementSibling.getBoundingClientRect();
+      var card=document.getElementById('chatact'), clock=document.getElementById('chatacttm');
+      return {rows:rows, apart:Math.round(mid.top-above.bottom), clock:parseFloat(getComputedStyle(clock).fontSize), text:parseFloat(getComputedStyle(document.getElementById('chatactx')).fontSize),
+              said:getComputedStyle(document.getElementById('chatactstep')).display, now:(document.querySelector('#chat .trail .step.now .tl')||{}).textContent||''};})()""")
+    check("every step keeps its own line on the rail whatever its kind, a message sent mid-turn sits clear of the step above it, and the clock is the largest thing on the working card",
+          rail["rows"] and min(rail["rows"]) >= 28 and rail["apart"] >= 0 and rail["clock"] > rail["text"] * 1.4, rail)
     # Send now, while it works: the message waits in Claude Code until the next step, then is read.
     state["midwork"] = [None]
     page.fill("#msg", "one more thing")
@@ -664,7 +933,7 @@ with sync_playwright() as pw:
     page.wait_for_timeout(9000)
     state["perm"] = {"command": "touch probe.txt", "approve": True, "who": "", "what": "", "why": "", "reason": "needs your ok", "limit": None, "wait": None}
     page.wait_for_selector("#permyes", timeout=12000)
-    check("a question with no time limit shows none", "becomes no" not in page.inner_text(".permcard") and "The assistant needs your OK" in page.inner_text(".permcard"), page.inner_text(".permcard"))
+    check("a question with no time limit shows none", "becomes no" not in page.inner_text(".permcard") and "The agent needs your OK" in page.inner_text(".permcard"), page.inner_text(".permcard"))
     page.fill("#msg", "ok")
     page.click("#send")
     page.wait_for_function("!document.getElementById('permyes')", timeout=8000)
@@ -856,6 +1125,22 @@ with sync_playwright() as pw:
     # opened: the service closes a new chat nobody wrote in, and its draft would be in no list.
     page.click("#newbtn")
     page.wait_for_selector(".chatempty", timeout=3000)
+    # A console given to someone new (opsbox) has a tour: it lights each part in turn, leaves its
+    # example in the box and sends nothing itself. The operator's console has none.
+    if page.query_selector("#tourgo"):
+        sent = len(posted("/submit"))
+        page.click("#tourgo")
+        for _ in range(6):
+            if not page.query_selector("#tournext"):
+                break
+            page.click("#tournext")
+            page.wait_for_timeout(150)
+        check("the tour lights each part, puts its example in the box, sends nothing, and leaves no veil over the page",
+              page.query_selector(".tourspot") is None and len(page.input_value("#msg")) > 20 and len(posted("/submit")) == sent,
+              (page.input_value("#msg"), len(posted("/submit")) - sent))
+    else:
+        check("a console with no tour shows its own greeting and no steps", page.query_selector(".intro") is None
+              and "What do you need?" in page.inner_text(".chatempty"), page.inner_text(".chatempty")[:120])
     page.fill("#msg", "half a thought in a new chat")
     page.click("#menu")
     page.wait_for_selector('.conv[data-id="%s"]' % A)
@@ -944,13 +1229,26 @@ with sync_playwright() as pw:
     phone.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=15000)
     rows = phone.evaluate("""(function(){var q=function(s){return Array.prototype.map.call(document.querySelectorAll(s),function(e){return e.innerText.replace(/\\s+/g,' ').trim();});};
       var mono=Array.prototype.some.call(document.querySelectorAll('#chat .step .tl'),function(e){return /mono/i.test(getComputedStyle(e).fontFamily);});
-      return {flat:q('#chat .acts.flat .step'), folded:q('#chat details.acts > summary'), inside:q('#chat details.acts .step').length,
+      return {flat:q('#chat .acts.flat .step'), folded:q('#chat details.acts > summary .al'), count:q('#chat details.acts > summary .an'), strip:document.querySelectorAll('#chat details.acts > summary .sc rect').length,
+              marks:Array.prototype.map.call(document.querySelectorAll('#chat .acts.flat .step .ti'),function(e){return e.getAttribute('data-m');}), pictures:document.querySelectorAll('#chat .step svg').length, inside:q('#chat details.acts .step').length,
               open:!!document.querySelector('#chat details.acts[open]'), mono:mono, wide:document.documentElement.scrollWidth-window.innerWidth};})()""")
     check("a few steps are shown as lines of plain words, with how each went",
           len(rows["flat"]) == 3 and rows["flat"][0].startswith("Count the venues the page shows") and "+3" in rows["flat"][1] and "\u22121" in rows["flat"][1]
-          and "failed" in rows["flat"][2] and not rows["mono"] and rows["wide"] <= 0, rows)
+          and "failed" in rows["flat"][2].lower() and not rows["mono"] and rows["wide"] <= 0, rows)
     check("a longer run of steps folds under one line that counts them",
-          rows["folded"] == ["Ran 1 command, read 1 file, made 1 search, used 1 helper"] and rows["inside"] == 4 and not rows["open"], rows)
+          rows["folded"] == ["Ran 1 command, read 2 files, made 1 search, used 1 helper"] and rows["inside"] == 5 and not rows["open"], rows)
+    shape = phone.evaluate("""(function(){var d=document.querySelector('#chat details.acts'); d.open=true; var st=d.querySelector('.steps');
+      var r={scrolls:st.scrollHeight-st.clientHeight, head:Array.prototype.map.call(document.querySelectorAll('#chat .ask-t'),function(e){return e.classList.contains('head');}),
+             when:(document.querySelector('#chat .ask-w')||{}).textContent||'', done:!!document.querySelector('#chat .trail.done'), label:d.querySelector('summary').getAttribute('aria-label')};
+      d.open=false; return r;})()""")
+    check("a short request is the turn's headline with its time above it, a finished turn's rail is marked as ended, a short run opened has nothing to scroll, and the folded line reads as a sentence",
+          shape["head"] == [True] and shape["when"] and shape["done"] and shape["scrolls"] <= 0 and shape["label"].startswith("5 steps. Ran 1 command"), shape)
+    check("the folded run says how many steps it is and draws one stroke for each; a step's mark says its kind or that it failed, with no pictogram",
+          rows["count"] == ["5"] and rows["strip"] == 5 and rows["marks"] == ["cmd", "edit", "err"] and rows["pictures"] == 0, rows)
+    extra = phone.evaluate("""(function(){var t=function(s){var e=document.querySelector(s);return e?e.textContent.replace(/\\s+/g,' ').trim():'';};
+      return [t('#chat .step[data-step="s3"] .tm'), t('#chat .step[data-step="s7"] .tm'), t('#chat .docfoot .chg')];})()""")
+    check("a step's line says how long a slow one took and that one was left running, and the answer offers what the turn changed",
+          "1m 12s" in extra[0] and "in background" in extra[1] and extra[2].startswith("What changed") and "+3" in extra[2] and "\u22121" in extra[2], extra)
     phone.tap('#chat .step[data-step="s1"]')
     phone.wait_for_selector("#stepSheet.open .ss-pre.code", timeout=6000)
     phone.wait_for_timeout(450)
@@ -964,7 +1262,10 @@ with sync_playwright() as pw:
           and [x.upper() for x in one["labels"]] == ["COMMAND", "OUTPUT"] and "grep -c venue-card" in one["code"], (state["steps"], one))
     check("the sheet fits the phone: nothing runs off its side, long output is folded with a way to see it all",
           one["wide"] <= 0 and one["left"] == 0 and one["right"] == 0 and abs(one["bottom"]) < 1 and one["top"] >= 20 and one["out"] == 28
-          and one["more"] == "Show all 60 lines" and "1,200" in one["cut"] and one["pos"] == "Step 1 of 7" and one["prev"], one)
+          and one["more"] == "Show all 60 lines" and "1,200" in one["cut"] and one["pos"] == "Step 1 of 8" and one["prev"], one)
+    shade = phone.evaluate("""(function(){var c=document.querySelector('#ssBody .ss-pre.code'), k=c.querySelector('.k'), s=c.querySelector('.s'), o=c.querySelector('.o');
+      return [k&&k.textContent, s&&s.textContent.slice(0,12), o&&o.textContent.trim(), k&&getComputedStyle(k).color!==getComputedStyle(c).color, c.textContent.indexOf('grep -c venue-card')>=0];})()""")
+    check("a command is tinted as code (its words, what is in quotes, its options) and loses none of its text", shade[0] == "cd" and shade[1].startswith("'from venues") and shade[2] in ("&&", "-c") and shade[3] and shade[4], shade)
     phone.screenshot(path="/out/console-step-command-390.png")
     phone.tap("#ssBody .ss-more")
     phone.wait_for_function("document.querySelector('#ssBody .ss-pre.out').innerText.split('\\n').length === 60", timeout=4000)
@@ -975,7 +1276,7 @@ with sync_playwright() as pw:
         add:t('.dl.add .tx'), del:t('.dl.del .tx'), nums:t('.dl .ln'), wide:b.scrollWidth-b.clientWidth,
         colours:[getComputedStyle(b.querySelector('.dl.add')).backgroundColor, getComputedStyle(b.querySelector('.dl.del')).backgroundColor]};})()""")
     check("a change is shown line by line: the file, what was taken out and what was put in, with line numbers",
-          two["title"] == "Edited views.py" and two["file"] == "views.py" and two["dir"] == "~/work/openmic/venues/" and two["cnt"] == "+3 \u22121"
+          two["title"] == "Edited views.py" and two["file"] == "views.py" and two["dir"] == "~/work/openmic/venues/" and two["cnt"] == "+3 \u22121 Copy"
           and len(two["add"]) == 3 and two["del"] == ["    venues = Venue.objects.exclude(postcode='')"] and two["nums"] == ["41", "42", "42", "43", "44", "45"]
           and two["wide"] <= 0 and two["colours"][0] != two["colours"][1], two)
     phone.screenshot(path="/out/console-step-change-390.png")
@@ -988,21 +1289,50 @@ with sync_playwright() as pw:
     seen = phone.evaluate("(function(){var i=document.querySelector('#ssBody img.ss-img');return [i.complete&&i.naturalWidth, document.querySelector('#ssBody .ss-facts').innerText];})()")
     check("a picture the agent looked at is shown", seen[0] == 1 and "venues.png" in seen[1], seen)
     phone.tap("#ssNext")
+    phone.wait_for_selector("#ssBody .ss-diff.plain .dl", timeout=6000)
+    read = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), t=function(s){return Array.prototype.map.call(b.querySelectorAll(s),function(e){return e.textContent;});};
+      return [t('.ss-diff.plain .ln'), t('.ss-diff.plain .tx')[1], t('.ss-diff.plain .c'), t('.ss-diff.plain .k'), b.scrollWidth-b.clientWidth];})()""")
+    check("a file that was read is shown with its own line numbers, tinted by the kind of file it is",
+          read[0] == ["40", "41", "42"] and read[1] == "def venue_list(request):" and read[2] == ["# the list"] and read[3][:2] == ["def", "return"] and read[4] <= 0, read)
+    phone.tap("#ssNext")
     phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('too far back') >= 0", timeout=6000)
     check("a step the service no longer holds says so and keeps its summary", phone.inner_text("#ssTitle").startswith("Searched for"), phone.inner_text("#ssBody"))
+    whole_helper = STEPS["s6"]
+    STEPS["s6"] = dict(whole_helper, going=True, facts=[["Helper", "general-purpose"], ["", "Still at work: 1 step so far"]],
+                       parts=[whole_helper["parts"][0], dict(whole_helper["parts"][1], going=True, rows=whole_helper["parts"][1]["rows"][:1])])
     phone.tap("#ssNext")
-    phone.wait_for_selector("#ssBody .ss-md strong", timeout=6000)
+    phone.wait_for_selector("#ssBody .steps.boxed .step", timeout=6000)
+    early = (phone.evaluate("document.querySelectorAll('#ssBody .steps.boxed .step').length"), phone.inner_text("#ssKind"), phone.inner_text("#ssBody .chips"))
+    STEPS["s6"] = whole_helper
+    phone.wait_for_function("document.querySelectorAll('#ssBody .steps.boxed .step').length === 2 && !!document.querySelector('#ssBody .ss-md strong')", timeout=9000)
+    check("a helper still at work is said to be, and its step fills in as it goes on though the chat itself is idle",
+          early[0] == 1 and "RUNNING" in early[1].upper() and "Still at work" in early[2] and "RUNNING" not in phone.inner_text("#ssKind").upper(), early)
     helper = phone.evaluate("(function(){var b=document.getElementById('ssBody');return [b.querySelectorAll('.ss-md').length, !!b.querySelector('.ss-md pre code'), b.scrollWidth-b.clientWidth];})()")
     check("what a helper was asked and what came back are shown as written", helper[0] == 2 and helper[1] and helper[2] <= 0, helper)
+    # A helper's own steps are listed in its step, and each opens among them with a way back.
+    inside = phone.evaluate("(function(){var r=document.querySelectorAll('#ssBody .steps.boxed .step');return [r.length, r[1].textContent.replace(/\\s+/g,' ').trim(), document.getElementById('ssUp').hidden];})()")
+    phone.tap('#ssBody .step[data-step="h2"]')
+    phone.wait_for_selector("#ssBody .ss-diff .dl.add .hi", timeout=6000)
+    sub = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), t=function(s){return Array.prototype.map.call(b.querySelectorAll(s),function(e){return e.textContent;});};
+      return {title:document.getElementById('ssTitle').innerText, pos:document.getElementById('ssPos').innerText, up:document.getElementById('ssUp').hidden?'':document.getElementById('ssUpText').innerText,
+        hi:[t('.dl.del .hi').join(''), t('.dl.add .hi').join('')], del:t('.dl.del .tx')[0], asked:state_of()};
+      function state_of(){return 0;}})()""")
+    check("a helper's own steps are listed in its step, and one opens among them: the words that changed in a line are marked, and a line leads back",
+          inside[0] == 2 and "Edited gigs.py" in inside[1] and "+1" in inside[1] and inside[2] and sub["title"] == "Edited gigs.py" and sub["pos"] == "Helper’s step 2 of 2"
+          and sub["up"] == "Helper: check the other lists" and sub["hi"] == ["''", "None"] and sub["del"] == "    gigs = Gig.objects.exclude(town='')  # hidden"
+          and ("dddddddd-0000-4000-8000-00000000000d", "h2") in state["steps"], (inside, sub, state["steps"][-2:]))
+    phone.tap("#ssUp")
+    phone.wait_for_selector("#ssBody .steps.boxed", timeout=6000)
+    check("the line at the top leads back to the helper's step", phone.inner_text("#ssTitle") == "Helper: check the other lists" and phone.is_hidden("#ssUp") and phone.inner_text("#ssPos") == "Step 7 of 8", phone.inner_text("#ssPos"))
     phone.tap("#ssNext")
     phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('No result was recorded') >= 0", timeout=6000)
-    check("the last step has no step after it", phone.is_disabled("#ssNext") and phone.inner_text("#ssPos") == "Step 7 of 7", phone.inner_text("#ssPos"))
+    check("the last step has no step after it", phone.is_disabled("#ssNext") and phone.inner_text("#ssPos") == "Step 8 of 8", phone.inner_text("#ssPos"))
     # The open sheet follows the chat: the step gets its result and another step follows it.
     STEPS["s7"] = dict(STEPS["s7"], state="done", took=40, parts=STEPS["s7"]["parts"] + [{"t": "out", "label": "Output", "text": "live: build-abc1234", "cut": 0}])
     MSGS[D].insert(-1, tool("s8", "cmd", "Check the live page"))
     state["rev"] += 1; state["gen"] += 1  # put in before the last answer, which is not how a record grows: the numbering starts over
     phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('build-abc1234') >= 0 && !document.getElementById('ssNext').disabled", timeout=9000)
-    check("an open sheet takes up the step's result when it arrives, and the step that follows", phone.inner_text("#ssPos") == "Step 7 of 8" and "TOOK 40S" in phone.inner_text("#ssKind").upper(), phone.inner_text("#ssPos"))
+    check("an open sheet takes up the step's result when it arrives, and the step that follows", phone.inner_text("#ssPos") == "Step 8 of 9" and "TOOK 40S" in phone.inner_text("#ssKind").upper(), phone.inner_text("#ssPos"))
     # A step that is on the page with no result yet takes its result when it comes, as a record
     # grows: the step itself changes, and nothing new follows it. (Fetching only what was added
     # after the last entry held would never bring it.)
@@ -1018,6 +1348,30 @@ with sync_playwright() as pw:
     del MSGS[D][-1]
     state["rev"] += 1; state["gen"] += 1
     phone.wait_for_function("document.getElementById('chat').textContent.indexOf('Run the venue tests again') < 0", timeout=9000)
+    # The step being worked on is said once (ADR 0032): on the rail when its row is in sight there, on
+    # the card when it is not. A helper's step too, and never by a row folded out of sight.
+    own = "working: function" in open("/page/console.html", encoding="utf-8").read()  # a console that words its working line itself
+    def working_on(label, blocks):
+        for i, (sid, kind, lab, done) in enumerate(blocks):
+            MSGS[D].append(dict(tool(sid, kind, lab), at=LEFT + 960 + i))
+            MSGS[D][-1]["blocks"][0]["done"] = done
+        state["work"] = {"phrase": "Testing…", "elapsed": 30, "quiet": 2, "step": label}
+        state["rev"] += 1
+        phone.wait_for_function("document.querySelector('#chat .trail .step.now') && document.getElementById('chatact').classList.contains('show')", timeout=9000)
+        phone.wait_for_timeout(1400)
+        got = phone.evaluate("""(function(){var e=document.getElementById('chatactstep'), r=document.querySelector('#chat .trail .step.now'), box=r.getBoundingClientRect();
+          return {card:getComputedStyle(e).display !== 'none' && !!e.textContent, folded:!!r.closest('details:not([open])'), row:r.innerText.replace(/\\s+/g,' ').trim(), seen:box.height > 0};})()""")
+        del MSGS[D][-len(blocks):]
+        state["work"] = None
+        state["rev"] += 1; state["gen"] += 1
+        phone.wait_for_function("!document.querySelector('#chat .trail .step.now') && !document.getElementById('chatact').classList.contains('show')", timeout=9000)
+        return got
+    plain = working_on("Run the venue tests again", [("w1", "cmd", "Run the venue tests again", False)])
+    helper = working_on("Helper: count the rest", [("w2", "agent", "Helper: count the rest", False)])
+    away = working_on("Run the slow check", [("w3", "cmd", "Run the slow check", False)] + [("w%d" % n, "cmd", "A quick look %d" % n, True) for n in (4, 5, 6, 7)])
+    check("the step being worked on is said once: on the rail when its row is in sight, a helper's too; on the card when the row is folded away",
+          plain["seen"] and not plain["folded"] and plain["row"].startswith("Run the venue tests again") and helper["row"].upper().startswith("HELPER COUNT THE REST")
+          and away["folded"] and (own or (not plain["card"] and not helper["card"] and away["card"])), (plain, helper, away))
     state["perm"] = {"reason": "run this command", "command": "rm -rf build", "what": "Bash"}
     phone.wait_for_selector("#permslot .permcard", timeout=9000)
     phone.wait_for_function("!document.getElementById('stepSheet').classList.contains('open')", timeout=4000)
@@ -1028,8 +1382,42 @@ with sync_playwright() as pw:
     check("a step opened while the question waits stays open", phone.evaluate("document.getElementById('stepSheet').classList.contains('open')"), "")
     state["perm"] = None
     phone.wait_for_function("!document.querySelector('#permslot .permcard')", timeout=9000)
-    phone.tap("#ssNext"); phone.tap("#ssNext"); phone.tap("#ssNext"); phone.tap("#ssNext"); phone.tap("#ssNext")
-    phone.wait_for_function("document.getElementById('ssPos').innerText === 'Step 7 of 8'", timeout=6000)
+    for _ in range(6):
+        phone.tap("#ssNext")
+    phone.wait_for_function("document.getElementById('ssPos').innerText === 'Step 8 of 9'", timeout=6000)
+    # A stroke across the sheet goes to the step beside it, as Before and After do.
+    box = phone.eval_on_selector("#ssBody", "e => { var r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
+    cdp2 = ctx.new_cdp_session(phone)
+    cdp2.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": box[0] - 110, "y": box[1]}]})
+    cdp2.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": box[0] + 110, "y": box[1] + 6}]})
+    cdp2.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    phone.wait_for_function("document.getElementById('ssPos').innerText === 'Step 7 of 9'", timeout=6000)
+    check("a stroke across the sheet goes to the step before", phone.inner_text("#ssTitle") == "Helper: check the other lists", phone.inner_text("#ssTitle"))
+    # What the whole turn changed, from under its answer: every file, each change under the step that made it.
+    phone.tap("#ssClose")
+    phone.tap("#chat .docfoot .chg")
+    phone.wait_for_selector("#stepSheet.open .ss-by", timeout=6000)
+    whole = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), t=function(s){return Array.prototype.map.call(b.querySelectorAll(s),function(e){return e.textContent.replace(/\\s+/g,' ').trim();});};
+      return {title:document.getElementById('ssTitle').innerText, kind:document.getElementById('ssKind').innerText, pos:document.getElementById('ssPos').innerText, sum:t('.ss-sum')[0], files:t('.ss-file b'),
+        by:t('.ss-by'), blind:t('.ss-blind'), wide:b.scrollWidth-b.clientWidth, nav:[document.getElementById('ssPrev').disabled, document.getElementById('ssNext').disabled]};})()""")
+    check("the answer's What changed opens every file the turn changed, each change under the step that made it, a helper's among them",
+          state["turns"][-1] == "s1" and whole["title"] == "3 files changed" and "WHAT CHANGED" in whole["kind"].upper() and whole["pos"] == "10 steps in this turn"
+          and whole["sum"].startswith("+4\u22122") and whole["files"] == ["gigs.py", "views.py", "tests.py"] and whole["by"] == ["Edited gigs.py · by a helper", "Edited views.py"]
+          and "no line-by-line record" in whole["blind"][-2] and whole["blind"][-1] == "2 more files changed by commands are not named in the record."
+          and whole["wide"] <= 0 and whole["nav"] == [True, True], whole)
+    phone.screenshot(path="/out/console-turn-changes-390.png")
+    phone.tap('#ssBody .ss-by[data-jump="s2"]')
+    phone.wait_for_function("document.getElementById('ssTitle').innerText === 'Edited views.py'", timeout=6000)
+    back = (phone.inner_text("#ssUpText"), phone.inner_text("#ssPos"))
+    phone.tap("#ssUp")
+    phone.wait_for_selector("#stepSheet.open .ss-by", timeout=6000)
+    check("a change there opens its step, and the line at the top leads back to the whole turn", back == ("What this turn changed", "Step 2 of 9") and phone.inner_text("#ssTitle") == "3 files changed", back)
+    phone.tap("#ssClose")
+    phone.tap('#chat .step[data-step="s2"]')
+    phone.wait_for_selector("#stepSheet.open .ss-diff", timeout=6000)
+    for _ in range(6):
+        phone.tap("#ssNext")
+    phone.wait_for_function("document.getElementById('ssPos').innerText === 'Step 8 of 9'", timeout=6000)
     # The working line names the step in the same plain words, whole, and says under it how long it has been on it.
     phone.tap("#ssClose")
     state["work"] = {"phrase": "Shipping…", "elapsed": 420, "quiet": 300, "step": "Ship openmic and confirm that the live page serves the new build stamp"}
@@ -1060,5 +1448,207 @@ with sync_playwright() as pw:
     phone.wait_for_timeout(500)
     check("closing the sheet leaves nothing behind for Back to trip on", "/studio/console/" not in phone.url or not phone.evaluate("document.getElementById('stepSheet').classList.contains('open')"), phone.url)
     check("no script errors in the step sheet", not terr, terr)
+    # A new build is when the page asks for a newer service worker (ADR 0030, amendment): a phone keeps
+    # this page for days, and the worker is what shows a notification.
+    state.update(live=A, build="b1")
+    fresh = browser.new_context(viewport={"width": 390, "height": 844})
+    wk = fresh.new_page()
+    werr = []
+    wk.on("pageerror", lambda e: werr.append(str(e)))
+    wk.route("**/*", handle)
+    wk.add_init_script("""window.WebSocket = function () { this.readyState = 0; }; window.WebSocket.prototype.send = function () {}; window.WebSocket.prototype.close = function () {};
+      window.__sw = { reg: 0, upd: 0 };
+      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { addEventListener: function () {}, ready: new Promise(function () {}),
+        register: function () { window.__sw.reg++; return Promise.resolve({ update: function () { window.__sw.upd++; return Promise.resolve(); } }); } } });""")
+    wk.goto("http://console.test/studio/console/")
+    wk.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=15000)
+    wk.wait_for_timeout(4200)
+    first = wk.evaluate("[window.__sw.reg, window.__sw.upd]")
+    state["build"] = "b2"
+    wk.wait_for_function("window.__sw.upd === 1", timeout=12000)
+    wk.wait_for_timeout(8000)
+    check("a page that sees a new build asks for a newer service worker, once", first == [1, 0] and wk.evaluate("window.__sw.upd") == 1 and not werr, (first, wk.evaluate("window.__sw"), werr))
+    state["build"] = ""
+    fresh.close()
+    # A file is attached to a message, not written into it (ADR 0036). It waits in the box as a small
+    # picture, is drawn in the message once sent, and opens whole when tapped. The agent is sent its path.
+    state.update(live=F, refuse=None, perm=None, midwork=None, work=None, job=None, helpers=None, asking=None, down=False, signed_out=False)
+    state["fail"].clear()
+    actx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True)
+    at = actx.new_page()
+    aerr = []
+    at.on("pageerror", lambda e: aerr.append(str(e)))
+    at.on("console", lambda m: aerr.append(m.text) if m.type == "error" and m.text.startswith("console:") and not any(q in m.text for q in NOT_FAULTS) else None)
+    at.route("**/*", handle)
+    at.add_init_script("window.WebSocket = function () { this.readyState = 0; }; window.WebSocket.prototype.send = function () {}; window.WebSocket.prototype.close = function () {};")
+    at.goto("http://console.test/studio/console/")
+    at.wait_for_function("document.getElementById('chat').innerText.indexOf('Got it.') >= 0", timeout=15000)
+    at.wait_for_function("document.querySelectorAll('#chat .af.noimg').length === 1", timeout=8000)
+    old = at.evaluate("""(function(){var e=document.querySelectorAll('#chat .entry'), a=e[0].querySelector('.af'), b=e[1].querySelector('.af');
+      return [e[0].querySelector('.ask-t').innerText, e[0].querySelectorAll('.af.pic img').length, a.querySelector('img').naturalWidth, a.getAttribute('aria-label'),
+              !!e[1].querySelector('.ask-t'), b.innerText.replace(/\\s+/g, ' ').trim(), b.getBoundingClientRect().height, document.getElementById('chat').innerText.indexOf('/var/lib') >= 0];})()""")
+    check("a message with a file shows the words and the picture, never the path: one sent the old way too, and a picture this browser cannot draw is its kind and name",
+          old[0] == "crop this one square" and old[1] == 1 and old[2] == 64 and old[3] == "Open old-photo.png" and old[4] is False
+          and old[5] == "HEIC IMG_0042.heic" and 44 <= old[6] <= 70 and old[7] is False, old)
+    posts, ups = len(posted("/submit")), len(state.get("uploads", []))
+    at.set_input_files("#file", [{"name": "Beach day.png", "mimeType": "image/png", "buffer": PNG_BIG}, {"name": "notes.md", "mimeType": "text/markdown", "buffer": b"# Notes"}])
+    at.wait_for_function("document.querySelectorAll('#atts .att').length === 2 && !document.querySelector('#atts .att.up')", timeout=10000)
+    box = at.evaluate("""(function(){var a=document.querySelectorAll('#atts .att'), im=a[0].querySelector('img');
+      return [document.getElementById('msg').value, a[0].className, im ? im.naturalWidth : 0, a[1].className, a[1].innerText.replace(/\\s+/g, ' ').trim(),
+              document.getElementById('send').disabled, a[0].querySelector('.att-rm').getBoundingClientRect().width, localStorage.getItem('con.att.%s')];})()""" % F)
+    sent_up = state["uploads"][ups:]
+    check("a chosen file goes up at once and waits in the box as a small picture: nothing is typed into the message, and it can be sent as it is",
+          box[0] == "" and box[1] == "att pic" and box[2] > 0 and box[3] == "att file" and box[4] == "MD notes.md" and box[5] is False and box[6] >= 28
+          and [u["name"] for u in sent_up] == ["20261218-101500-Beach_day.png", "20261218-101501-notes.md"] and [u["thumb"] for u in sent_up] == [True, False]
+          and "Beach_day.png" in (box[7] or ""), (box, sent_up))
+    at.screenshot(path="/out/console-attach-box-390.png")
+    at.fill("#msg", "use these on the front page")
+    at.click("#send")
+    at.wait_for_function("document.querySelectorAll('#chat .entry').length === 3 && !document.querySelector('.entry.pending')", timeout=8000)
+    went = posted("/submit")[-1]["text"]
+    shown = at.evaluate("""(function(){var e=document.querySelectorAll('#chat .entry')[2], f=e.querySelectorAll('.af');
+      return [e.querySelector('.ask-t').innerText, f.length, f[0].className, f[1].innerText.replace(/\\s+/g, ' ').trim(), document.getElementById('chat').innerText.indexOf('[attached') >= 0,
+              document.getElementById('atts').hidden, document.getElementById('msg').value, localStorage.getItem('con.att.%s'), document.documentElement.scrollWidth,
+              f[0].getBoundingClientRect().width, document.getElementById('send').disabled];})()""" % F)
+    check("the agent is sent each file's path on a line of its own, and the chat shows the words and the files",
+          went == "use these on the front page\n\n[attached: %s/20261218-101500-Beach_day.png]\n[attached: %s/20261218-101501-notes.md]" % (UPLOADS, UPLOADS)
+          and shown[0] == "use these on the front page" and shown[1] == 2 and shown[2] == "af pic" and shown[3] == "MD notes.md" and shown[4] is False
+          and shown[5] is True and shown[6] == "" and shown[7] is None and shown[8] <= 390 and shown[9] >= 96 and shown[10] is True, (went, shown))
+    at.evaluate("document.getElementById('chatwrap').scrollTop = 1e6")
+    at.wait_for_timeout(400)
+    at.screenshot(path="/out/console-attach-390.png")
+    here = at.url
+    at.tap("#chat .entry:nth-of-type(3) .af.pic")
+    at.wait_for_function("document.getElementById('viewer').classList.contains('open') && (document.querySelector('#vwStage img') || {}).naturalWidth > 0", timeout=6000)
+    at.wait_for_timeout(300)
+    one = at.evaluate("""(function(){var i=document.querySelector('#vwStage img'), r=document.getElementById('viewer').getBoundingClientRect();
+      return [document.getElementById('vwName').innerText, document.getElementById('vwKind').innerText, i.getAttribute('src'), r.width, r.height,
+              document.getElementById('vwPrev').disabled, document.getElementById('vwNext').disabled, document.getElementById('vwSave').getAttribute('href'), document.getElementById('vwOpen').hidden];})()""")
+    at.screenshot(path="/out/console-attach-open-390.png")
+    at.tap("#vwStage img")
+    zoomed = at.evaluate("[document.getElementById('vwStage').classList.contains('zoom'), document.querySelector('#vwStage img').getBoundingClientRect().width]")
+    at.tap("#vwStage img")
+    at.tap("#vwNext")
+    at.wait_for_selector("#vwStage pre", timeout=6000)
+    two = at.evaluate("[document.getElementById('vwName').innerText, document.getElementById('vwKind').innerText, document.querySelector('#vwStage pre').innerText, document.getElementById('vwNext').disabled]")
+    at.go_back()
+    at.wait_for_function("!document.getElementById('viewer').classList.contains('open')", timeout=4000)
+    check("a tap on a file in the chat opens it whole over the page: the picture, close on a second tap, the next file a step away, and the phone's Back closes it",
+          one[0] == "Beach_day.png" and one[1].lower() == "picture · 1 of 2" and one[2] == "/studio/console/upload/20261218-101500-Beach_day.png" and one[3] == 390 and one[4] == 844
+          and one[5] is True and one[6] is False and one[7].endswith("Beach_day.png?download=1") and one[8] is True
+          and zoomed[0] is True and zoomed[1] > 600 and two[0] == "notes.md" and two[1].lower() == "text · 2 of 2" and "the beach at noon" in two[2] and two[3] is True
+          and at.url == here and at.is_visible("#msg"), (one, zoomed, two, at.url))
+    # A file that did not go up stays in the box and says so; the message waits for it; a tap sends it again.
+    state["up_fail"] = 1
+    posts = len(posted("/submit"))
+    at.set_input_files("#file", [{"name": "plan.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"}])
+    at.wait_for_selector("#atts .att.bad", timeout=8000)
+    at.fill("#msg", "and this plan")
+    at.tap("#send")
+    at.wait_for_timeout(500)
+    held = [len(posted("/submit")) - posts, at.input_value("#msg"), at.inner_text("#atts .att").replace("\n", " ")]
+    at.tap("#atts .att-o")
+    at.wait_for_function("document.querySelector('#atts .att') && !document.querySelector('#atts .att.bad') && !document.querySelector('#atts .att.up')", timeout=8000)
+    # A message the service does not take comes back as it was written: the words in the box, the file beside them.
+    state["refuse"] = "queue full"
+    at.tap("#send")
+    at.wait_for_function("document.getElementById('msg').value === 'and this plan' && document.querySelectorAll('#atts .att').length === 1", timeout=8000)
+    back = [posted("/submit")[-1]["text"], at.inner_text("#atts .att").replace("\n", " "), at.evaluate("document.querySelectorAll('#chat .entry').length")]
+    state["refuse"] = None
+    at.tap("#atts .att-rm")
+    at.wait_for_function("document.getElementById('atts').hidden", timeout=4000)
+    check("a file that did not go up says so and is sent again by a tap, the message waits for it, and one the service refuses comes back whole",
+          held[0] == 0 and held[1] == "and this plan" and "PDF" in held[2] and "try again" in held[2].lower()
+          and back[0].endswith("[attached: %s/%s]" % (UPLOADS, state["uploads"][-1]["name"])) and back[0].startswith("and this plan\n\n") and "plan.pdf" in back[1] and back[2] == 3, (held, back))
+    # Send pressed while the file is still going up: the message leaves by itself when the file is there.
+    at.fill("#msg", "")
+    state["up_hold"] = True
+    posts = len(posted("/submit"))
+    at.set_input_files("#file", [{"name": "late.png", "mimeType": "image/png", "buffer": PNG_SMALL}])
+    at.wait_for_selector("#atts .att.up", timeout=6000)
+    at.wait_for_function("document.querySelector('#atts .att.up img')", timeout=6000)
+    at.tap("#send")
+    at.wait_for_timeout(600)
+    waiting = len(posted("/submit")) - posts
+    state["up_hold"] = False
+    route, answer = state.pop("held")
+    route.fulfill(**answer)
+    at.wait_for_function("document.querySelectorAll('#chat .entry').length === 4 && !document.querySelector('.entry.pending')", timeout=8000)
+    last = at.evaluate("(function(){var e=document.querySelectorAll('#chat .entry')[3];return [!!e.querySelector('.ask-t'), e.querySelectorAll('.af.pic').length, document.getElementById('atts').hidden];})()")
+    check("a message sent while its file is still going up leaves when the file is there, and a file can be sent with no words",
+          waiting == 0 and posted("/submit")[-1]["text"] == "[attached: %s/%s]" % (UPLOADS, state["uploads"][-1]["name"]) and last == [False, 1, True], (waiting, posted("/submit")[-1], last))
+    at.wait_for_timeout(600)
+    drawn = at.evaluate("""(function(){var b=document.querySelectorAll('#chat .entry')[1].querySelector('.af'), r=b.getBoundingClientRect(), im=b.querySelector('img');
+      return [b.innerText.replace(/\\s+/g, ' ').trim(), r.height, !im || getComputedStyle(im).display === 'none'];})()""")
+    check("the picture that could not be drawn is still its kind and name after the chat has been drawn again, never an empty box",
+          drawn[0] == "HEIC IMG_0042.heic" and drawn[1] <= 70 and drawn[2] is True, drawn)
+    # Two files sent one after the other the old way are two pictures, and a message that is a word
+    # every object has ("constructor") is a message like any other: read from the record, and sent.
+    now = int(time.time())
+    MSGS[F] += [{"role": "user", "text": "I added 20261216-090000-a.png (in %s). I added 20261216-090001-b.png (in %s). which is better" % (UPLOADS, UPLOADS), "at": now},
+                {"role": "assistant", "blocks": [{"kind": "text", "text": "The first."}], "at": now + 1, "end": True},
+                {"role": "user", "text": "constructor", "at": now + 2},
+                {"role": "assistant", "blocks": [{"kind": "text", "text": "Built."}], "at": now + 3, "end": True}]
+    state["rev"] += 1
+    at.wait_for_function("document.getElementById('chat').innerText.indexOf('Built.') >= 0", timeout=12000)
+    at.fill("#msg", "toString")
+    at.tap("#send")
+    at.wait_for_function("document.querySelectorAll('#chat .entry').length === 7 && !document.querySelector('.entry.pending')", timeout=8000)
+    words = at.evaluate("""(function(){var e=document.querySelectorAll('#chat .entry');
+      return [e[4].querySelector('.ask-t').innerText, e[4].querySelectorAll('.af.pic').length, e[5].querySelector('.ask-t').innerText, e[6].querySelector('.ask-t').innerText];})()""")
+    check("two files sent one after the other the old way are two pictures, and a message that is a word every object has is drawn and sent like any other",
+          words == ["which is better", 2, "constructor", "toString"] and posted("/submit")[-1]["text"] == "toString" and not aerr, (words, aerr))
+    # Send was pressed while a file was going up. Taking the file off is a change of mind: nothing is sent.
+    state["up_hold"] = True
+    posts = len(posted("/submit"))
+    at.set_input_files("#file", [{"name": "second thoughts.png", "mimeType": "image/png", "buffer": PNG_SMALL}])
+    at.wait_for_function("document.querySelector('#atts .att.up img')", timeout=6000)
+    at.fill("#msg", "not this one after all")
+    at.tap("#send")
+    at.tap("#atts .att-rm")
+    try:
+        state.pop("held")[0].abort()
+    except Exception:
+        pass
+    at.wait_for_timeout(800)
+    unsent = [len(posted("/submit")) - posts, at.input_value("#msg"), at.evaluate("document.getElementById('atts').hidden")]
+    # Leaving for another chat is not: the message was promised, and goes to the chat it was written in.
+    at.fill("#msg", "this one for the beach chat")
+    at.set_input_files("#file", [{"name": "shore.png", "mimeType": "image/png", "buffer": PNG_SMALL}])
+    at.wait_for_function("document.querySelector('#atts .att.up img')", timeout=6000)
+    at.tap("#send")
+    at.tap("#menu")
+    at.wait_for_selector('.conv[data-id="%s"]' % A)
+    at.tap('.conv[data-id="%s"]' % A)
+    at.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=8000)
+    state["up_hold"] = False
+    route, answer = state.pop("held")
+    route.fulfill(**answer)
+    at.wait_for_function("true", timeout=1000)
+    at.wait_for_timeout(1200)
+    there = posted("/submit")[-1]
+    check("a file taken off while the message waited for it sends nothing, and a message that waited goes to the chat it was written in when another is on screen",
+          unsent == [0, "not this one after all", True] and len(posted("/submit")) == posts + 1 and there.get("conv") == F
+          and there["text"] == "this one for the beach chat\n\n[attached: %s/%s]" % (UPLOADS, state["uploads"][-1]["name"])
+          and at.input_value("#msg") == "" and at.evaluate("[localStorage.getItem('con.typing.%s'), localStorage.getItem('con.att.%s')]" % (F, F)) == [None, None],
+          (unsent, there, at.input_value("#msg")))
+    check("no script errors with files attached", not aerr, aerr)
+    # Opening the page asks for a reading at once (for use made elsewhere; use made on this box is in
+    # the one held already), shows the held figures meanwhile, and moves to the new ones as they come.
+    now = int(time.time())
+    state["usage"] = {"every": 30, "windows": [{"key": "week", "left": 70, "resets": now + 86400, "at": now - 540}, {"key": "fable", "left": 40, "resets": now + 86400, "at": now - 540}]}
+    state["usage_now"] = {"every": 30, "windows": [{"key": "week", "left": 69, "resets": now + 86400, "at": now}, {"key": "fable", "left": 38, "resets": now + 86400, "at": now}]}
+    state["features"], state["down"], state["signed_out"] = ["usage"], False, False
+    asked = len([1 for p, b in state["posts"] if p == "/usage/now"])
+    op = browser.new_page(viewport={"width": 390, "height": 844})
+    op.route("**/*", handle)
+    t0 = time.time()
+    op.goto("http://console.test/studio/console/")
+    op.wait_for_function("(document.getElementById('usagebtn').getAttribute('aria-label') || '').indexOf('38% of Fable') >= 0", timeout=10000)
+    took = time.time() - t0
+    check("a page that opens asks for a reading at once and draws it within seconds, never a blank meter",
+          len([1 for p, b in state["posts"] if p == "/usage/now"]) == asked + 1 and took < 6, (took, state["posts"][-3:]))
+    op.close()
+    actx.close()
     browser.close()
 sys.exit(1 if bad else 0)

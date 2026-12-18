@@ -113,6 +113,7 @@ if [ "${OPSBOX_FIREWALL:-ufw}" = ufw ]; then
   note "ufw on: ssh ($(echo $ports)) from ${OPSBOX_SSH_FROM:-anywhere}; port 80 from ${OPSBOX_LAN_CIDR:-nowhere (the tunnel reaches nginx on loopback)}"
 else
   note "left alone (OPSBOX_FIREWALL=none)"
+  warn "with no firewall, port 80 on this machine answers the console in plain HTTP to whoever can reach it, past Cloudflare. Only do this on a network of your own (docs/SECURITY.md)."
 fi
 
 say "repositories: /srv/git, group gitops"

@@ -1,4 +1,4 @@
-# K005: An app goes live in one deploy, and is answered in two rounds
+# K007: An app goes live in one deploy, and is answered in two rounds
 
 Date: 2026-12-18. Status: accepted.
 

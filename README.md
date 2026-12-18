@@ -92,7 +92,7 @@ of it the machine working.
 | Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
 | Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
 | The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-try`, `opsbox-notify`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
+| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-try`, `opsbox-notify`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-uninstall`, `opsbox-app-secret`, `opsbox-key`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
 | App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
 | Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
 
@@ -122,6 +122,12 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
   never waits for good.
 - Sign-in is one account, a password plus an authenticator code, with wrong tries limited by browser and
   in total. "Sign out every device" ends open terminals and notifications as well. Every page sends HSTS and a content policy; each app's data is closed to other accounts.
+- Keys to other services (a Cloudflare or DigitalOcean token) are typed on their own page, never in a
+  chat, kept where only root can read, and used by the agent without being shown to it.
+- **Your box**, from the menu: every app with its address and whether it serves what was shipped,
+  what is waiting on you, an update to take, and an earlier version of an app to put back with a tap.
+- A message sent through one of your sites reaches your phone, and every new app starts with a
+  finished look and a message form that does that.
 - Each chat works in its own copy of a repository, so two chats never write over each other.
 
 ## What it was proven on
@@ -155,6 +161,13 @@ On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
   took under 3 minutes and one edited file. The chat also found and fixed a fault in the comparison
   tool on the way ([docs/ADR/K002](docs/ADR/K002-the-comparison-asks-this-box-by-name-links-included.md)).
 
+- On a fresh 2-CPU, 4 GB machine (the size of a $5 server): the install took 7 and a half minutes; a
+  new buyer's sign-in went straight to setting up the second step, and the console opened only after
+  it; a key saved on the Keys page was usable by the agent and never shown to it. An older install then
+  took a signed release by name, and the next release was taken with one tap on **Your box**, all
+  checks run, every chat kept. `opsbox-uninstall` took it all off and said what only the owner can
+  revoke.
+
 Not proven by that run, because they need your accounts: the Cloudflare login and DNS record
 (`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
 and anything other than Ubuntu 24.04 on x86_64. [docs/INSTALL.md](docs/INSTALL.md) says how the agent
@@ -163,8 +176,9 @@ should treat a machine that is different or already in use.
 ## Read before you rely on it
 
 - **The agent has root.** One sign-in stands between the internet and a root shell that takes
-  instructions in English. Use a long password, set up the second step, and read
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) "What protects it".
+  instructions in English. Use a long password; the console will not open until its second step is
+  set up. Read **[docs/SECURITY.md](docs/SECURITY.md)**: what protects it, what that cannot promise,
+  and what an independent review found that is still open.
 - **It spends your subscription.** Every chat, subagent and background request uses the model you chose.
 - **Your Claude plan's terms apply.** This runs Claude Code under your own subscription on your own
   machine for your own use. Sharing one subscription between people is not what it is for.
@@ -181,6 +195,7 @@ should treat a machine that is different or already in use.
     docs/APPS.md         shipping apps: the contract, new and existing apps, data, sign-in
     docs/SITES.md        rebuilding an existing site here, and proving nothing was lost
     docs/RUNBOOK.md      day two: updates, switching Claude account, rollback, restore, lockout
+    docs/SECURITY.md     what protects it, what that cannot promise, and what is still open
     docs/ADR/            the decisions behind the console, and what each one cost
     KIT-SOURCE           which files are made upstream, from which commit, and their hashes
     install/  bin/  kit/  console/  template/  tools/

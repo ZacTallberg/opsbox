@@ -84,6 +84,91 @@ touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
 # What every chat ships with and works in: `ship <app>` and `chatwork <repo>` (see each file's head).
 install -o root -g root -m 755 ship.sh /usr/local/bin/ship
 install -o root -g root -m 755 chatwork.sh /usr/local/bin/chatwork
+# `outbox <file>`: leave a file for the operator; it is on the console's Files page (docs/ADR/0037).
+install -o root -g root -m 755 outbox.sh /usr/local/bin/outbox
+install -d -o "$U" -g "$U" -m 755 "$STORAGE/media/outbox"
+printf 'OUTBOX_DIR=%s\nOUTBOX_URL=%s\n' "$STORAGE/media/outbox" "https://$HOST/studio/console/files/" > /etc/opsbox/outbox.conf
+chmod 644 /etc/opsbox/outbox.conf
+ln -sfn /etc/opsbox/outbox.conf /etc/console-outbox.conf
+# Keys the operator gives the box so the agent can act on another service (docs/ADR/0028). They are
+# typed on the console's Keys page, which leaves each one in the app's data folder where only root
+# reads; a path unit takes it in at once. They live in /etc/console-keys, which the agent's own file
+# tools cannot open: it uses a key through `sudo opsbox-key run <name> -- <command>`, never shown it.
+install -o root -g root -m 755 key-store.py /usr/local/bin/opsbox-key
+install -d -o root -g root -m 700 /etc/console-keys
+KEYS=$STORAGE/keys
+install -d -o root -g root -m 755 "$KEYS"
+install -d -o root -g root -m 700 "$KEYS/in" "$KEYS/tmp"
+# "Your box" (docs/ADR/0034): the page that shows what runs here, whether each app serves what was
+# shipped, what is waiting on the operator, an update to take and an earlier version to put back.
+# Root looks at the box and writes what the page may show; the page leaves what it asks for where
+# only root reads, and each request is held against what root itself found. Apps leave word for the
+install -o root -g root -m 755 box-state.py /usr/local/bin/opsbox-box
+BOX=$STORAGE/box
+install -d -o root -g root -m 755 "$BOX"
+install -d -o root -g root -m 700 "$BOX/in" "$BOX/tmp"
+cat > /etc/opsbox/box.env <<ENV
+BOX_BLESSED=/var/lib/opsbox/blessed
+BOX_LEDGER=$CTRL/live/ships.tsv
+BOX_AGENT=$U
+BOX_API=http://127.0.0.1:$API_PORT
+BOX_CONSOLE=$APP
+BOX_CONSOLE_REPO=/srv/git/opsbox.git
+BOX_DOCTOR=/usr/local/bin/opsbox-doctor
+BOX_UPDATE=/usr/local/bin/opsbox-update
+ENV
+chmod 644 /etc/opsbox/box.env
+cat > /etc/systemd/system/opsbox-box.service <<UNIT
+[Unit]
+Description=Operator console: look at the box for the "Your box" page, and take what it asked for
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/opsbox/box.env
+ExecStart=/usr/local/bin/opsbox-box take $BOX
+UNIT
+cat > /etc/systemd/system/opsbox-box.path <<UNIT
+[Unit]
+Description=Operator console: watch for what the "Your box" page asked for
+
+[Path]
+DirectoryNotEmpty=$BOX/in
+Unit=opsbox-box.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > /etc/systemd/system/opsbox-box.timer <<UNIT
+[Unit]
+Description=Operator console: look at the box every quarter of an hour
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+Unit=opsbox-box.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+cat > /etc/systemd/system/opsbox-keys.service <<UNIT
+[Unit]
+Description=Operator console: take in the keys the Keys page left
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/opsbox-key take $KEYS
+UNIT
+cat > /etc/systemd/system/opsbox-keys.path <<UNIT
+[Unit]
+Description=Operator console: watch for keys left by the Keys page
+
+[Path]
+DirectoryNotEmpty=$KEYS/in
+Unit=opsbox-keys.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 # A kit installed by tools/ship-console.sh carries the box commands and the app template beside it,
 # so a change to them goes live the same way as a change to the kit.
 if [ -d ../bin ]; then
@@ -159,11 +244,32 @@ fi
 echo "==> agent settings and brief"
 install -d -o "$U" -g "$U" -m 700 "$H/.claude"
 [ -s "$H/.claude/settings.json" ] || { printf '{\n  "tui": "default"\n}\n' > "$H/.claude/settings.json"; chown "$U:$U" "$H/.claude/settings.json"; }
-# The log hook is added beside whatever hooks are already there. It prints nothing and exits 0,
-# so it decides nothing (docs/ADR/0010).
-sudo -u "$U" -H python3 - "$CTRL/tool-log.py" <<'PY'
-import json, os, sys
-hook = sys.argv[1]
+# The log hook is in root's own settings for Claude Code on this machine (managed settings), run from
+# a root-owned copy: the agent's account can neither take it out nor point it elsewhere
+# (docs/SECURITY.md). It prints nothing and exits 0, so it decides nothing (docs/ADR/0010). A hook
+# left in the agent's own settings by an earlier kit is taken out, so each call is written once.
+install -d -o root -g root -m 755 /usr/local/lib/opsbox /etc/claude-code
+install -o root -g root -m 755 tool-log.py /usr/local/lib/opsbox/tool-log.py
+python3 - <<'PY'
+import json, os
+p = "/etc/claude-code/managed-settings.json"
+try:
+    d = json.load(open(p))
+    d = d if isinstance(d, dict) else {}
+except (OSError, ValueError):
+    d = {}
+pre = [g for g in d.setdefault("hooks", {}).get("PreToolUse", [])
+       if not any("tool-log.py" in h.get("command", "") for h in g.get("hooks", []))]
+pre.append({"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
+            "command": "/usr/bin/env -u OPS_TOOL_LOG -u OPS_TOOL_LOG_DIR /usr/bin/python3 /usr/local/lib/opsbox/tool-log.py"}]})
+d["hooks"]["PreToolUse"] = pre
+tmp = p + ".bringup"
+json.dump(d, open(tmp, "w"), indent=2)
+os.chmod(tmp, 0o644)
+os.replace(tmp, p)
+PY
+sudo -u "$U" -H python3 - <<'PY'
+import json, os
 p = os.path.expanduser("~/.claude/settings.json")
 try:
     d = json.load(open(p))
@@ -175,10 +281,14 @@ except ValueError:
     shutil.copy2(p, p + ".unreadable-%d" % time.time())
     print("   WARN: ~/.claude/settings.json did not parse; it was kept beside the new one")
     d = {}
-pre = [g for g in d.setdefault("hooks", {}).get("PreToolUse", [])
+pre = [g for g in d.get("hooks", {}).get("PreToolUse", [])
        if not any(h.get("command", "").endswith("tool-log.py") for h in g.get("hooks", []))]
-pre.append({"matcher": "*", "hooks": [{"type": "command", "command": hook, "timeout": 10}]})
-d["hooks"]["PreToolUse"] = pre
+if pre:
+    d["hooks"]["PreToolUse"] = pre
+elif "hooks" in d:
+    d["hooks"].pop("PreToolUse", None)
+    if not d["hooks"]:
+        d.pop("hooks")
 tmp = p + ".bringup"
 json.dump(d, open(tmp, "w"), indent=2)
 os.replace(tmp, p)
@@ -313,6 +423,8 @@ $common
 Environment=API_PORT=$API_PORT
 Environment=HEALTH_HOST=$HOST APP_SLUG=$APP CONSOLE_MAX_LIVE=$MAX_LIVE
 Environment=CONSOLE_SIGNOUT_MARK=$SIGNOUT_MARK
+# The name nginx hands requests on under: the service answers to it and to this machine only.
+Environment=CONSOLE_HOSTS=$HOST
 # When the console's model runs out of usage, chats carry on with this one until it is back
 # (OPSBOX_FALLBACK_MODEL; empty leaves them waiting). Set on this service only: the tmux unit is not
 # touched, so no conversation ends when it changes.
@@ -378,7 +490,7 @@ Type=oneshot
 RemainAfterExit=yes
 Restart=on-failure
 RestartSec=10
-ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOX /bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
+ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOX CONSOLE_FW_SERVE=$U /bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
 
 [Install]
 WantedBy=multi-user.target
@@ -411,6 +523,14 @@ systemctl enable -q --now opsbox-firewall.service
 systemctl restart opsbox-firewall.service
 systemctl enable -q --now opsbox-log-offbox.timer
 systemctl enable -q --now opsbox-storage-gate.timer
+systemctl enable -q --now opsbox-keys.path
+systemctl enable -q --now opsbox-box.path opsbox-box.timer
+# Word from the apps reaches the phone by opsbox-notify (docs/APPS.md, "Telling the operator"); an
+# earlier kit's watcher for it is taken out so nothing is said twice.
+systemctl disable -q --now opsbox-box-notices.path 2>/dev/null || true
+rm -f /etc/systemd/system/opsbox-box-notices.path /etc/systemd/system/opsbox-box-notices.service
+systemctl start --no-block opsbox-box.service
+/usr/local/bin/opsbox-key take "$KEYS"
 systemctl enable -q opsbox-tmux.service opsbox-termd.service opsbox-api.service
 if [ "$(backbone_sig)" != "$BACKBONE_BEFORE" ] \
    || ! systemctl is-active -q opsbox-tmux.service; then
@@ -441,6 +561,7 @@ location /console-ws/ {
     if (\$http_origin !~* "$ORIGIN_RE") { return 403; }
     proxy_pass http://127.0.0.1:$TERM_PORT/;
     proxy_set_header X-Console-User \$console_user;
+    proxy_set_header Cookie "";
     proxy_http_version 1.1;
     proxy_set_header Upgrade \$http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -460,6 +581,7 @@ location /console-api/ {
     proxy_pass http://127.0.0.1:$API_PORT/;
     proxy_set_header Host \$host;
     proxy_set_header X-Console-User \$console_user;
+    proxy_set_header Cookie "";
     proxy_read_timeout 30s;
 }
 

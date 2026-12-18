@@ -64,4 +64,31 @@ PY
         bash "$try" "$t/try/wrongkey.py" --out "$t/try/out2" 2>&1)"; code=$?
   check "opsbox-try: a pass signed with another key is refused by the app, and the trial fails" "$([ "$code" != 0 ] && printf '%s' "$out" | grep -q 'refused the operator' && echo ok)" "$out"
 fi
+# The starting look, the message form and word to the owner (docs/ADR/0034).
+css="$(ask "$port" / | grep -o '/static/app/app[^"]*\.css' | head -1)"
+check "the starting page wears the template's one stylesheet" "$([ -n "$css" ] && ask "$port" "$css" | grep -q -- '--accent' && echo ok)" "$css"
+out="$(D exec -i "$name" python manage.py shell <<'PY' 2>&1
+import glob, json
+from django.test import Client
+from app.models import Message
+c = Client(HTTP_HOST="demo.check.test")
+form = {"name": "Ada", "contact": "ada@example.com", "body": "Can you come Tuesday?", "page": "/contact/"}
+r = c.post("/message/", form, secure=True)
+left = [json.load(open(f)) for f in glob.glob("/app/tell-owner/*.json")]
+print("SENT", r.status_code, b"Thank you" in r.content, Message.objects.count(), [n["title"] for n in left])
+r2 = c.post("/message/", dict(form, website="http://spam"), secure=True)
+print("ROBOT", r2.status_code, Message.objects.count())
+r3 = c.post("/message/", {"name": "", "contact": "", "body": ""}, secure=True)
+print("EMPTY", r3.status_code, Message.objects.count())
+for _ in range(6):
+    r4 = c.post("/message/", form, secure=True)
+print("LIMIT", r4.status_code, Message.objects.count())
+print("INBOX", c.get("/inbox/", secure=True).status_code)
+print("HASHED", all("@" not in m.sender and len(m.sender) == 32 for m in Message.objects.all()))
+PY
+)"
+check "a message sent through the form is kept and the owner's phone is told" "$(grep -q "^SENT 200 True 1 \['New message from Ada'\]" <<<"$out" && echo ok)" "$out"
+check "a robot that fills the hidden field is told yes and nothing is kept; an empty form is refused" "$(grep -q '^ROBOT 200 1' <<<"$out" && grep -q '^EMPTY 400 1' <<<"$out" && echo ok)" "$out"
+check "one visitor cannot flood the owner: the sixth message in an hour is refused" "$(grep -q '^LIMIT 429 5' <<<"$out" && echo ok)" "$out"
+check "the inbox is the owner's alone, and no visitor's address is kept" "$(grep -q '^INBOX 302' <<<"$out" && grep -q '^HASHED True' <<<"$out" && echo ok)" "$out"
 exit $bad

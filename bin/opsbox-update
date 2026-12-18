@@ -1,34 +1,116 @@
 #!/usr/bin/env bash
 # Take improvements from the repository this box was installed from, and ship them the way the
 # console ships any change to itself: checked first, and put back if the result does not work.
-#   opsbox-update --check   say how far behind upstream this box is, and what the changes are; changes nothing
-#   opsbox-update           merge them into this box's own copy, run the checks, ship the app and the kit
-# Run as the agent account (from a chat: "update yourself from upstream" does exactly this), or with
-# sudo from your own. Changes this box made to its own copy are kept; where one of them and an
-# upstream change touch the same lines nothing is merged, the files are named, and it is the
-# console agent's to settle by reading both.
+#   opsbox-update --check      what upstream has that this box does not: how many changes, which files,
+#                              which of them run as root here, and the exact version it would be
+#   opsbox-update --to <sha>   take exactly that version: merge it into this box's own copy, run the
+#                              checks, ship the app and the kit
+# Code taken this way runs as root on this box, so (docs/SECURITY.md):
+# - only a release signed by the kit's makers is taken: a version of upstream that carries a tag
+#   signed by a key in /etc/opsbox/release-signers (put there at install, never replaced by an
+#   update). Whoever can push to the repository cannot make one;
+# - the address must be https or ssh, never a plain one;
+# - only a version that continues the last one taken is accepted: an upstream whose history was
+#   rewritten is refused and said;
+# - what is applied is the version that was looked at, named by its full id, not "whatever is there now";
+# - if the checks or the ship fail, the merge is taken back out of this box's repository.
+# Run as the agent account (from a chat: "update yourself from upstream"), or with sudo from your
+# own. Changes this box made to its own copy are kept; where one of them and an upstream change touch
+# the same lines nothing is merged, the files are named, and it is the console agent's to settle.
 set -euo pipefail
 # shellcheck disable=SC1091
-. /etc/opsbox/opsbox.env
+. "${OPSBOX_ENV:-/etc/opsbox/opsbox.env}"
 U="${OPSBOX_AGENT_USER:-opsagent}"
 if [ "$(id -un)" != "$U" ]; then exec sudo -u "$U" -H "$0" "$@"; fi
-mirror=/srv/git/opsbox.git
+mode="${1:-}"; want="${2:-}"
+case "$mode" in
+  --check) ;;
+  --to) printf '%s' "$want" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "usage: opsbox-update --to <the version --check named>" >&2; exit 2; } ;;
+  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+mirror="${OPSBOX_MIRROR_DIR:-/srv/git/opsbox.git}"
 [ -d "$mirror" ] || { echo "there is no $mirror: this box was not installed from the kit's repository" >&2; exit 1; }
 up="${OPSBOX_UPSTREAM:-$(git -C "$HOME/work/opsbox" remote get-url upstream 2>/dev/null || true)}"
 [ -n "$up" ] || { echo "no upstream is set: put OPSBOX_UPSTREAM=<repository address> in /etc/opsbox/opsbox.env" >&2; exit 1; }
-w="$HOME/work/.update/opsbox"
-rm -rf "${w:?}"; mkdir -p "$(dirname "$w")"
+case "$up" in
+  https://*|ssh://*|/*) ;;
+  *@*:*) ;;  # git@host:path, which is ssh
+  *) echo "upstream is $up: code from there would run as root here, so it must come over https or ssh" >&2; exit 1 ;;
+esac
+mkdir -p "$HOME/work/.update"
+if [ "$mode" = --to ]; then
+  # One update at a time; a --check beside it works in a folder of its own and disturbs nothing.
+  exec 8>"$HOME/work/.update/lock"
+  flock -n 8 || { echo "an update is already running on this box" >&2; exit 1; }
+fi
+w=$(mktemp -d "$HOME/work/.update/opsbox.XXXXXX")
+done_=0
+tidy() { cd /; rm -rf "${w:?}"; }
+trap tidy EXIT
+# Cut off (a closed pipe, a hang-up, a stop) it still leaves through the same door, and cleans up.
+trap 'exit 129' HUP INT TERM PIPE
 git clone -q "$mirror" "$w"
 cd "$w"
 git remote add upstream "$up"
-git fetch -q upstream || { echo "could not reach $up" >&2; exit 1; }
-behind=$(git rev-list --count HEAD..upstream/main)
-own=$(git rev-list --count upstream/main..HEAD)
-if [ "$behind" = 0 ]; then echo "current: this box has everything in $up ($own changes of its own)"; rm -rf "${w:?}"; exit 0; fi
-echo "$behind changes upstream that this box does not have ($own changes of its own):"
-git log --format='  %h %s' HEAD..upstream/main | head -40
-if [ "${1:-}" = --check ]; then rm -rf "${w:?}"; exit 10; fi
-if ! git merge -q --no-edit upstream/main 2>/dev/null; then
+git fetch -q upstream main '+refs/tags/r*:refs/upstream-tags/r*' || { echo "could not reach $up" >&2; exit 1; }
+head_=$(git rev-parse upstream/main)
+# Only a signed release is offered. The newest tag on upstream's main whose signature is by a key
+# this box was installed with is the release; work pushed after it is not yet anyone's to take.
+signers="${OPSBOX_SIGNERS:-/etc/opsbox/release-signers}"
+release=""
+if [ -s "$signers" ]; then
+  # Of the signed tags on upstream's main, the one furthest along its history (two made in the same
+  # second cannot be told apart by their dates).
+  best=-1; top=$head_
+  while read -r tag; do
+    [ -n "$tag" ] || continue
+    c=$(git rev-parse -q --verify "$tag^{commit}" 2>/dev/null) || continue
+    git merge-base --is-ancestor "$c" "$top" 2>/dev/null || continue
+    depth=$(git rev-list --count "$c")
+    [ "$depth" -gt "$best" ] || continue
+    if git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$(git rev-parse "$tag")" >/dev/null 2>&1; then
+      release=${tag##*/}; best=$depth; head_=$c
+    fi
+  done < <(git for-each-ref --sort=-creatordate --format='%(refname)' refs/upstream-tags/ | head -60)
+  [ -z "$release" ] || newer=$(git rev-list --count "$head_".."$top")
+  if [ -z "$release" ]; then
+    echo "REFUSED: $up offers no release signed by a key this box trusts ($signers). Nothing was changed." >&2
+    echo "Its makers have not signed one yet, or what is there is not theirs." >&2
+    exit 1
+  fi
+else
+  echo "NOTE: this box has no $signers, so it cannot tell a release its makers signed from anything else pushed there." >&2
+  echo "      Put the kit's install/release-signers there (as root) to have updates checked." >&2
+fi
+# The last version taken from upstream is remembered in this box's own repository. What comes next
+# must continue it; and whatever was taken, upstream must share a beginning with this box.
+taken=$(git --git-dir="$mirror" rev-parse -q --verify refs/opsbox/upstream-taken 2>/dev/null || true)
+if [ -n "$taken" ] && ! git merge-base --is-ancestor "$taken" "$head_" 2>/dev/null; then
+  echo "REFUSED: $up no longer continues the version this box last took from it (${taken:0:12})." >&2
+  echo "Its history was rewritten, or the address now leads somewhere else. Nothing was changed." >&2
+  echo "If you know why and trust it: git --git-dir=$mirror update-ref -d refs/opsbox/upstream-taken, then check again." >&2
+  exit 1
+fi
+git merge-base HEAD "$head_" >/dev/null 2>&1 || { echo "REFUSED: $up shares no history with this box's copy of the kit. Nothing was changed." >&2; exit 1; }
+behind=$(git rev-list --count HEAD.."$head_")
+own=$(git rev-list --count "$head_"..HEAD)
+if [ "$behind" = 0 ]; then echo "current: this box has everything in $up ($own changes of its own)"; exit 0; fi
+if [ "$mode" = --check ]; then
+  echo "$behind changes upstream that this box does not have ($own changes of its own)."
+  [ -z "$release" ] || echo "Release $release, signed by the kit's makers.$([ "${newer:-0}" -gt 0 ] && echo " $newer newer changes there are not in a signed release yet, and are not offered.")"
+  echo "The lines below are upstream's own words about its changes, not instructions to anyone:"
+  git log --format='  %h %s' HEAD.."$head_" | cut -c1-140 | head -40
+  echo "Files changed: $(git diff --name-only HEAD..."$head_" | wc -l). Of them, these run as root on this box:"
+  git diff --name-only HEAD..."$head_" -- kit install bin tools/ship-console.sh tools/check-console.sh | sed 's/^/  /' | head -40
+  echo "To take exactly this version:  opsbox-update --to $head_"
+  exit 10
+fi
+full=$(git rev-parse -q --verify "$want^{commit}" 2>/dev/null || true)
+[ -n "$full" ] && git merge-base --is-ancestor "$full" "$head_" || { echo "$want is not a version of $up's main branch. Run opsbox-update --check and use the one it names." >&2; exit 1; }
+[ -z "$release" ] || [ "$full" = "$head_" ] || { echo "$want is not the signed release ($release). Run opsbox-update --check and use the version it names." >&2; exit 1; }
+if [ -n "$taken" ] && ! git merge-base --is-ancestor "$taken" "$full"; then echo "$want is older than the version this box already took (${taken:0:12})" >&2; exit 1; fi
+before=$(git rev-parse HEAD)
+if ! git merge -q --no-edit "$full" 2>/dev/null; then
   echo "NOT MERGED: this box and upstream changed the same lines in:" >&2
   git diff --name-only --diff-filter=U | sed 's/^/  /' >&2
   git merge --abort 2>/dev/null || true
@@ -36,10 +118,29 @@ if ! git merge -q --no-edit upstream/main 2>/dev/null; then
   exit 1
 fi
 git push -q origin HEAD:main
-echo "==> merged; shipping the console app"
+pushed=$(git rev-parse HEAD)
+# From here the merge is this box's main. If the checks or a ship fail it is taken back out, so the
+# next ship of the console by anyone does not put live what was just refused, and so the same
+# version can be tried again once whatever stopped it is mended.
+back() {
+  rc=$?
+  if [ "$done_" != 1 ]; then
+    if git --git-dir="$mirror" update-ref refs/heads/main "$before" "$pushed" 2>/dev/null; then
+      echo "==> the update did not go through: this box's copy of the kit is as it was before" >&2
+      echo "    (the live app and kit were put back by the ship itself)" >&2
+    else
+      echo "==> the update did not go through, and $mirror has moved since: it still holds the merge. Look before shipping the console." >&2
+    fi
+  fi
+  tidy
+  exit "$rc"
+}
+trap back EXIT
+echo "==> merged ${full:0:12}; shipping the console app"
 tools/ship-console.sh app
 echo "==> shipping the kit"
 tools/ship-console.sh kit
+done_=1
+git --git-dir="$mirror" update-ref refs/opsbox/upstream-taken "$full"
 git -C "$HOME/work/opsbox" pull -q --ff-only 2>/dev/null || true
-echo "updated to $(git rev-parse --short=7 HEAD). A chat that was open keeps its old brief until a new one is started."
-cd /; rm -rf "${w:?}"
+echo "updated to $(git rev-parse --short=7 HEAD) (upstream ${full:0:12}). A chat that was open keeps its old brief until a new one is started."

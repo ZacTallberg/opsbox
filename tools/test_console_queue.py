@@ -36,11 +36,23 @@ cases = {
         PROMPT + "\n● This is what the log said:\n  API Error: 529 overloaded\n  You're out of usage credits.\n" + BOX + "\n",
     "error (out of usage credits, as 2.1.322 draws it)": PROMPT + "\n  ⎿  You're out of usage credits. /model to switch models.\n\n❯ \n",
     "error (usage limit)": PROMPT + "\nClaude usage limit reached. Your limit will reset at 5pm.\n\n❯ \n",
+    "error (one model's limit, as 2.1.322 said it on 2026-12-18)": PROMPT + "\n  ⎿  You've reached your Fable limit. /model to switch models.\n\n❯ \n",
+    "idle (an answer that quotes the limit message)": PROMPT + "\n● The log said:\n  You've reached your Fable limit. /model to switch models.\n" + BOX + "\n",
+    "error (the model's own limit, the screen kept from the box on 2026-12-18)":
+        open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-fable-limit.txt"), encoding="utf-8").read(),
+    "idle (an answer that says someone reached their limit)": PROMPT + "\n● The note says: You've reached your Fable limit.\n  You've reached your Fable limit. /model to switch models.\n" + BOX + "\n",
     "needs-you (approval dialog, 2.1.322)": DIALOG,
     "needs-you (a dialog that is not a yes/no)": PROMPT + "\n Is this a project you trust?\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel\n",
 }
 want = {k: k.split(" (")[0] for k in cases}
 bad = 0
+# Every way Claude Code has said a plan has nothing left is one the console moves to another sign-in on.
+said_out = ["You're out of usage credits. /model to switch models.", "Claude usage limit reached. Your limit will reset at 5pm.",
+            "You've reached your Fable limit. /model to switch models.", "You've reached your weekly limit.", "Youve reached your Opus 5.5 limit"]
+said_other = ["API Error: 529 overloaded", "The page limits uploads to 25 MB.", "It reached your inbox.", "Please run /login"]
+ok = all(c._USAGE.search(x) for x in said_out) and not any(c._USAGE.search(x) for x in said_other)
+bad += not ok
+print(("ok  " if ok else "FAIL"), "each of Claude Code's messages for a plan with nothing left is read as out of usage, and other errors are not")
 for name, pane in cases.items():
     got = c._classify(pane)
     ok = got == want[name]
@@ -331,6 +343,131 @@ ok = len(odd) == 9 and all(x["ok"] for x in od.values()) and all(odd[k].get("don
     and odd["o7"]["label"] == "Read [::1" and c._live_step("dddd-4444") == "Helper: a long look"
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"a refused edit is given no change, a long change says how much is left off, and a record's odd shapes lose no step: {sorted(odd)}; cut {big['cut']}")
+# A helper's own steps open from the helper's step, and a turn gives every change it made (ADR 0027).
+# The helper's record is beside the chat's (<chat>/subagents/agent-<id>.jsonl) with a note that names
+# the step that started it; a helper sent off on its own answers "started", and its real answer is
+# the last thing its own record says.
+sub = os.path.join(c._PROJ, "dddd-4444", "subagents")
+os.makedirs(sub, exist_ok=True)
+def side(row):
+    return dict(row, isSidechain=True)
+helper_rows = [
+    side({"type": "user", "timestamp": "2026-12-18T12:00:01.000Z", "message": {"content": "Look at every list."}}),
+    side(use("h1", "Grep", pattern="exclude", path="/srv/app", at="2026-12-18T12:00:02.000Z")), side(result("h1", "gigs.py:7", at="2026-12-18T12:00:03.000Z")),
+    side(use("h2", "Edit", file_path="/srv/app/gigs.py", old_string="a", new_string="b", at="2026-12-18T12:00:04.000Z")),
+    side(result("h2", "ok", {"filePath": "/srv/app/gigs.py", "structuredPatch": [{"oldStart": 7, "newStart": 7, "lines": ["-    gigs = a", "+    gigs = b"]}]}, at="2026-12-18T12:00:05.000Z")),
+    side({"type": "assistant", "timestamp": "2026-12-18T12:00:09.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "One more list had it. **Fixed.**"}]}}),
+]
+with open(os.path.join(sub, "agent-ab12cd34.jsonl"), "w", encoding="utf-8") as f:
+    f.write("\n".join(json.dumps(r) for r in helper_rows) + "\n")
+def note(**more):
+    # Claude Code replaces a helper's note; it does not write into it.
+    time.sleep(0.03)  # a folder's time moves in steps of a few milliseconds
+    with open(os.path.join(sub, "note.tmp"), "w", encoding="utf-8") as f:
+        json.dump(dict({"agentType": "general-purpose", "toolUseId": "g2", "description": "check the other lists"}, **more), f)
+    os.replace(os.path.join(sub, "note.tmp"), os.path.join(sub, "agent-ab12cd34.meta.json"))
+note(finished=True)
+app = os.path.join(os.environ["HOME"], "app")
+os.makedirs(os.path.join(app, "venues"), exist_ok=True)
+os.makedirs(os.path.join(app, "other", "venues"), exist_ok=True)
+for made in ("venues/views.py", "other/venues/views.py"):
+    with open(os.path.join(app, made), "w") as f:
+        f.write("x\n")
+turn_rows = [
+    {"type": "user", "timestamp": "2026-12-18T11:59:00.000Z", "message": {"content": "an earlier request"}},
+    use("e1", "Write", file_path="/srv/app/old.py", content="x\n", at="2026-12-18T11:59:01.000Z"),
+    result("e1", "File created.", {"type": "create", "filePath": "/srv/app/old.py", "content": "x\n", "structuredPatch": []}, at="2026-12-18T11:59:02.000Z"),
+    {"type": "assistant", "timestamp": "2026-12-18T11:59:03.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Done."}]}},
+    {"type": "user", "timestamp": "2026-12-18T12:00:00.000Z", "message": {"content": "the venue list hides one venue"}},
+    use("g1", "Edit", file_path=app + "/venues/views.py", old_string="a", new_string="b", at="2026-12-18T12:00:00.000Z"),
+    result("g1", "ok", {"filePath": app + "/venues/views.py", "structuredPatch": PATCH}, at="2026-12-18T12:00:00.000Z"),
+    use("g0", "Edit", file_path=app + "/other/venues/views.py", old_string="a", new_string="b", at="2026-12-18T12:00:00.000Z"),
+    result("g0", "ok", {"filePath": app + "/other/venues/views.py", "structuredPatch": PATCH}, at="2026-12-18T12:00:00.000Z"),
+    use("g2", "Agent", description="check the other lists", prompt="Look at every list.", subagent_type="general-purpose", run_in_background=True, at="2026-12-18T12:00:01.000Z"),
+    result("g2", "Async agent launched successfully. agentId: ab12cd34", {"isAsync": True, "agentId": "ab12cd34", "status": "async_launched"}, at="2026-12-18T12:00:01.000Z"),
+    use("g3", "Bash", command="python3 fix.py", description="Rewrite the tests by script", at="2026-12-18T12:00:10.000Z"),
+    dict(result("g3", "ok", {"stdout": "ok", "stderr": "", "staleReadFileStateHint": "[This command modified 7 files you've previously read: venues/views.py, venues/tests.py and 5 more. Call Read before editing.]"},
+                at="2026-12-18T12:01:22.000Z"), cwd=app),
+    use("g4", "Bash", command="sleep 600", description="Watch the deploy", run_in_background=True, at="2026-12-18T12:01:23.000Z"),
+    result("g4", "started", {"stdout": "", "stderr": "", "backgroundTaskId": "bg1"}, at="2026-12-18T12:01:23.000Z"),
+    {"type": "assistant", "timestamp": "2026-12-18T12:02:00.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Fixed and live."}]}},
+]
+c._live_key = lambda s: "dddd-4444"
+steps_record(turn_rows)
+tc = {b["id"]: b for m in c.chat("u-test")["messages"] for b in m.get("blocks", []) if b.get("kind") == "tool"}
+ok = tc["g3"].get("took") == 72 and tc["g3"].get("files") == 7 and "took" not in tc["g1"] and tc["g4"].get("bg") is True and "bg" not in tc["g3"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a step's line carries how long a slow step took, that a command was left running, and how many files a command changed with no record of the lines")
+hd = c.step("u-test", "dddd-4444", "g2")
+hp = next((x for x in hd["parts"] if x["t"] == "steps"), {})
+came = next((x["text"] for x in hd["parts"] if x.get("label") == "Came back"), "")
+hs = c.step("u-test", "dddd-4444", "h2", "ab12cd34")
+ok = hp.get("agent") == "ab12cd34" and [(r["id"], r["label"], r.get("add")) for r in hp["rows"]] == [("h1", "Searched for “exclude” in app", None), ("h2", "Edited gigs.py", 1)] \
+    and hp["going"] is False and came == "One more list had it. **Fixed.**" and "launched" not in json.dumps(hd["parts"]) \
+    and hs["ok"] and hs["label"] == "Edited gigs.py" and hs["agent"] == "ab12cd34" and hs["parts"][0]["hunks"][0]["lines"] == ["-    gigs = a", "+    gigs = b"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a helper's step lists the helper's own steps and gives its real answer, and each of its steps opens by the helper's id: {[r['label'] for r in hp.get('rows', [])]}")
+keep_owner, c._owner = c._owner, lambda sid: "u-someone-else"
+others = (c.step("u-test", "dddd-4444", "h2", "ab12cd34"), c.turn("u-test", "dddd-4444", "g1"))
+c._owner = keep_owner
+ok = c.step("u-test", "dddd-4444", "h2", "../../../etc/passwd")["ok"] is False and c.step("u-test", "dddd-4444", "h2", "nosuchone")["ok"] is False \
+    and c.step("u-test", "dddd-4444", "g1", "ab12cd34")["ok"] is False and all(x == {"ok": False, "error": "no such conversation"} for x in others) \
+    and c._helper_path("dddd-4444", "ab12cd34").endswith("subagents/agent-ab12cd34.jsonl") and c._helper_path("../x", "ab12cd34") == "" and c._helper_of("dddd-4444", "g1") == ""
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a helper's record is reached only by a helper of that chat, by an admin who may read the chat: a made-up id, a path, or another admin's chat gives nothing")
+tn = c.turn("u-test", "dddd-4444", "g3")
+names = [(f["file"], f["add"], f["del"], f["blind"], [(x["id"], x["agent"]) for x in f["parts"]], f["by"]) for f in tn["files"]]
+ok = tn["ok"] and tn["steps"] == 7 and (tn["add"], tn["del"], tn["took"], tn["unnamed"]) == (5, 3, 120, 5) and tn["asked"] == "the venue list hides one venue" and names == [
+    ("/srv/app/gigs.py", 1, 1, False, [("h2", "ab12cd34")], []),
+    ("~/app/other/venues/views.py", 2, 1, False, [("g0", "")], []),
+    ("~/app/venues/views.py", 2, 1, False, [("g1", "")], ["Rewrite the tests by script"]),
+    ("venues/tests.py", 0, 0, True, [], ["Rewrite the tests by script"])] and c.turn("u-test", "dddd-4444", "nope")["ok"] is False \
+    and [f["file"] for f in c.turn("u-test", "dddd-4444", "e1")["files"]] == ["/srv/app/old.py"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a turn gives every file it changed, its helper's among them; a file a script changed is the edited one only when it is that file, and how many it did not name is said: {[n[0] for n in names]}")
+big_rows = turn_rows[:4] + [turn_rows[4]] + [x for n in range(6) for x in (
+    use("b%d" % n, "Edit", file_path="/srv/app/big%d.py" % n, old_string="a", new_string="b", at="2026-12-18T12:00:00.000Z"),
+    result("b%d" % n, "ok", {"filePath": "/srv/app/big%d.py" % n, "structuredPatch": [{"oldStart": 1, "newStart": 1, "lines": [" same"] * 2400 + ["+new"] * 800}]}, at="2026-12-18T12:00:00.000Z"))]
+steps_record(big_rows)
+bt = c.turn("u-test", "dddd-4444", "b0")
+sent_lines = sum(len(h["lines"]) for f in bt["files"] for x in f["parts"] for h in x["hunks"])
+ok = sent_lines == c._TURN_CUT and sum(x["cut"] for f in bt["files"] for x in f["parts"]) == 6 * 3200 - c._TURN_CUT and bt["add"] == 4800
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a turn's changes are sent up to their limit, lines that did not change counted too, and it says how many are left off: {sent_lines} lines sent")
+steps_record(turn_rows)
+c.chat("u-test")
+# A message sent to a helper while it works is a row of its record with no steps in it.
+sent_to = side({"type": "attachment", "timestamp": "2026-12-18T12:00:03.500Z", "attachment": {"type": "queued_command", "prompt": "also look at the gigs"}})
+with open(os.path.join(sub, "agent-ab12cd34.jsonl"), "w", encoding="utf-8") as f:
+    f.write("\n".join(json.dumps(r) for r in helper_rows[:3] + [sent_to] + helper_rows[3:4]) + "\n")
+note()
+going = c.step("u-test", "dddd-4444", "g2")
+gp = next((x for x in going["parts"] if x["t"] == "steps"), {})
+gs = c.step("u-test", "dddd-4444", "h2", "ab12cd34")
+ok = gp.get("going") is True and going["going"] is True and len(gp["rows"]) == 2 and "done" not in gp["rows"][1] and ["", "Still at work: 2 steps so far"] in going["facts"] \
+    and not any(x.get("label") == "Came back" for x in going["parts"]) and gs["state"] == "open" and gs["going"] is True and c.turn("u-test", "dddd-4444", "g1")["ok"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a helper still at work says so, with the steps it has taken so far and no answer made up for it; a message sent to it mid-work breaks nothing")
+note(finished=True)
+died = c.step("u-test", "dddd-4444", "g2")
+dp = next((x for x in died["parts"] if x["t"] == "steps"), {})
+died_step = c.step("u-test", "dddd-4444", "h2", "ab12cd34")["going"]
+os.replace(os.path.join(sub, "agent-ab12cd34.jsonl"), os.path.join(sub, "agent-ab12cd34.kept"))
+note()
+unborn = c.step("u-test", "dddd-4444", "g2")
+os.replace(os.path.join(sub, "agent-ab12cd34.kept"), os.path.join(sub, "agent-ab12cd34.jsonl"))
+ok = dp.get("going") is False and died["going"] is False and ["", "It stopped before it finished"] in died["facts"] and not any("Still at work" in f[1] for f in died["facts"]) \
+    and died_step is False and unborn["going"] is True and ["", "Still at work"] in unborn["facts"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a helper that ended mid-step is said to have stopped, not to be still at work; one that has not taken its first step yet is")
+steps_record(turn_rows[:-1])
+between = (c._live_step("dddd-4444"), c._live_step("dddd-4444", last=True))
+steps_record(turn_rows)
+ended = c._live_step("dddd-4444", last=True)
+ok = between == ("", "Watch the deploy") and ended == ""
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the chat list says a chat between steps by the step it has just finished, and one whose answer has ended by its answer: {between}")
+steps_record(odd_rows)
 c._live_key = keep_key
 # A record is read once and then only what was added; a page that has the current state is told so.
 import threading
@@ -377,6 +514,34 @@ ok = done_d["open"] is False and done_d["first"] == "fix the chats" and done_d["
     and named is True and again is False and asked_for == ["fix the chats"] and c._title("cccc-3333") == "Chat fixes"
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a record's digest tells finished from unfinished, and a chat is named once")
+# A file attached to a message travels as a last line of its own (ADR 0036). The agent reads the
+# path there; a chat's name, the line under it and the words it is named from say the file's name.
+with_file = "make this the hero\n\n[attached: /var/lib/x/media/uploads/20261218-101500-IMG_2041.jpg]"
+both = "[attached: /u/20261218-101500-a.png]\n[attached: /u/20261218-101500-b.pdf]"
+# Claude Code keeps the last message with its lines run together: that copy is what the line under a chat's name is read from.
+flat = {"type": "last-prompt", "lastPrompt": "make this the hero  [attached: /var/lib/x/media/uploads/20261218-101500-IMG_2041.jpg]"}
+record([dict(rows[0], message={"content": with_file})] + rows[1:3] + [flat])
+long = c._said("word " * 40 + "\n\n[attached: /u/20261218-101500-IMG_2041.jpg]", 80)
+title, under = c._title_and_preview(os.path.join(c._PROJ, "cccc-3333.jsonl"))
+ok = len(long) <= 80 and long.endswith("… · IMG_2041.jpg") and c._said(flat["lastPrompt"]) == "make this the hero · IMG_2041.jpg"
+# That copy is also cut at 200 characters: inside a marker, between two, or inside the word itself.
+three = "which of these is best?  " + "  ".join("[attached: /var/lib/dokku/data/storage/ops/media/uploads/20261218-10150%d-IMG_204%d.jpg]" % (n, n) for n in range(3))
+cuts = [c._said(three[:n] + "…", 80) for n in (200, 215, 222, 120, 30)]
+import time as _t
+t0 = _t.time()
+for hard in (" " * 64000, "\n" * 64000, "[attached: /a/b.png]\n" * 4000, "[attached: " * 6000, "x[attached: a]" * 5000):
+    c._said(hard, 80)
+ok = ok and cuts == ["which of these is best? · 2 files", "which of these is best? · 3 files", "which of these is best? · 3 files",
+                     "which of these is best? · 2 files", "which of these is best? · a file"] and _t.time() - t0 < 1 \
+    and [c._said(x) for x in ("[attached: ]", "[attached: /a/b/]", "see the list [x]", "wait…", "constructor")] == ["[attached: ]", "[attached: /a/b/]", "see the list [x]", "wait…", "constructor"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a long message gives way to the file's name, and a message with its lines run together is read the same", long)
+ok = c._said(with_file) == "make this the hero · IMG_2041.jpg" and c._said(both) == "2 files" and c._said("fix the chats") == "fix the chats" \
+    and c._said("words [attached: /u/x.png] more") == "words [attached: /u/x.png] more" \
+    and title == under == "make this the hero · IMG_2041.jpg" and c.messages("u-test")[0]["text"] == with_file
+bad += not ok
+print(("ok  " if ok else "FAIL"), "an attached file is named in a chat's title and preview, and its path still reaches the chat whole", (title, under))
+record(rows[:3])
 # Notifications to the admin's own browser. The encryption is checked against the worked example
 # published in the standard (RFC 8291, section 5), then end to end: what is sent to a subscription
 # opens with that subscription's own key and nothing else.
@@ -406,17 +571,69 @@ shared = phone.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(
 ikm = w._hkdf(auth, shared, b"WebPush: info\x00" + w._raw_public(phone) + sender, 32)
 plain = AESGCM(w._hkdf(salt, ikm, b"Content-Encoding: aes128gcm\x00", 16)).decrypt(w._hkdf(salt, ikm, b"Content-Encoding: nonce\x00", 12), body[21 + key_len:], None)
 said = json.loads(plain[:-1])
-ok = r == {"ok": True, "sent": "ok"} and refused == [False, False, False] and said["title"] == "Notifications are on" \
+ok = r == {"ok": True, "sent": "ok"} and refused == [False, False, False] and said["title"] == "Notifications are on" and said["kind"] == "info" and said["at"] > 0 \
     and headers["Authorization"].startswith("vapid t=") and headers["Content-Encoding"] == "aes128gcm" and len(c._subs("u-test")) == 1 \
     and oct(os.stat(c.PUSH_KEYS).st_mode & 0o777) == "0o600"
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a browser's subscription is kept, greeted with a message only it can open, and other addresses are refused")
 c.push_subscribe("u-test", dict(sub, endpoint="https://fcm.googleapis.com/fcm/send/gone"))
 posted.clear()
-c.notify("u-test", "Done: Chat fixes", "Fixed and live.", "cccc-3333")
-ok = len(posted) == 2 and [x["endpoint"] for x in c._subs("u-test")] == [sub["endpoint"]]
+c.NOTIFIED = os.path.join(os.environ["HOME"], "notified.log")
+c.notify("u-test", "Done: Chat fixes", "Fixed and live.", "cccc-3333", tags="white_check_mark", relay=False)
+with open(c.NOTIFIED, encoding="utf-8") as f:
+    kept_note = [json.loads(x) for x in f]
+ok = len(posted) == 2 and [x["endpoint"] for x in c._subs("u-test")] == [sub["endpoint"]] and len(kept_note) == 1 \
+    and (kept_note[0]["title"], kept_note[0]["body"], kept_note[0]["kind"], kept_note[0]["chat"], kept_note[0]["browsers"]) == ("Done: Chat fixes", "Fixed and live.", "done", "cccc-3333", 1) \
+    and oct(os.stat(c.NOTIFIED).st_mode & 0o777) == "0o600"
 bad += not ok
-print(("ok  " if ok else "FAIL"), "a notification goes to every subscribed browser, and one that has gone is forgotten")
+print(("ok  " if ok else "FAIL"), "a notification goes to every subscribed browser, one that has gone is forgotten, and what was said is kept for reading back")
+# What a notification is shown with (ADR 0030): the kind of news it is, told from the tag the same
+# word goes to ntfy under, and when; and the start of an answer as a phone can show it.
+kinds = []
+keep_send, c._push_send = c._push_send, lambda sub, payload, urgency="normal": kinds.append((payload["title"], payload["kind"], payload["at"] > 0)) or "ok"
+for title, tags in (("Done: A", "white_check_mark"), ("Needs you: A", "raising_hand"), ("Stuck: A", "warning"), ("Out of usage", "warning"), ("Picked up again: A", ""), ("From the box", "floppy_disk,warning")):
+    c.notify("u-test", title, "x", "cccc-3333", tags=tags, relay=False)
+c._push_send = keep_send
+blurbs = [c._blurb("**Fixed and live.**"), c._blurb("Steps read as `plain words` now, in console_api.py. " + "More follows that is cut. " * 12),
+          c._blurb("Here:\n```py\nprint(1)\n```\n## Done\n- see [the page](https://x.test/z) " + "and on " * 40), c._blurb("x" * 400), c._blurb("")]
+ok = [k[1] for k in kinds] == ["done", "ask", "warn", "warn", "info", "warn"] and all(k[2] for k in kinds) \
+    and blurbs[0] == "Fixed and live." and blurbs[1].startswith("Steps read as plain words now, in console_api.py. More follows that is cut.") and blurbs[1].endswith("cut.") and len(blurbs[1]) <= 170 \
+    and blurbs[2].startswith("Here: Done see the page and on") and blurbs[2].endswith("…") and "print" not in blurbs[2] and "https" not in blurbs[2] and len(blurbs[3]) == 170 and blurbs[4] == ""
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a notification says what kind of news it is and when, and an answer's start is shown without marks or code, cut at a sentence: {[k[1] for k in kinds]}; {blurbs[2][:40]!r}")
+# A finished chat's notification is written for the lock screen (ADR 0030, amendment): what is now
+# true, and first of all what the answer needs from the reader when it needs something. The model
+# is asked off the notifier's loop; when it cannot be had, the start of the answer goes as before.
+parsed = [c._note_parse("Outcome: Filter taps are instant again and it is live.\nNeeds: none"),
+          c._note_parse("outcome:  Console is on the new account. \nNEEDS: Confirm the account is the one you meant.\nNeeds: ignored"),
+          c._note_parse("Here you go!\nOutcome: `Done`\nNeeds: Nothing."), c._note_parse("It is fixed."), c._note_parse("Outcome: " + "x" * 300 + "\nNeeds: none"), c._note_parse("")]
+facts_out = [{"role": "user", "text": "fix the list", "at": 1000}, {"role": "assistant", "blocks": [{"kind": "tool", "label": "a"}], "at": 1010},
+             {"role": "user", "text": "and the map", "midturn": True, "at": 1020}, {"role": "assistant", "blocks": [{"kind": "tool", "label": "b"}, {"kind": "text", "text": "note"}], "at": 1100},
+             {"role": "assistant", "blocks": [{"kind": "text", "text": "Fixed and **live**."}], "at": 1000 + 754, "end": True}]
+sent_notes = []
+keep_n = (c.notify, c._note_words, c._watching, c._chat_name)
+c.notify = lambda s, title, message, conv="", urgency="normal", priority="default", tags="", relay=True, quiet=False: sent_notes.append((title, message, tags) + ((quiet,) if quiet else ()))
+c._chat_name, c._watching = (lambda conv: "Open mic list"), (lambda s, conv=None: False)
+for answer in (("Filter taps are instant again.", "Run the Cloudflare purge from your laptop."), ("Filter taps are instant again.", ""), None):
+    c._note_words = lambda asked, said, answer=answer: answer
+    c._say_done("u-test", "cccc-3333", "fix the list", "Fixed and **live**. More words.", "13 min · 2 steps", "It finished and is waiting for you.", "default", "white_check_mark")
+c._note_words = lambda asked, said: ("The fix is built; its checks are running.", "")
+c._say_done("u-test", "cccc-3333", "fix the list", "x", "13 min · 2 steps", "x", "default", "white_check_mark", {"agents": 1, "shells": 2})
+c._note_words = lambda asked, said: ("The fix is built.", "Say which of the two names you want.")
+c._say_done("u-test", "cccc-3333", "fix the list", "x", "", "x", "default", "white_check_mark", {"agents": 0, "shells": 1})
+c._watching = lambda s, conv=None: True
+c._say_done("u-test", "cccc-3333", "fix the list", "Fixed.", "", "x", "default", "white_check_mark")
+c.notify, c._note_words, c._watching, c._chat_name = keep_n
+ok = parsed == [("Filter taps are instant again and it is live.", ""), ("Console is on the new account.", "Confirm the account is the one you meant."), ("Done", ""), None, None, None] \
+    and c._turn_facts(facts_out) == ("fix the list", "Fixed and **live**.", "13 min · 2 steps") and c._turn_facts(facts_out[:4]) == ("", "", "") \
+    and [c._spell(x) for x in (45, 754, 7260)] == ["45s", "13 min", "2h 1m"] and sent_notes == [
+        ("Asks you: Open mic list", "Run the Cloudflare purge from your laptop.\nFilter taps are instant again.\n13 min · 2 steps", "raising_hand"),
+        ("Done: Open mic list", "Filter taps are instant again.\n13 min · 2 steps", "white_check_mark"),
+        ("Done: Open mic list", "Fixed and live. More words.\n13 min · 2 steps", "white_check_mark"),
+        ("Still going: Open mic list", "The fix is built; its checks are running.\n1 helper and 2 commands still running · 13 min · 2 steps", "", True),
+        ("Asks you: Open mic list", "Say which of the two names you want.\nThe fix is built.", "raising_hand")]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a finished chat's notification says what is now true, leads with what it needs from you when it needs something, falls back to the answer's start, and says quietly that a chat with work still running is not done: {[n[0] for n in sent_notes]}")
 # A cut off chat the admin dismisses stops being marked unfinished, until it is written in again.
 c.DISMISSED = os.path.join(os.environ["HOME"], "dismissed.json")
 c._owner = lambda sid: ""
@@ -496,6 +713,19 @@ ok = got == ["idle", "working", "writes", "working", "idle", "idle", "idle", "id
     and len(kept_screens) == 1 and kept_screens[0].endswith("-cccc-333.txt")
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"a screen that cannot be read is a chat at work while its window is written to under an unanswered request, and is kept once that has lasted: {got} {kept_screens}")
+# A turn that ended to wait for a helper (seen on the box, 2026-12-18): the input box is open, the
+# helper's line counts up under it, and the record's request is unanswered. That is a chat at work,
+# read rightly, and its screen is not one to keep.
+c._MISREAD.clear()
+for name in kept_screens:
+    os.remove(os.path.join(misread, name))
+facts.update(span=30.0, quiet=1.0)
+record(cut)
+waiting = c._read("@9", screen("waiting-on-a-helper"))
+kept_after = os.listdir(misread)
+ok = waiting["activity"] == "working" and waiting.get("by") == "writes" and waiting["helpers"]["agents"] == 1 and kept_after == []
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a chat whose turn ended to wait for a helper is at work, and its screen is not kept as one that could not be read: {waiting} {kept_after}")
 # What tmux says of a window: one write (being put on screen is one) is not work; writes seen look
 # after look are; and what this service did to the window itself is not counted at all.
 real_writing = importlib.util.module_from_spec(spec)
@@ -769,6 +999,33 @@ c._ntfy_cfg, c.NTFY_MIN = keep3
 ok = sent == [("https://ntfy.example/topic-1", "Needs you: a chat"), ("https://ntfy.example/t2", "Done: a chat")]
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"ntfy takes an address with or without its topic, and a console can keep it for what needs its owner: {sent}")
+# A notification that did not go out (the push service answered 500, the ntfy channel was away) used
+# to be swallowed: nothing was kept of it and nothing was tried again. How each send went is in the
+# line kept of it, and it is sent once more.
+keep35 = (c._ntfy_cfg, c._push_send, c.NOTIFY_RETRY, c.NOTIFIED)
+tried = {"ntfy": 0, "push": 0}
+def _down_once(req, timeout=0):
+    tried["ntfy"] += 1
+    if tried["ntfy"] == 1:
+        raise OSError("Connection refused to https://ntfy.example/topic-1")
+def _fail_once(sub, payload, urgency="normal"):
+    tried["push"] += 1
+    return "failed" if tried["push"] == 1 else "ok"
+urllib.request.urlopen, c._push_send, c.NOTIFY_RETRY = _down_once, _fail_once, 0
+c._ntfy_cfg = lambda: {"NTFY_URL": "https://ntfy.example/topic-1"}
+c.NOTIFIED = os.path.join(os.environ["HOME"], "notified-again.log")
+c.notify("u-test", "Needs you: a chat", "It wants your OK.", "cccc-3333", "high", "high", "raising_hand")
+for _ in range(60):
+    if os.path.exists(c.NOTIFIED) and len(open(c.NOTIFIED, encoding="utf-8").readlines()) > 1:
+        break
+    time.sleep(0.05)
+lines35 = [json.loads(x) for x in open(c.NOTIFIED, encoding="utf-8")]
+urllib.request.urlopen = real_open
+c._ntfy_cfg, c._push_send, c.NOTIFY_RETRY, c.NOTIFIED = keep35
+ok = len(lines35) == 2 and (lines35[0]["browsers"], lines35[0]["push_failed"], lines35[0]["ntfy"]) == (0, 1, "failed: Connection refused to (the channel)") \
+    and (lines35[1].get("again"), lines35[1]["browsers"], lines35[1]["push_failed"], lines35[1]["ntfy"]) == (True, 1, 0, "ok") and tried == {"ntfy": 2, "push": 2}
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a notification that failed to send is kept with why, and sent once more: {[(x.get('ntfy'), x.get('browsers'), x.get('push_failed')) for x in lines35]} {tried}")
 # --- versions: the live one is marked, and Restore is counted from it ---
 keepv = (c._publish_seq, c._site_health, c.FEATURES, c.UNDO_CMD)
 c._publish_seq = lambda: [{"sha": "aaa", "summary": "first", "at": 1}, {"sha": "bbb", "summary": "second", "at": 2}, {"sha": "ccc", "summary": "third", "at": 3}]
@@ -850,4 +1107,476 @@ ok = none_yet == 0 and dropped == 1 and [x["endpoint"] for x in c._subs("u-test"
 bad += not ok
 print(("ok  " if ok else "FAIL"), "signing out everywhere drops the notifications subscribed to before it, and only those")
 c.SIGNOUT_MARK, c._admin_sessions = keepm
+
+# --- how much of the week is left (ADR 0033) ---
+# EVENT is what `claude -p --output-format stream-json` printed on the operator's box on 2026-12-18:
+# 36% of the week used, 73% of Fable's.
+EVENT = fixture("claude-2.1.322-rate-limit-event.jsonl")
+WEEK_ENDS = 1797890400
+got = c._usage_parse(EVENT)
+ok = got == {"week": {"used": 0.36, "resets": WEEK_ENDS}, "fable": {"used": 0.73, "resets": WEEK_ENDS}}
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the week and Fable's week are read from the rate-limit event of a real answer: {got}")
+REFUSED = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": WEEK_ENDS, "rateLimitType": "seven_day_overage_included",
+                                                                        "unifiedWindows": {"seven_day": {"utilization": 0.81, "resetsAt": WEEK_ENDS}}}})
+NOT_ONE = "\n".join(['{"type":"result","result":"a \\"rate_limit_event\\" is what it is called"}', '"rate_limit_event"', '{"type":"rate_limit_event","rate_limit_info":7}',
+                     '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":"0.5"},"five_hour":{"utilization":true}}}}', "not json"])
+got = (c._usage_parse(REFUSED), c._usage_parse(NOT_ONE), c._usage_parse(""), c._usage_parse(None))
+ok = got == ({"week": {"used": 0.81, "resets": WEEK_ENDS}, "fable": {"used": 1.0, "resets": WEEK_ENDS}}, {}, {}, {})
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a window the answer was refused for is used up, and lines that only look like the event give nothing: {got}")
+
+keepu = (c._one_word, c.USAGE_FILE, c.FEATURES, c.model_now, dict(c._METER), os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"))
+c.USAGE_FILE = os.path.join(c.LIVE_DIR, "usage-test.json")
+asked = []
+
+
+class Said:
+    def __init__(self, text):
+        self.stdout, self.returncode = text, 0
+
+
+says = {"now": EVENT}
+c._one_word = lambda model, *more: asked.append((model, more)) or (Said(says["now"]) if says["now"] is not None else None)
+c.model_now = lambda: "claude-fable-5-2"
+os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "first-sign-in"
+c._METER.update(tried=0.0, held=None, ok=True)
+T = WEEK_ENDS - 3 * 86400
+nobody = c.usage_step(0, T)
+first = c.usage_step(c.USAGE_EVERY, T)
+sent = c.usage_now(T)
+again = [c.usage_step(c.USAGE_EVERY, T + 60), c.usage_step(c.USAGE_EVERY, T + c.USAGE_EVERY - 1)]
+ok = not nobody and first and not any(again) and len(asked) == 1 and asked[0] == ("claude-fable-5-2", ("--output-format", "stream-json", "--verbose")) \
+    and sent == {"every": c.USAGE_LIVE, "windows": [{"key": "week", "left": 64, "resets": WEEK_ENDS, "at": T}, {"key": "fable", "left": 27, "resets": WEEK_ENDS, "at": T}]}
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a reading is taken only when somebody would see it, and not again inside ten minutes: {sent} after {len(asked)} request(s)")
+
+# Chats on the other model: the reading is still asked of Fable (an answer from the other speaks of the
+# week alone). Should one speak of the week alone all the same, Fable's last figure stays.
+says["now"] = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {"seven_day": {"utilization": 0.4, "resetsAt": WEEK_ENDS}}}})
+c.model_now = lambda: "claude-opus-5-5"
+T2 = T + c.USAGE_EVERY + 5
+took = c.usage_step(c.USAGE_EVERY, T2)
+sent = c.usage_now(T2)["windows"]
+ok = took and asked[-1][0] == c.MODEL == "claude-fable-5-2" and [(w["key"], w["left"], w["at"]) for w in sent] == [("week", 60, T2), ("fable", 27, T)]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a window the answer does not speak of keeps its last figure and the time it was read: {sent}")
+
+# A request that fails changes nothing, and is not made again for ten minutes.
+says["now"] = None
+T3 = T2 + c.USAGE_EVERY + 5
+n = len(asked)
+failed = [c.usage_step(c.USAGE_EVERY, T3), c.usage_step(c.USAGE_EVERY, T3 + 30)]
+ok = failed == [False, False] and len(asked) == n + 1 and [w["left"] for w in c.usage_now(T3)["windows"]] == [60, 27]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a reading that fails leaves what was held, and is not asked for again at once")
+
+# A restart of the service reads the file and asks nothing; another sign-in's figures are not this one's.
+c._METER.update(tried=0.0, held=None)
+n = len(asked)
+after_restart = (c.usage_step(c.USAGE_EVERY, T2 + 30), [w["left"] for w in c.usage_now(T2 + 30)["windows"]])
+os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "second-sign-in"
+c._METER.update(tried=0.0, held=None)
+other = c.usage_now(T2 + 30)["windows"]
+with open(c.USAGE_FILE, encoding="utf-8") as f:
+    on_disk = f.read()
+ok = after_restart == (False, [60, 27]) and len(asked) == n and other == [] and "first-sign-in" not in on_disk and "sign-in" not in on_disk
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the reading outlives a restart without a request, holds no token, and is not shown for another sign-in: {after_restart} {other}")
+
+# The week has started again since the reading: its figures are of the week before.
+os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "first-sign-in"
+c._METER.update(tried=0.0, held=None)
+says["now"] = EVENT.replace(str(WEEK_ENDS), str(WEEK_ENDS + 7 * 86400)).replace("0.36", "0.02").replace("0.73", "0.05")
+n = len(asked)
+stale = c.usage_now(WEEK_ENDS + 5)["windows"]
+took = c.usage_step(c.USAGE_EVERY, WEEK_ENDS + 5)
+ok = stale == [] and took and len(asked) == n + 1 and [w["left"] for w in c.usage_now(WEEK_ENDS + 6)["windows"]] == [98, 95]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "figures of a week that has ended are not shown, and a new reading is taken")
+
+# A reading that failed just before the service was restarted is not asked for again by the new one.
+says["now"] = None
+T4 = WEEK_ENDS + 5 + c.USAGE_EVERY + 5
+n = len(asked)
+tried_once = c.usage_step(c.USAGE_EVERY, T4)
+c._METER.update(tried=0.0, held=None)
+after = (c.usage_step(c.USAGE_EVERY, T4 + 20), len(asked) - n)
+later = (c.usage_step(c.USAGE_EVERY, T4 + c.USAGE_EVERY + 1), len(asked) - n)
+ok = not tried_once and after == (False, 1) and later == (False, 2)
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a reading that failed is not asked for again by a service restarted a moment later, and is after ten minutes: {later}")
+
+# A page in view: a reading a minute, not one every ten (Zac, 2026-12-18: "the usage meter doesn't
+# update in realtime"), never two inside the minute, and after one that failed none for ten minutes.
+says["now"] = EVENT.replace(str(WEEK_ENDS), str(WEEK_ENDS + 7 * 86400))
+T5 = T4 + 3 * c.USAGE_EVERY
+n = len(asked)
+live = [c.usage_step(c.USAGE_LIVE, T5), c.usage_step(c.USAGE_LIVE, T5 + 5), c.usage_step(c.USAGE_LIVE, T5 + c.USAGE_LIVE - 1),
+        c.usage_step(c.USAGE_LIVE, T5 + c.USAGE_LIVE + 1), c.usage_step(c.USAGE_EVERY, T5 + 2 * c.USAGE_LIVE + 5)]
+took = len(asked) - n
+says["now"] = None
+T6 = T5 + 3 * c.USAGE_LIVE
+failing = [c.usage_step(c.USAGE_LIVE, T6), c.usage_step(c.USAGE_LIVE, T6 + c.USAGE_LIVE + 1), c.usage_step(c.USAGE_LIVE, T6 + c.USAGE_EVERY - 1)]
+c._METER.update(tried=0.0, held=None, ok=True)
+failing.append(c.usage_step(c.USAGE_LIVE, T6 + c.USAGE_EVERY - 1))
+after_failed = len(asked) - n - took
+ok = live == [True, False, False, True, False] and took == 2 and failing == [False] * 4 and after_failed == 1
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"with a page in view a reading is taken every minute and never two inside it, and one that failed is not tried again for ten: {live} {took} {after_failed}")
+
+# A file that was damaged is an empty reading. It used to be able to fault every status the page asks for.
+tok = c._tok_hash("first-sign-in")
+for what, text in (("not JSON", "{"), ("a list", "[1]"), ("windows a list", json.dumps({"tok": tok, "windows": [1]})),
+                   ("a window that is a number", json.dumps({"tok": tok, "windows": {"week": 3}})),
+                   ("words for numbers", json.dumps({"tok": tok, "windows": {"week": {"used": "0.5", "resets": "soon", "at": None}}})),
+                   ("NaN and infinity", '{"tok": "%s", "tried": NaN, "windows": {"week": {"used": NaN, "resets": Infinity}, "fable": {"used": 0.5, "resets": Infinity, "at": NaN}}}' % tok),
+                   ("a figure past what it can be", json.dumps({"tok": tok, "windows": {"week": {"used": 7, "resets": -5, "at": True}, "other": {"used": 0.1}}}))):
+    with open(c.USAGE_FILE, "w", encoding="utf-8") as f:
+        f.write(text)
+    c._METER.update(tried=0.0, held=None)
+    try:
+        got = c.usage_now(T4)["windows"]
+        json.dumps(got, allow_nan=False)
+        fine = all(type(w["left"]) is int and 0 <= w["left"] <= 100 and type(w["resets"]) is int and type(w["at"]) is int and w["key"] in ("week", "fable") for w in got)
+    except Exception as e:  # noqa: BLE001
+        got, fine = repr(e), False
+    bad += not fine
+    print(("ok  " if fine else "FAIL"), f"a usage file that holds {what} is read without a fault: {got}")
+got = c._usage_parse('{"type":"rate_limit_event","rate_limit_info":{"resetsAt":Infinity,"status":"rejected","rateLimitType":"seven_day","unifiedWindows":{"seven_day_overage_included":{"utilization":NaN},"five_hour":{"utilization":3,"resetsAt":Infinity}}}}')
+ok = got == {"week": {"used": 1.0, "resets": 0}, "session": {"used": 1.0, "resets": 0}}
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"an answer with numbers that are not numbers is read without a fault: {got}")
+
+c._SEEN.clear()
+keepk = dict(c._KEEPER)
+c._KEEPER.clear()
+# What starts a reading is a chat's step, not a clock (Zac, 2026-12-18: "can't the usage counts ride
+# the messages that are already coming in? why is it on a timer"). The reading held is of time 900.
+with open(c.USAGE_FILE, "w", encoding="utf-8") as f:
+    json.dump({"tok": tok, "windows": {"week": {"used": 0.3, "resets": 0, "at": 900}}}, f)
+c._METER.update(tried=0.0, held=None, ok=True)
+quiet = c._usage_wanted(1000.0)
+c._SEEN["u-test"] = 950.0
+seen = c._usage_wanted(1000.0), c._usage_wanted(1100.0)
+seen = (seen[0] == c.USAGE_EVERY, bool(seen[1]))
+c._KEEPER["conv-0"] = {"worked": 880.0}
+before_reading = c._usage_wanted(1000.0)
+c._KEEPER["conv-0"] = {"worked": 960.0}
+since_reading = c._usage_wanted(1000.0)
+c._KEEPER.clear()
+c._SEEN.clear()
+# A chat the keeper gave up on days ago (still marked as seen at work) is nobody looking.
+c._KEEPER["conv-1"] = {"saw": True, "state": "gave-up", "worked": 100.0}
+given_up = c._usage_wanted(1000.0)
+keepla = c._live_activity
+c._live_activity = lambda wid: {"activity": "working", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+c.keeper_step("u-test", {"wid": "@1", "conv": "conv-1", "active": True}, c._KEEPER["conv-1"], now=990.0)
+c._live_activity = keepla
+working = c._usage_wanted(1000.0) == c.USAGE_LIVE, bool(c._usage_wanted(1100.0))
+# A chat whose own turn is over while its helper works is spending usage too.
+c._KEEPER.clear()
+c._KEEPER["conv-2"] = {}
+c._live_activity = lambda wid: {"activity": "needs-you", "doing": "", "helpers": {"agents": 1, "shells": 0}}
+c.keeper_step("u-test", {"wid": "@2", "conv": "conv-2", "active": True}, c._KEEPER["conv-2"], now=995.0)
+c._live_activity = keepla
+c._SEEN["u-test"] = 995.0
+helper = c._usage_wanted(1000.0)
+c._SEEN.clear()
+c._KEEPER.clear()
+c._KEEPER.update(keepk)
+ok = not quiet and seen == (True, False) and before_reading == c.USAGE_EVERY and since_reading == c.USAGE_LIVE and c.USAGE_LIVE <= 30 \
+    and not given_up and working == (True, False) and helper == c.USAGE_LIVE
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a reading follows a chat's (or its helper's) work within half a minute, page or no page; with a page and no work ten minutes apart; none for a chat given up on: {seen} {before_reading} {since_reading} {helper}")
+
+keeps = (c._site_health, c._windows, c._pane, c._read, c._sidecar, c._subs)
+c._site_health, c._windows, c._sidecar, c._subs = (lambda: ("ok", "b1")), (lambda s: []), (lambda s: ""), (lambda s: [])
+c._pane = lambda *a, **k: ""
+c._read = lambda *a, **k: dict(c._closed())
+c.FEATURES = set()
+without = "usage" in c.status("u-test")
+c.FEATURES = {"usage"}
+with open(c.USAGE_FILE, "w", encoding="utf-8") as f:
+    json.dump({"tok": tok, "windows": {k: {"used": u, "resets": int(time.time()) + 86400, "at": int(time.time())} for k, u in (("week", 0.36), ("fable", 0.73))}}, f)
+c._METER.update(tried=0.0, held=None)
+with_it = c.status("u-test").get("usage")
+ok = not without and bool(with_it) and [(w["key"], w["left"]) for w in with_it["windows"]] == [("week", 64), ("fable", 27)]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"only a console that has the meter is sent the figures: {with_it}")
+c._site_health, c._windows, c._pane, c._read, c._sidecar, c._subs = keeps
+c._one_word, c.USAGE_FILE, c.FEATURES, c.model_now = keepu[:4]
+c._METER.clear()
+c._METER.update(keepu[4])
+if keepu[5] is None:
+    os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+else:
+    os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = keepu[5]
+
+# --- every kept sign-in's week (ADR 0033, amendment) ---
+# SIGNINS is what `login-switch.sh usage` printed on the operator's box on 2026-12-18, an hour after
+# the sign-in in force ran out of Fable and nothing moved: two refused for lack of Fable, in two
+# different sets of words, and one that answered. Names and ids are made neutral.
+SIGNINS = fixture("claude-2.1.322-signins-usage.txt")
+got = c._signins_parse(SIGNINS)
+ok = [(e["name"], e["in_force"], e["answer"], e["windows"].get("fable"), e["windows"].get("week")) for e in got] == [
+    ("first", False, "out", {"used": 1.0, "resets": 1797890400}, {"used": 0.5, "resets": 1797890400}),
+    ("second", True, "ok", {"used": 0.64, "resets": 1797703200}, {"used": 0.33, "resets": 1797703200}),
+    ("third", False, "out", {"used": 1.0, "resets": 1797717600}, {"used": 0.69, "resets": 1797717600})]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"each sign-in's week is read from a real reading of three, two of them refused for lack of Fable: {got}")
+UNSEEN = "\n".join(["== a in-force", '{"api_error_status":429,"is_error":true,"result":"Words about a limit that nobody has seen before.","type":"result"}',
+                    "== b standby", '{"api_error_status":401,"is_error":true,"result":"Something about a key.","type":"result"}',
+                    "== c standby", "not json", '{"type":"result","is_error":true,"result":"it stopped"}', "== d standby",
+                    "== Bad;name standby", '{"type":"result","is_error":false,"result":"READY"}', "stray line"])
+got = [(e["name"], e["answer"]) for e in c._signins_parse(UNSEEN)]
+ok = got == [("a", "out"), ("b", "broken"), ("c", "none"), ("d", "none")] and c._signins_parse("") == [] and c._signins_parse(None) == []
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a refusal is told by its code, whatever its words; a name that is not a name is not taken: {got}")
+
+keepg = (c.SIGNINS_FILE, c.LOGIN_SWITCH, c.FEATURES, c.subprocess.run, c.login_now, c.USAGE_FILE, dict(c._METER), c._keeper_log)
+c.SIGNINS_FILE = os.path.join(c.LIVE_DIR, "usage-signins-test.json")
+c.USAGE_FILE = os.path.join(c.LIVE_DIR, "usage-test-2.json")
+c._METER.update(tried=0.0, held=None)
+c._SIGNINS.update(asked=0.0, busy=False, held=None)
+ran, logged = [], []
+printed = {"out": SIGNINS, "rc": 0}
+
+
+class _Ran:
+    def __init__(self, rc, out):
+        self.returncode, self.stdout, self.stderr = rc, out, ""
+
+
+def _switch_run(cmd, **kw):
+    ran.append(list(cmd))
+    return _Ran(printed["rc"], printed["out"])
+
+
+c.subprocess.run = _switch_run
+c.login_now = lambda: {"name": "second", "place": 2, "of": 3, "why": "chosen"}
+c._keeper_log = lambda s, conv, what: logged.append(what)
+T = 1797650000.0
+c.FEATURES, c.LOGIN_SWITCH = {"usage"}, []
+none = (c.signins_read(T), c.signin_use("u-test", "first"))
+c.FEATURES, c.LOGIN_SWITCH = set(), ["switch"]
+off = (c.signins_read(T), c.signin_use("u-test", "first"))
+ok = none == (False, {"ok": False, "error": "no-switch"}) and off == none and not ran
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a console without the meter, or with one sign-in and no switch, reads and moves nothing")
+c.FEATURES = {"usage"}
+empty = c.signins_now(T)
+took = c._signins_take(T)
+sent = c.signins_now(T)
+ok = empty["signins"] == [] and empty["can_use"] and took and ran == [["switch", "--wait", "30", "usage", c.MODEL]] and sent["at"] == int(T) and not sent["reading"] and sent["signins"] == [
+    {"name": "first", "in_force": False, "answer": "out", "at": int(T), "windows": [{"key": "week", "left": 50, "resets": 1797890400}, {"key": "fable", "left": 0, "resets": 1797890400}]},
+    {"name": "second", "in_force": True, "answer": "ok", "at": int(T), "windows": [{"key": "week", "left": 67, "resets": 1797703200}, {"key": "fable", "left": 36, "resets": 1797703200}]},
+    {"name": "third", "in_force": False, "answer": "out", "at": int(T), "windows": [{"key": "week", "left": 31, "resets": 1797717600}, {"key": "fable", "left": 0, "resets": 1797717600}]}]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the sheet is sent every sign-in in order with what is left of each: {sent}")
+fresh = c.signins_read(T + c.SIGNINS_EVERY - 1)
+c._SIGNINS["busy"] = True
+busy = (c.signins_read(T + 10 * c.SIGNINS_EVERY), c.signins_now(T)["reading"])
+c._SIGNINS["busy"] = False
+ok = not fresh and busy == (False, True) and len(ran) == 1
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a sheet left open does not ask again while a reading is fresh, or while one is being taken")
+c._SIGNINS.update(asked=0.0, held=None)
+after_restart = (c.signins_read(T + 30), [e["name"] for e in c.signins_now(T + 30)["signins"]])
+ok = after_restart == (False, ["first", "second", "third"]) and len(ran) == 1
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a restart of the service keeps the readings and asks for none")
+# The rings' own reading of the sign-in in force is newer: its figures are the ones shown for it.
+with open(c.USAGE_FILE, "w", encoding="utf-8") as f:
+    json.dump({"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")), "windows": {"fable": {"used": 0.9, "resets": 1797703200, "at": int(T) + 300}}}, f)
+c._METER.update(tried=0.0, held=None)
+rows = {e["name"]: e for e in c.signins_now(T + 400)["signins"]}
+ok = [w["left"] for w in rows["second"]["windows"]] == [67, 10] and rows["second"]["at"] == int(T) + 300 and [w["left"] for w in rows["first"]["windows"]] == [50, 0]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the sign-in in force shows the newer of its two readings: {rows['second']}")
+# The operator moved to another on the page: the list follows what is in force now, not the reading.
+c.login_now = lambda: {"name": "third", "place": 3, "of": 3, "why": "chosen", "at": int(T) + 350}
+moved = [(e["name"], e["in_force"]) for e in c.signins_now(T + 400)["signins"]]
+# A sign-in put into the file by hand leaves the note naming the one before: the reading, which
+# looked at the file itself and is the newer of the two, is then the one believed.
+c.login_now = lambda: {"name": "third", "place": 3, "of": 3, "why": "chosen", "at": int(T) - 900}
+by_hand = [(e["name"], e["in_force"]) for e in c.signins_now(T + 400)["signins"]]
+c.login_now = lambda: {"name": "second", "place": 2, "of": 3, "why": "chosen"}
+ok = moved == [("first", False), ("second", False), ("third", True)] and by_hand == [("first", False), ("second", True), ("third", False)]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"which sign-in is in use is the newer word of the two, the switch's note of a move or the reading: {moved} {by_hand}")
+# One sign-in gives nothing this time (no answer at all), one is no longer kept, one week has ended.
+printed["out"] = "== first standby\n== second in-force\n" + SIGNINS.split("== second in-force\n")[1].split("== third")[0]
+T5 = 1797703200 + 60.0
+c._signins_take(T5)
+rows = {e["name"]: e for e in c.signins_now(T5)["signins"]}
+ok = sorted(rows) == ["first", "second"] and rows["first"]["answer"] == "none" and rows["first"]["at"] == int(T) and [w["left"] for w in rows["first"]["windows"]] == [50, 0] \
+    and rows["second"]["at"] == int(T5) and [w["left"] for w in rows["second"]["windows"]] == []
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a sign-in that gave nothing keeps its last figures, one no longer kept goes, and a week that has ended is not shown: {rows}")
+printed.update(out="", rc=1)
+held = c.signins_now(T5)["signins"]
+failed = (c._signins_take(T5 + 500), c.signins_now(T5)["signins"] == held, c._SIGNINS["busy"])
+# One that goes wrong in a way nobody foresaw must not leave "a reading is being taken" standing:
+# no other would ever be taken, and the sheet would say "reading" until the service was restarted.
+keepp, c._signins_parse = c._signins_parse, lambda text: 1 / 0
+printed.update(out="== first standby\n", rc=0)
+c._SIGNINS["busy"] = True
+broke = (c._signins_take(T5 + 600), c._SIGNINS["busy"], c.signins_now(T5)["signins"] == held)
+c._signins_parse = keepp
+printed.update(out="", rc=1)
+ok = failed == (False, True, False) and broke == (False, False, True)
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a reading that fails, in any way, changes nothing that was held and does not stand in the way of the next: {failed} {broke}")
+# Putting one in force from the page: only a kept sign-in's name ever reaches the switch.
+n = len(ran)
+printed.update(out="first\n", rc=0)
+refused = [c.signin_use("u-test", x) for x in ("", "third", "first; rm -rf /", "--note", None, ["first"])]
+used = c.signin_use("u-test", "first")
+printed.update(rc=1)
+failing = c.signin_use("u-test", "first")
+
+
+# The switch is held (this service is moving sign-ins itself): it is told to give up on its turn
+# before the service stops listening, so a move reported as not made is not made minutes later.
+printed.update(rc=75)
+waiting = c.signin_use("u-test", "first")
+ok = all(r == {"ok": False, "error": "no-such-sign-in"} for r in refused) and used == {"ok": True, "name": "first"} and ran[n:] == [["switch", "--wait", "20", "use", "first"]] * 3 \
+    and failing == {"ok": False, "error": "failed"} and waiting == {"ok": False, "error": "busy"} and logged == ["sign-in first put in force from the page"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a kept sign-in is put in force from the page, and nothing that is not one reaches the switch: {refused[:3]} {used} {failing} {waiting}")
+for what, text in (("nothing", ""), ("a list", "[1, 2]"), ("the wrong shapes", '{"at": "x", "signins": [7, {"name": 5}, {"name": "ok-name", "windows": {"fable": {"used": NaN, "resets": Infinity}, "week": "full"}, "at": NaN, "answer": 4}, {"name": "Bad name"}]}'),
+                   ("half a file", '{"at": 17976, "signins": [{"na')):
+    with open(c.SIGNINS_FILE, "w", encoding="utf-8") as f:
+        f.write(text)
+    c._SIGNINS["held"] = None
+    try:
+        got = c.signins_now(T)["signins"]
+        fine = got == ([{"name": "ok-name", "in_force": False, "answer": "none", "at": 0, "windows": []}] if what == "the wrong shapes" else [])
+    except Exception as exc:  # noqa: BLE001
+        got, fine = repr(exc), False
+    bad += not fine
+    print(("ok  " if fine else "FAIL"), f"a sign-ins file that holds {what} is read without a fault: {got}")
+# The week running down is said once (2026-12-18: the first word of it was every chat standing
+# still), from the reading held and never by a request of its own; not again after a restart of the
+# service, and again for the next week or another sign-in.
+def reading(tok, **used):
+    with open(c.USAGE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"tok": tok, "windows": {k: {"used": v, "resets": resets["at"], "at": int(T)} for k, v in used.items()}}, f)
+    c._METER.update(tried=0.0, held=None)
+keepu = (c.USAGE_TOLD, c._tok_hash, c._one_word)
+c.USAGE_TOLD = os.path.join(c.LIVE_DIR, "usage-told-test.json")
+me, resets, heard, asked_claude = {"tok": "aaaa"}, {"at": int(T) + 86400}, [], []
+c._tok_hash = lambda value: me["tok"]
+c._one_word = lambda *a, **k: asked_claude.append(a)
+tell = lambda title, words: heard.append((title, words)) or True
+reading("aaaa", week=0.5, fable=0.79)
+below = c.usage_warn_step(tell, T)
+reading("aaaa", week=0.5, fable=0.92)
+nobody = c.usage_warn_step(lambda title, words: False, T)   # no admin has a session: it is still owed
+first, second = c.usage_warn_step(tell, T + 5), c.usage_warn_step(tell, T + 10)
+c._METER.update(tried=0.0, held=None)                         # the service restarted
+after = c.usage_warn_step(tell, T + 600)
+reading("aaaa", week=0.85, fable=0.95)
+week = c.usage_warn_step(tell, T + 900)
+resets["at"] += 7 * 86400
+reading("aaaa", week=0.1, fable=0.81)
+next_week = c.usage_warn_step(tell, T + 7 * 86400)
+me["tok"] = "bbbb"
+reading("bbbb", week=0.9, fable=0.9)
+other = c.usage_warn_step(tell, T + 7 * 86400 + 5)
+ok = (below, nobody, first, second, after, week, next_week, other) == ([], [], ["fable"], [], [], ["week"], ["fable"], ["week", "fable"]) and not asked_claude \
+    and [h[0] for h in heard] == ["Fable is 92% used", "The week is 85% used", "Fable is 81% used", "The week is 90% used"] and "(second)" in heard[0][1] and "starts again" in heard[0][1]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a week that passes 80% used is said once for that week and sign-in, with no request made for it: {[h[0] for h in heard]} {heard[0][1]!r}")
+c.USAGE_TOLD, c._tok_hash, c._one_word = keepu
+c.SIGNINS_FILE, c.LOGIN_SWITCH, c.FEATURES, c.subprocess.run, c.login_now, c.USAGE_FILE = keepg[:6]
+c._METER.clear()
+c._METER.update(keepg[6])
+c._keeper_log = keepg[7]
+c._SIGNINS.update(asked=0.0, busy=False, held=None)
+# --- a fault in a loop is written down and costs one chat one look (ADR 0039) ---------------------
+# The loops swallowed every fault without a word, and a fault on one chat ended the look for every
+# chat after it. One whole look of the keeper, with the second of three chats faulting.
+class _Stop(BaseException):
+    pass
+
+
+class _Clock:
+    def __init__(self, looks):
+        self.looks = looks
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, secs):
+        self.looks -= 1
+        if self.looks < 0:
+            raise _Stop()
+
+
+loop = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(loop)
+loop.LIVE_DIR = os.path.join(os.environ["HOME"], "loop-live")
+os.makedirs(loop.LIVE_DIR)
+stepped = []
+def _faulty(s, w, k):
+    stepped.append(w["conv"])
+    if w["conv"] == "chat-b":
+        raise ZeroDivisionError("the fault of one chat")
+    k["saw"] = True
+    return ""
+loop.time = _Clock(4)
+loop._admin_sessions = lambda: ["u-test"]
+loop._windows = lambda s: [{"wid": "@%d" % i, "conv": "chat-" + x, "active": i == 0} for i, x in enumerate("abc")]
+loop.signout_step, loop.login_step, loop.reconcile = (lambda: 0), (lambda s, w: False), (lambda born: {})
+loop.recover_login, loop.recover_step, loop.login_news = (lambda: False), (lambda: None), (lambda: None)
+loop.keeper_step, loop._live_activity = _faulty, (lambda t: {})
+try:
+    with contextlib.redirect_stderr(io.StringIO()) as journal:
+        loop.keeper_loop()
+except _Stop:
+    pass
+try:
+    with open(os.path.join(loop.LIVE_DIR, "keeper.log"), encoding="utf-8") as f:
+        faults = [x for x in f if "fault in the keeper" in x]
+except OSError:
+    faults = []
+ok = stepped == ["chat-a", "chat-b", "chat-c"] * 4 and len(faults) == 1 and " u-test chat-b " in faults[0] and "ZeroDivisionError: the fault of one chat" in faults[0] \
+    and "_faulty:" in faults[0] and journal.getvalue().count("Traceback") == 1 and not os.path.exists(loop._open_note("u-test")) and "keeper" in loop._BEAT
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a fault on one chat is written down once, the chats after it are still looked at, and the list a restart reads is left alone: {stepped[:6]} {faults}")
+# The service's own watch (ADR 0039): systemd is given the word only while the port answers as alive,
+# and it does not while a loop has stopped looking; and the unit that runs it asks for the word.
+import socket
+door = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+door.bind(os.path.join(os.environ["HOME"], "notify.sock"))
+door.settimeout(1)
+loop.NOTIFY_SOCKET = os.path.join(os.environ["HOME"], "notify.sock")
+asks = lambda: (loop.alive()["ok"], "late")
+well = (loop.alive(), loop.watchdog_step(asks), door.recv(64))
+loop._BEAT["dispatcher"] = time.monotonic() - loop.ALIVE_LIMITS["dispatcher"] - 5
+hung = (loop.alive(), loop.watchdog_step(asks))
+try:
+    word = door.recv(64)
+except OSError:
+    word = b""
+door.close()
+unit = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "bringup.sh"), encoding="utf-8").read() if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "bringup.sh")) else ""
+unit = unit.split("ops-claude-api.service <<UNIT")[1].split("\nUNIT")[0] if "ops-claude-api.service <<UNIT" in unit else None
+ok = well == ({"ok": True, "late": [], "held": []}, True, b"WATCHDOG=1") and hung == ({"ok": False, "late": ["dispatcher"], "held": []}, False) and word == b"" \
+    and (unit is None or ("WatchdogSec=" in unit and "Restart=on-failure" in unit))
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"systemd is told the service is alive only while its port says so, and its unit asks to be told: {well} {hung} {word}")
+# The service answers only under its own names where they are set (a page that reaches loopback under
+# a name of its own is refused), and under any name where they are not (a console that has not set them).
+keeph = set(c._HOSTS)
+c._HOSTS.clear()
+any_name = c._host_ok({"Host": "evil.example:7796"})
+c._HOSTS.update({"ops.check.test"})
+got = [c._host_ok({"Host": h}) for h in ("ops.check.test", "OPS.check.test:443", "127.0.0.1:7796", "localhost", "evil.example:7796", "ops.check.test.evil.example", "")]
+ok = any_name and got == [True, True, True, True, False, False, False]
+print(("ok  " if ok else "FAIL"), "with its names set the service answers under them and as this machine, and under no other name:", got)
+bad = bad or not ok
+c._HOSTS.clear(); c._HOSTS.update(keeph)
 sys.exit(1 if bad else 0)

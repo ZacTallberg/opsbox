@@ -3,7 +3,7 @@
 ● The console sent "Continue from where you stopped." into this chat mid-fix, but nothing was half done, so I'm carrying on. I'm saving the current screen as a test fixture first.
   · summary
 
-● Bash(tmux -L ops capture-pane -p -t u-zac:@6 > /tmp/agents-panel-raw.txt; wc -l /tmp/agents-panel-raw.txt; grep -n '' /tmp/agents-panel-raw.txt | tail -24 | cut -c1-…)
+● Bash(tmux -L ops capture-pane -p -t u-ada:@6 > /tmp/agents-panel-raw.txt; wc -l /tmp/agents-panel-raw.txt; grep -n '' /tmp/agents-panel-raw.txt | tail -24 | cut -c1-…)
   ⎿  Running…
 
 ✽ Roosting… (7m 14s · ↓ 31.3k tokens · thought for 4s)

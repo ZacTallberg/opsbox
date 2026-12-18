@@ -1,0 +1,10 @@
+{# A form whose messages reach the owner. Put it on any page: {% include "app/parts/message_form.html" %} #}
+<form class="card stack" method="post" action="{% url 'app:message' %}">
+  {% csrf_token %}
+  <input type="hidden" name="page" value="{{ request.path }}">
+  <div class="field"><label for="m-name">Your name</label><input id="m-name" name="name" autocomplete="name" maxlength="120" required></div>
+  <div class="field"><label for="m-contact">Email or phone</label><input id="m-contact" name="contact" autocomplete="email" maxlength="200" required></div>
+  <div class="field"><label for="m-body">Message</label><textarea id="m-body" name="body" maxlength="5000" required></textarea></div>
+  <label class="website" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>
+  <div class="field"><button class="btn">Send</button></div>
+</form>

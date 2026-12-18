@@ -1,0 +1,32 @@
+{# The Files page's list: the count, the things by day, and what was removed. The page redraws itself from this after a change. #}
+<div class="tally" id="tally">{% if count %}
+  <div class="count"><b>{{ count }}</b><span class="lbl">made for you</span><span class="strip" aria-hidden="true">{% for t in things|slice:":30" %}<i class="k-{{ t.kind }}" style="height:{{ t.stroke }}%"></i>{% endfor %}</span></div>
+  <p class="sub">{% if files != count %}{{ files }} files · {% endif %}{{ size_words }} on this box · newest {{ newest }}</p>{% endif %}
+</div>
+<div class="find" id="find"><input type="search" id="q" placeholder="Find by name, or by what it says" aria-label="Find a file" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><div class="kinds" id="kinds"></div></div>
+<div id="list" data-count="{{ count }}">{% for d in days %}
+  <section class="day{% if d.later %} later{% endif %}">
+    <h2 class="dayh"><b>{{ d.day }}</b><span>{% if d.day == "Today" or d.day == "Yesterday" %}{{ d.date }}{% else %}{{ d.things|length }} made{% endif %}</span></h2>{% for t in d.things %}
+    <article class="thing{% if t.later %} later{% endif %}" data-key="{{ t.key }}" data-at="{{ t.at }}" data-kinds="{% for f in t.forms %}{{ f.kind }} {% endfor %}" data-search="{{ t.search }}" data-thing="{{ t.json }}">
+      <a class="open" href="{{ t.lead.href }}{% if t.lead.suffix == '.pdf' %}?open=1{% elif t.lead.opens %}?view=1{% endif %}">
+        <span class="cover k-{{ t.kind }}">{% if t.kind == "page" %}<iframe class="mini" sandbox loading="lazy" tabindex="-1" aria-hidden="true" scrolling="no" title="" src="{{ t.lead.href }}?open=1&amp;bare=1"></iframe>{% elif t.kind == "picture" %}<img loading="lazy" alt="" src="{{ t.lead.href }}?open=1&amp;bare=1">{% elif t.cover %}<span class="greek">{{ t.cover }}</span>{% else %}<span class="plate"><b>{{ t.lead.word }}</b>{% if t.pages %}<i>{{ t.pages }} page{{ t.pages|pluralize }}</i>{% endif %}</span>{% endif %}</span>
+        <span class="words">
+          <span class="eye"><em class="newmark">New</em>{{ t.words }} · {{ t.clock }}</span>
+          <span class="title">{{ t.title }}</span>
+          {% if t.peek %}<span class="peek">{{ t.peek }}</span>{% endif %}
+          <span class="from" hidden></span>
+        </span>
+      </a>
+      <button class="more" type="button" aria-label="More about {{ t.title }}"><i></i></button>
+    </article>{% endfor %}
+  </section>{% empty %}
+  <div class="empty"><b>Nothing here yet</b><p>Ask for a report, a packet or a page in any chat. What the agent makes for you is kept here, to read, send on or download.</p></div>{% endfor %}
+  {% if more %}<button class="showall" id="showall" type="button"><b>{{ more }}</b> earlier<span>Show {% if more == 1 %}it{% else %}them{% endif %}</span></button>{% endif %}
+  <div class="nomatch" id="nomatch" hidden><b>Nothing matches</b><p>No file's name or words have that in them.</p></div>
+</div>
+<div id="gone">{% if removed %}
+  <details class="gone">
+    <summary><b>{{ removed|length }}</b> removed<span>each kept {{ keep_days }} days, then deleted</span></summary>{% for r in removed %}
+    <div class="grow"><div><b>{{ r.title }}</b><span>{{ r.names|join:" · " }} · until {{ r.until }}</span></div><button type="button" class="pill" data-restore="{{ r.token }}">Put back</button></div>{% endfor %}
+  </details>{% endif %}
+</div>

@@ -320,4 +320,270 @@ wins.remove(w_n)
 old = c.chat(S, conv=NOTED, before=1)
 check("a restart of the service keeps nothing twice; the words being written now are in the chat's state while it works; earlier messages bring no later notes",
       again == 0 and st_n["note"].startswith("The last words on screen") and st_idle["note"] == "" and old.get("notes") == [], (again, st_n.get("note"), old.get("notes")))
+# --- another sign-in when the one in force runs out or stops working (ADR 0031) -----------------
+asked, restarted, tok = [], [], {"now": "aaaaaaaaaaaa"}
+c.LOGIN_SWITCH = ["switch"]
+c.LOGIN_NOTE = os.path.join(c.LIVE_DIR, "login-now")
+c.OVERRIDE = os.path.join(c.LIVE_DIR, "model-override")
+c.FALLBACK, c.MODEL = "other-model", "own-model"
+answers = {"next own-model": "second", "next other-model": "", "home own-model": ""}
+
+
+def fake_switch(verb, model):
+    asked.append(verb + " " + model)
+    got = answers.get(verb + " " + model, "")
+    if got:
+        tok["now"] = "bbbbbbbbbbbb"
+    return got
+
+
+c._switch = fake_switch
+c._tok_now = lambda: tok["now"]
+c._window_tok = lambda wid: {"@1": "aaaaaaaaaaaa", "@2": "aaaaaaaaaaaa"}.get(wid, "")
+c._window_model = lambda wid: "own-model"
+c._restart_chat = lambda w: restarted.append(w["wid"]) or True
+c._answers = lambda model: asked.append("answers " + model) or False
+c._LG.update(asked=0.0, recheck=0.0)
+c._FB.update(asked=0.0, told=False, recheck=0.0)
+k1, k2 = {}, {}
+did1 = c._fall_back(wins[0], k1, 10000.0)   # the first chat to fail: another sign-in is found and it is started on it
+did2 = c._fall_back(wins[1], k2, 10001.0)   # the next: that sign-in is in force already, so it is only moved
+ok = did1 == "new-login" and did2 == "moved" and asked == ["next own-model"] and restarted == ["@1", "@2"] and k1.get("revive") and k2.get("revive")
+check("out of usage: the same model on another sign-in is tried first, the chat that found it is started on it, and the others are moved to it", ok, (did1, did2, asked, restarted))
+# No other sign-in answers on the console's own model: the other model on this sign-in; and if that
+# does not answer either, the other model on another sign-in. Only then is there nothing left.
+asked.clear(); restarted.clear(); tok["now"] = "aaaaaaaaaaaa"
+answers.update({"next own-model": "", "next other-model": "third"})
+c._LG.update(asked=0.0); c._FB.update(asked=0.0, told=False)
+did3 = c._fall_back(wins[0], {}, 20000.0)
+over = open(c.OVERRIDE).read().strip() if os.path.exists(c.OVERRIDE) else ""
+answers.update({"next other-model": ""}); tok["now"] = "aaaaaaaaaaaa"; os.remove(c.OVERRIDE)
+c._LG.update(asked=0.0); c._FB.update(asked=0.0, told=False)
+asked2 = len(asked)
+did4 = c._fall_back(wins[0], {}, 30000.0)
+did5 = c._fall_back(wins[0], {}, 30005.0)   # asked again five seconds later: nothing is asked of anyone
+ok = did3 == "new-login" and asked[:3] == ["next own-model", "answers other-model", "next other-model"] and over == "other-model" \
+    and did4 == "usage-out" and did5 == "" and len(asked) == asked2 + 3
+check("then the other model on this sign-in, then the other model on another; with nothing left it says so once and does not keep asking", ok, (did3, did4, did5, asked, over))
+# The words are only the fast way. On 2026-12-18 the CLI said "You've reached your Fable limit. /model
+# to switch models." where the day before it said "You're out of usage credits", the console did not
+# know the words, and every chat stopped with nothing moved. Both are known now, and a failure in
+# words nobody has seen is settled by asking: two refusals half a minute apart, and it moves.
+known = [bool(c._USAGE.search(x)) for x in ("You've reached your Fable limit. /model to switch models.", "You're out of usage credits. /model to switch models.",
+                                             "Claude usage limit reached. Your limit will reset at 5pm.", "API Error: 529 overloaded", "The agent wrote about limits in general.")]
+says = {"ready": False}
+probes = []
+c._answers = lambda model: probes.append(model) or says["ready"]
+c._PROBE.update(at=0.0, bad=0)
+kp = {}
+p1 = c._not_answering(kp, 500, 40000.0)       # refused once: not yet
+p2 = c._not_answering(kp, 500, 40010.0)       # ten seconds later: not asked again so soon
+p3 = c._not_answering(kp, 500, 40031.0)       # refused twice running: it is not answering
+says["ready"] = True
+p4 = c._not_answering(kp, 600, 40062.0)       # the next failure is asked about, and is answered: it was passing
+p5 = c._not_answering(kp, 600, 40100.0)       # and that failure is not asked about again
+n_probes = len(probes)
+ok = known == [True, True, True, False, False] and (p1, p2, p3, p4, p5) == (False, False, True, False, False) and n_probes == 3 and probes[0] == "own-model"
+check("today's words for a model's limit are known, and a failure in unknown words is settled by asking the sign-in in force: two refusals and it is not answering, one answer and it was passing", ok, (known, p1, p2, p3, p4, p5, probes))
+c._answers = lambda model: asked.append("answers " + model) or False
+# A sign-in that does not work at all (revoked, expired) is answered the same way before the admin is asked.
+REVOKED = IDLE.replace("● done", "  ⎿  Invalid API key · Please run /login")
+bad_tail = {"open": True, "stopped": False, "failed": True, "at": int(time.time()) - 30, "why": ""}
+keep_reader, keep_pane = c._reader, c._pane
+c._reader = lambda path: {"tail": dict(bad_tail), "out": []}
+c._pane = lambda t, lines=0: REVOKED
+c._read = lambda t, pane: {"activity": "error", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+answers.update({"next own-model": "second"}); asked.clear(); restarted.clear(); tok["now"] = "aaaaaaaaaaaa"
+c._LG.update(asked=0.0)
+ks = {"saw": True}
+did6 = c.keeper_step(S, wins[0], ks)
+answers.update({"next own-model": ""}); tok["now"] = "aaaaaaaaaaaa"; c._LG.update(asked=0.0)
+did7 = c.keeper_step(S, wins[0], {"saw": True})
+c._reader, c._pane = keep_reader, keep_pane
+check("a sign-in that no longer works moves the chats to another; only with none left is the admin told to sign in",
+      did6 == "new-login" and restarted == ["@1"] and did7 == "sign-in", (did6, did7, asked, restarted))
+# What the independent review of 2026-12-18 found, each as it would happen:
+# - a chat whose limit refusal is an hour old, looked at by a service that never saw it work (it was
+#   restarted since: every change of sign-in restarts it), is still the keeper's;
+# - a chat that was writing about "Please run /login" or usage limits, then failed on a 529, is not
+#   taken for a broken sign-in or a used-up account: only the failure's own lines count;
+# - a chat started again since its answer failed is not moved a second time, from its window's own
+#   mark (which a restart of the service does not forget), whatever its screen still shows.
+old_limit = {"open": True, "stopped": False, "failed": True, "at": int(time.time()) - 3600, "why": "You've reached your Fable limit.", "err": "rate_limit"}
+c._reader = lambda path: {"tail": dict(old_limit), "out": []}
+c._pane = lambda t, lines=0: IDLE
+answers.update({"next own-model": "second"}); asked.clear(); restarted.clear(); tok["now"] = "aaaaaaaaaaaa"; c._LG.update(asked=0.0)
+forgot = c.keeper_step(S, wins[0], {})
+TALKED = IDLE.replace("● done", "● The page says: Please run /login when the usage limit reached message shows.\n  ⎿  API Error: 529 overloaded")
+c._reader = lambda path: {"tail": {"open": True, "stopped": False, "failed": True, "at": int(time.time()) - 30, "why": "API Error: 529 overloaded"}, "out": []}
+c._pane = lambda t, lines=0: TALKED
+c._answers = lambda model: True
+c._PROBE.update(asked=0.0, bad=0, ok=True)
+asked.clear(); restarted.clear(); tok["now"] = "aaaaaaaaaaaa"; c._LG.update(asked=0.0)
+talked = c.keeper_step(S, wins[0], {"saw": True}), list(asked)
+c._answers = lambda model: asked.append("answers " + model) or False
+c._reader = lambda path: {"tail": dict(bad_tail), "out": []}
+c._pane = lambda t, lines=0: REVOKED
+keep_born = c._window_born
+c._window_born = lambda wid: time.time() - 5
+asked.clear(); restarted.clear(); c._LG.update(asked=0.0)
+again = c.keeper_step(S, wins[0], {"saw": True}), list(asked), list(restarted)
+c._window_born = keep_born
+check("a refused chat is carried on by a service that never saw it work; a chat's own words about limits are not a limit; a chat already started again is not moved twice",
+      forgot == "new-login" and talked[0] != "sign-in" and not [x for x in talked[1] if x.startswith("next")]
+      and again[0] not in ("sign-in", "new-login", "moved") and again[2] == [], (forgot, talked, again))
+c._reader, c._pane = keep_reader, keep_pane
+# Told once for each change, from the note the switch leaves; and the way back is asked for every half hour.
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "second", "place": 2, "of": 3, "at": 111, "why": "chosen"}, f)
+asked.clear(); answers.update({"home own-model": "first"})
+c._LG.update(recheck=0.0)
+by_hand = (c.login_news(), c.recover_login(now=50000.0), list(asked))   # put in force by hand: neither announced nor undone
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "second", "place": 2, "of": 3, "at": 49000, "why": "fallback"}, f)
+n1, n2 = c.login_news(), c.login_news()
+open(c.OVERRIDE, "w").write("other-model\n")
+too_soon = c.recover_login(now=50000.0)                                  # a thousand seconds after the move: not yet
+c._LG.update(recheck=0.0)
+h1, h2 = c.recover_login(now=51000.0), c.recover_login(now=51600.0)
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "second", "place": 2, "of": 3, "at": 51000, "why": "back"}, f)   # a step back that stopped short of the first
+c._LG.update(recheck=0.0)
+c.login_news()
+short = (c.recover_login(now=52000.0), c.recover_login(now=53000.0), list(asked))
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "first", "place": 1, "of": 3, "at": 222, "why": "back"}, f)
+n3 = c.login_news()
+h3 = c.recover_login(now=90000.0)
+st_l = c.login_now()
+ok = n1 and "another sign-in" in n1[0] and "sign-in 2 of 3 (second)" in n1[1] and n1[2] == "high" and n2 is None \
+    and by_hand == (None, False, []) and too_soon is False \
+    and h1 is True and h2 is False and short == (False, True, ["home own-model"] * 2) and not os.path.exists(c.OVERRIDE) \
+    and n3 and "Back" in n3[0] and h3 is False and st_l["place"] == 1
+check("a move to another sign-in is said once and undone only by the console that made it, not before half an hour: then the ones ahead are asked and the first that answers is put back", ok, (by_hand, too_soon, n1, n2, h1, h2, short, asked, n3, h3))
+# --- before the wall (ADR 0044) ----------------------------------------------------------------
+# On 2026-12-18 Fable ran out with every chat on it, and each one was refused before it was moved.
+# Now the reading held says when Fable is RESERVE from the end of its week: another sign-in with room
+# is put in force; with none, every chat is moved to the stand-in where it stands (a chat at work too,
+# with Claude Code's own /model and its own confirm), and Fable is not asked for again that week.
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+CONFIRM = open(os.path.join(FIX, "claude-2.1.322-model-switch-confirm.txt"), encoding="utf-8").read()
+SET = open(os.path.join(FIX, "claude-2.1.322-model-switch-set.txt"), encoding="utf-8").read()
+cl = CONFIRM.splitlines()
+top = max(i for i, l in enumerate(cl) if "Switch model?" in l) - 1
+WORKING = "\n".join(cl[:top] + cl[next(i for i, l in enumerate(cl) if "No, go back" in l) + 1:])
+c.MODEL, c.FALLBACK, c.RESERVE = "claude-fable-5-2", "claude-opus-5-5", 0.05
+c.USAGE_FILE, c.SPENT_FILE = os.path.join(c.LIVE_DIR, "usage.json"), os.path.join(c.LIVE_DIR, "model-spent.json")
+c.SIGNINS_FILE = os.path.join(c.LIVE_DIR, "usage-signins.json")
+c._SIGNINS["held"] = None
+for p in (c.OVERRIDE, c.SPENT_FILE):
+    if os.path.exists(p):
+        os.remove(p)
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "second", "place": 2, "of": 3, "at": 100, "why": "chosen"}, f)
+T0 = 1797600000.0
+def put_in_box(screen, text):
+    lines = screen.split("\n")
+    i = max(j for j, l in enumerate(lines) if l.strip() == "❯")
+    return "\n".join(lines[:i] + ["❯ " + text] + lines[i + 1:])
+def held(used):
+    c._METER["held"] = {"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")),
+                        "windows": {"fable": {"used": used, "resets": int(T0 + 86400), "at": int(T0)}}}
+screens = {"@1": WORKING, "@2": DIALOG, "@3": IDLE.replace("❯ \n", "❯ half a message of his\n"), "@4": WORKING}
+marks, typed, at4 = {}, [], []
+def pane_of(t, lines=0):
+    return screens[t]
+def tmux_of(*a, **kw):
+    if a[0] == "send-keys" and a[1:3] == ("-t", "@1"):
+        typed.append(a[-1])
+        if a[-1] == "Enter":
+            screens["@1"] = SET if "Switch model?" in screens["@1"] else CONFIRM
+        else:
+            screens["@1"] = put_in_box(screens["@1"], a[-1])
+    if a[0] == "send-keys" and a[1:3] == ("-t", "@4"):
+        at4.append(a[-1])
+        screens["@4"] = DIALOG  # a question came up between the look and the typing
+    if a[0] == "set-option":
+        marks[(a[3], a[4])] = a[-1]
+    return R()
+keep_pane, keep_tmux = c._pane, c._tmux
+c._pane, c._tmux = pane_of, tmux_of
+c._windows = lambda s: [{"wid": "@%d" % i, "conv": "chat-%d" % i, "active": i == 1} for i in (1, 2, 3, 4)]
+c._window_model = lambda wid: marks.get((wid, "@model"), c.MODEL)
+answers.clear(); asked.clear()
+c._answers = lambda model: asked.append("answers " + model) or model == c.FALLBACK
+held(0.90)
+c._AHEAD.update(at=0.0)
+early = (c.ahead_step(T0), os.path.exists(c.OVERRIDE))           # ten percent left: nothing yet
+held(0.96)
+# The sign-in in force was put there by hand (ADR 0031): it stays, and only the model could move. Here
+# the stand-in does not answer either: nothing moves, and nothing is asked again for ten minutes.
+c._answers = lambda model: asked.append("answers " + model) or False
+c._AHEAD.update(at=0.0, failed=0.0)
+stuck = (c.ahead_step(T0 + 5), list(asked))
+c._AHEAD.update(at=0.0)
+stuck2 = (c.ahead_step(T0 + 100), list(asked))
+check("a sign-in put in force by hand is kept, and with nothing to move to the move is asked for again in ten minutes, not every minute",
+      stuck == (None, ["answers claude-opus-5-5"]) and stuck2 == stuck and not os.path.exists(c.OVERRIDE), (stuck, stuck2))
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "second", "place": 2, "of": 3, "at": 100, "why": "fallback"}, f)
+asked.clear()
+c._answers = lambda model: asked.append("answers " + model) or model == c.FALLBACK
+c._AHEAD.update(at=0.0, failed=0.0)
+said = c.ahead_step(T0 + 10)
+for _ in range(100):
+    if not c._AHEAD["busy"]:
+        break
+    time.sleep(0.1)
+over = open(c.OVERRIDE).read().strip() if os.path.exists(c.OVERRIDE) else ""
+spent = c._spent(T0 + 20)
+check("with Fable five percent from the end and no other sign-in that has any, the stand-in is put in force before a refusal and the sign-in is written down as spent",
+      early == (None, False) and said and "before Fable ran out" in said[0] and over == "claude-opus-5-5" and asked[:2] == ["next claude-fable-5-2", "answers claude-opus-5-5"]
+      and spent == {"second": int(T0 + 86400)}, (early, said, over, asked, spent))
+check("a chat at work is moved where it stands: /model typed into its empty box, its own confirm answered, and its window marked; one at a question or with his words in its box is left alone",
+      typed[:3] == ["/model claude-opus-5-5", "Enter", "Enter"] and marks == {("@1", "@model"): "claude-opus-5-5", ("@1", "@inplace"): "1"}, (typed, marks))
+check("a question that comes up between the look and the typing is not given the Enter", at4 == ["/model claude-opus-5-5"], at4)
+# Its helpers and small model are still on Fable: when it is free it is started again, and they follow.
+c._tmux = lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": marks.get((a[3], a[4][2:-1]), "") if a[0] == "display-message" else ""})()
+c._live_activity = lambda wid: {"activity": "idle", "helpers": {"agents": 0, "shells": 0}}
+keep_tail, keep_jobs, keep_wtok = c._open_tail, c._has_jobs, c._window_tok
+c._open_tail, c._has_jobs, c._window_tok = (lambda conv: False), (lambda wid: False), (lambda wid: tok["now"])
+c._TOUCHED.clear(); c._MOVING.clear(); restarted.clear()
+looks = [c.login_step(S, {"wid": w, "conv": "chat-" + w[1], "active": False}) for w in ("@1", "@3", "@1")]
+c._open_tail, c._has_jobs, c._window_tok = keep_tail, keep_jobs, keep_wtok
+check("a chat moved where it stood is started again once it is free, so its helpers follow; one never moved is not",
+      looks == [False, False, True] and restarted == ["@1"], (looks, restarted))
+c._tmux = tmux_of
+# The week is not over: Fable still answers, and asked it would be taken back and left again within the
+# hour. It is not asked until the week starts again; and the sign-in is passed over by every move to Fable.
+asked.clear(); c._FB.update(recheck=0.0)
+os.utime(c.OVERRIDE, (T0 - 4000, T0 - 4000))
+c._answers = lambda model: asked.append("answers " + model) or True
+answers.update({"next claude-fable-5-2": ""})
+kept = (c.recover_step(T0 + 2000), os.path.exists(c.OVERRIDE), list(asked))
+c._FB.update(recheck=0.0); c._METER["held"] = None
+with open(c.USAGE_FILE, "w") as f:
+    json.dump({"tok": "", "windows": {}}, f)
+back = c.recover_step(T0 + 90000)
+check("while that week lasts Fable is not asked for and the stand-in stays; when it starts again Fable is taken back",
+      kept == (None, True, ["next claude-fable-5-2"]) and back and "is back" in back[0] and not os.path.exists(c.OVERRIDE), (kept, back))
+c._pane, c._tmux = keep_pane, keep_tmux
+real = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(real)
+heard = os.path.join(os.environ["HOME"], "switch-heard")
+real.LOGIN_SWITCH = ["sh", "-c", 'echo "$*" >> "$0"; echo found', heard]
+real._spent = lambda now=None: {"second": 1, "first": 2}
+real.MODEL = "own-model"
+got_skip = real._switch("next", "own-model"), real._switch("next", "other-model")
+said_skip = open(heard).read().splitlines()
+check("a move to the console's own model names the spent sign-ins to the switch, and a move to the stand-in does not",
+      got_skip == ("found", "found") and said_skip == ["--skip first,second next own-model", "next other-model"], (got_skip, said_skip))
+real = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(real)
+real.LOGIN_SWITCH = ["printf", "%s\\n", "noise", "second-one"]
+got_name = real._switch("next", "own-model")
+real.LOGIN_SWITCH = ["printf", "%s\\n", "rm -rf /"]
+bad_name = real._switch("next", "own-model")
+check("the switch's answer is a sign-in's name or nothing, and a model's name is only ever a model's name",
+      got_name == "own-model" or got_name == "second-one" and bad_name == "" and real._switch("next", "x; rm") == "", (got_name, bad_name))
 sys.exit(1 if bad else 0)

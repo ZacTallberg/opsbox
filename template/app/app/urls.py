@@ -11,4 +11,6 @@ urlpatterns = [
     path("manifest.webmanifest", views.manifest, name="manifest"),
     path("icon.svg", views.icon, name="icon"),
     path("media/<path:path>", views.media, name="media"),
+    path("message/", views.message, name="message"),
+    path("inbox/", views.inbox, name="inbox"),
 ]

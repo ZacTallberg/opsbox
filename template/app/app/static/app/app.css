@@ -312,3 +312,8 @@ body:has(.tabbar) .page { padding-bottom:96px; }
   .hero { padding:44px 44px 40px; }
   .split { display:grid; grid-template-columns:1.1fr .9fr; gap:28px; align-items:start; }
 }
+
+/* the message form (parts/message_form.html): the field only robots fill, out of sight; a refusal */
+.website { position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden; }
+.err { color:#d23c2f; }
+.lede { font-size:1.12rem; color:var(--ink-2); }

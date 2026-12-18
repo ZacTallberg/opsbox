@@ -38,8 +38,9 @@ Build with sensible answers (below) rather than stopping to ask, and say what yo
 The rule that makes it maintainable: **anything the owner might ask to change is written once.**
 
 - **Real pages, not a saved copy.** One base template holds the header, the menu and the footer;
-  each page is its own template; one stylesheet holds the site's colours and type as variables at
-  the top. Never paste the old host's markup from `page.html`: a site builder's output is thousands
+  each page is its own template; one stylesheet (`app/static/app/site.css`, already there) holds the
+  site's colours and type as variables at the top: set them to the old site's, and link it from
+  `base.html` in place of `app.css`, `app.js` and the fonts, which are the look of a new app, not theirs. Never paste the old host's markup from `page.html`: a site builder's output is thousands
   of generated boxes nobody can edit. Read it for what is on the page; write the page yourself.
 - **Facts in one place.** The name, phone, address, opening hours and social links live in one file
   the templates read, so "we close at five on Saturdays now" is one edit.
@@ -49,9 +50,11 @@ The rule that makes it maintainable: **anything the owner might ask to change is
   site keep working after the move.
 - **Its own files.** Every picture, font and document is served by the app, copied from the
   capture's `assets/`. Nothing may be fetched from the old site: it will be switched off.
-- **Forms work, and say where they go.** Store what is sent in the app's database, with a page only
-  the owner can open that lists it (`operator_required` in the template). Keep a hidden field that
-  catches robots and a limit on sends. Email is not set up unless you set it up: say so.
+- **Forms work, and reach the owner.** The template has this ready: `{% include
+  "app/parts/message_form.html" %}` keeps what is sent, lists it for the owner at `/inbox/`, catches
+  robots with a hidden field, limits sends, and tells the owner's phone through the console. A form
+  with other fields follows the same pattern (`app/views.py`, `message`; `app/owner.py`,
+  `tell_owner`). Email is not set up unless you set it up: say so.
 - **Phones first.** Many old sites are poor on a phone. Match the old site where it was good; where
   the old phone page was broken, make it right and say what you changed.
 - **Titles and descriptions** of each page are carried over: they are what search results show.
@@ -85,7 +88,8 @@ you chose for each form and service, and what only they can do (below). Suggest 
 for them to ask for, so they see how maintaining it works: that is the point of the rebuild.
 
 From then on every change is a sentence in the console. Make it, ship it, look at the live page,
-and run the comparison again when a change could have cost a page.
+and run the comparison again when a change could have cost a page. If a change turns out wrong, the
+owner can put the site back themselves: the console's menu, **Your box**, the app's **Versions**.
 
 ## 5. Moving the domain
 

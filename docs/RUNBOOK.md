@@ -88,8 +88,11 @@ then `tools/ship-console.sh app` or `kit`. Both run the full checks first and pu
 back on failure.
 
 **Taking improvements from upstream:** `opsbox-update --check` says how far behind the repository you
-installed from this box is, and lists the changes. `opsbox-update` merges them into the box's own copy,
-runs every check and ships the app and the kit; each ship puts the previous one back if it fails. In a
+installed from this box is, lists the changes, names the changed files that run as root here, and gives
+the exact version. `opsbox-update --to <that version>` merges it into the box's own copy, runs every
+check and ships the app and the kit; each ship puts the previous one back if it fails, and the merge is
+taken back out with it. Code taken this way runs as root on your box: it comes only over https or ssh,
+and a version that does not continue the last one taken is refused ([SECURITY.md](SECURITY.md)). In a
 chat, "update yourself from upstream" does the same. Changes you or your agent made are kept. Where one
 of them and an upstream change touch the same lines, nothing is merged and the files are named: ask
 the agent to settle them by reading both. The files in `KIT-SOURCE` are made upstream; the checks
