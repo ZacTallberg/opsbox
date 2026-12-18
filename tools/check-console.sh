@@ -110,4 +110,6 @@ echo "==> the app template: it builds, its tests pass, it carries its stamp, and
 bash "$tmp/tools/test_template.sh" "$tmp/template/app" "$tmp/bin/opsbox-try"
 echo "==> what an app leaves for the operator's phone is passed on once, and only what is a note (opsbox-notify)"
 bash "$tmp/tools/test_notify.sh" "$tmp/bin/opsbox-notify"
+echo "==> the watcher: the shipped build is OK, another is wrong, and an app being shipped is left alone (opsbox-canary)"
+bash "$tmp/tools/test_canary.sh" "$tmp/bin/opsbox-canary"
 echo "checks passed for $sha (image $app:$sha is built)"

@@ -7,8 +7,12 @@
 #   opsbox-canary          check everything (quiet)
 #   opsbox-canary status   print the last result for each app
 set -u
-BLESSED=/var/lib/opsbox/blessed
-STATE=/var/lib/opsbox/canary
+BLESSED="${OPSBOX_CANARY_BLESSED:-/var/lib/opsbox/blessed}"
+STATE="${OPSBOX_CANARY_STATE:-/var/lib/opsbox/canary}"
+LOCKS="${SHIP_LOCKS:-/run/lock}"
+# A ship of this app is under way (`ship` holds this lock from before the build until its record is
+# written): the page is between two builds. Looked at without creating or writing the lock file.
+shipping() { [ -e "$LOCKS/ship-$1.lock" ] && ! flock -n "$LOCKS/ship-$1.lock" true 2>/dev/null; }
 if [ "${1:-}" = status ]; then
   for f in "$STATE"/*.last; do [ -f "$f" ] && printf '%s: %s\n' "$(basename "$f" .last)" "$(cut -d' ' -f2- "$f")"; done
   exit 0
@@ -24,7 +28,8 @@ for f in "$BLESSED"/*; do
   app=$(basename "$f")
   read -r sha url < "$f" || continue
   { [ -n "$sha" ] && [ -n "$url" ]; } || continue
-  flag="/var/lib/opsbox/canary/${app:?}.alerted"
+  flag="$STATE/${app:?}.alerted"
+  shipping "$app" && continue
   # Until the tunnel is proven the public address answers nothing, so the page is asked of nginx on
   # this box, the server the tunnel hands requests to. Afterwards it is asked the way a visitor would.
   host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')
@@ -38,6 +43,11 @@ for f in "$BLESSED"/*; do
     echo "$now OK build-$sha $url" > "$STATE/$app.last"
     continue
   fi
+  # A ship that began or ended while the page was being asked: the answer is about a record that has
+  # moved on. The first time this watcher ran in the middle of a ship it called a good app wrong
+  # (docs/ADR/K003); the next look, 15 minutes on, judges it.
+  read -r sha_now _ < "$f" || sha_now=""
+  if shipping "$app" || [ "$sha_now" != "$sha" ]; then continue; fi
   served=$(printf '%s' "$body" | grep -o 'build-[0-9a-f]\{7,\}' | head -1)
   msg="$app: the live page is not the shipped build-$sha (it serves: ${served:-nothing, or it is unreachable}) $url"
   echo "$now FAIL $msg" > "$STATE/$app.last"
