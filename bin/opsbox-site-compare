@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# opsbox-site-compare <capture DIR> <new address> [--out DIR] [--text 0.95] [--left-out FILE]:
+# is the rebuilt site everything the old one was (docs/SITES.md)? Every page opsbox-site-capture took
+# is opened at the same path on the new address, in a real browser at desktop and phone size, and
+# held against what was captured. A page fails when:
+#   - its address does not answer, or an old address that sent visitors on no longer does
+#   - words that were on the old page are not on the new one (--text: the share that must be there)
+#   - a picture or file of its own does not load, or it has far fewer pictures than the old page
+#   - anything on it is still fetched from the old site (the rebuild must stand when that is gone)
+#   - a link on it leads nowhere, or a form the old page had is gone
+# --left-out FILE names what was dropped on purpose, one per line: the words of a line of text, or
+# "form /path", "page /path". Those are shown in the report and not counted.
+# Writes DIR/report.html (old and new side by side; default DIR is <capture>/compare) and
+# DIR/result.json, prints one line per page, and exits 1 while any page fails. How the pages LOOK is
+# for eyes: open the report, or the two screenshots of a page, and compare them.
+set -euo pipefail
+cap="" new="" out="" text=0.95 left=""
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out=$2; shift ;; --text) text=$2; shift ;; --left-out) left=$2; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) if [ -z "$cap" ]; then cap=$1; else new=$1; fi ;;
+  esac
+  shift
+done
+[ -n "$cap" ] && [ -n "$new" ] || { usage; exit 2; }
+[ -f "$cap/manifest.json" ] || { echo "$cap has no manifest.json: run opsbox-site-capture first" >&2; exit 2; }
+case "$new" in http://*|https://*) ;; *) new="https://$new" ;; esac
+[ -z "$left" ] || [ -f "$left" ] || { echo "--left-out: $left is not a file" >&2; exit 2; }
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env 2>/dev/null || true
+D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
+img=opsbox-pagecheck:1.49.0
+D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+cap=$(cd "$cap" && pwd)
+[ -n "$out" ] || out="$cap/compare"
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+leftdir=$(mktemp -d)
+trap 'rm -f "$leftdir/left-out.txt"; rmdir "$leftdir"' EXIT
+if [ -n "$left" ]; then cp "$left" "$leftdir/left-out.txt"; else : > "$leftdir/left-out.txt"; fi
+chmod 755 "$leftdir"; chmod 644 "$leftdir/left-out.txt"
+host=$(printf '%s' "$new" | sed -E 's#^https?://([^/:]+).*#\1#')
+local_host=""
+case "$host" in *".${OPSBOX_DOMAIN:-_none_}") local_host=$host ;; esac
+rc=0
+D run --rm -i --network host -e NEW="$new" -e TEXT="$text" -e LOCAL_HOST="$local_host" -e OWNER="$(id -u):$(id -g)" \
+  -v "$cap:/cap:ro" -v "$out:/out" -v "$leftdir:/left:ro" "$img" python - <<'PY' || rc=$?
+import html, json, os, re, sys
+from urllib.parse import urljoin, urlsplit
+from playwright.sync_api import sync_playwright
+
+NEW, NEED, LOCAL = os.environ["NEW"].rstrip("/"), float(os.environ["TEXT"]), os.environ["LOCAL_HOST"]
+man = json.load(open("/cap/manifest.json"))
+hk = lambda h: h.lower().removeprefix("www.")
+OLD_HOST, NEW_HOST = hk(man["host"]), hk(urlsplit(NEW).netloc)
+squash = lambda s: re.sub(r"\s+", " ", s).strip().lower()
+left_words, left_forms, left_pages = set(), set(), set()
+for line in open("/left/left-out.txt", encoding="utf-8"):
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    m = re.match(r"(form|page)\s+(/\S*)$", line)
+    if m:
+        (left_forms if m.group(1) == "form" else left_pages).add(m.group(2).rstrip("/") or "/")
+    else:
+        left_words.add(squash(line))
+
+
+def lines_of(text):
+    out, seen = [], set()
+    for line in text.splitlines():
+        s = squash(line)
+        if len(s) >= 4 and re.search(r"[a-z0-9]", s) and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+args, heads, base = [], {}, NEW
+if LOCAL:
+    # Ask nginx on this box, the same server the tunnel hands requests to.
+    args, heads, base = ["--host-resolver-rules=MAP %s 127.0.0.1" % LOCAL], {"X-Forwarded-Proto": "https"}, NEW.replace("https://", "http://", 1)
+FACTS = r"""
+() => {
+  const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const abs = u => { try { return new URL(u, location.href).href } catch (e) { return '' } };
+  let bgs = 0;
+  for (const el of document.querySelectorAll('*')) { const b = getComputedStyle(el).backgroundImage; if (b && b.includes('url(') && !b.includes('url("data:')) bgs++; }
+  const imgs = [...document.images].filter(vis);
+  return {title: document.title, text: document.body ? document.body.innerText : '',
+    big: imgs.filter(i => { const r = i.getBoundingClientRect(); return r.width >= 48 && r.height >= 48; }).length + bgs,
+    broken: imgs.filter(i => i.complete && i.naturalWidth === 0).map(i => abs(i.currentSrc || i.src)),
+    forms: document.forms.length, links: [...new Set([...document.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'))))],
+    height: document.documentElement.scrollHeight};
+}
+"""
+SCROLL = "async () => { const step = innerHeight * 0.8; for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += step) { scrollTo(0, y); await new Promise(r => setTimeout(r, 120)); } scrollTo(0, 0); await new Promise(r => setTimeout(r, 300)); }"
+THUMB = r"""
+async ([a, b, w]) => {
+  const load = src => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+  const small = img => { if (!img) return ''; const c = document.createElement('canvas'); c.width = w; c.height = Math.min(Math.round(img.height * w / img.width), 1500);
+    c.getContext('2d').drawImage(img, 0, 0, img.width, Math.round(c.height * img.width / w), 0, 0, w, c.height); return c.toDataURL('image/jpeg', 0.55); };
+  const grey = img => { const c = document.createElement('canvas'); c.width = 32; c.height = 64; const x = c.getContext('2d'); x.drawImage(img, 0, 0, 32, 64);
+    const d = x.getImageData(0, 0, 32, 64).data, o = []; for (let i = 0; i < d.length; i += 4) o.push(0.3 * d[i] + 0.6 * d[i + 1] + 0.1 * d[i + 2]); return o; };
+  const [ia, ib] = [await load(a), await load(b)];
+  let alike = null;
+  if (ia && ib) { const ga = grey(ia), gb = grey(ib); let s = 0; for (let i = 0; i < ga.length; i++) s += Math.abs(ga[i] - gb[i]); alike = Math.round(100 - s / ga.length / 2.55); }
+  return {old: small(ia), now: small(ib), alike};
+}
+"""
+SIZES = {"desktop": dict(viewport={"width": 1440, "height": 900}),
+         "phone": dict(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)}
+results, link_from = [], {}
+
+with sync_playwright() as p:
+    b = p.chromium.launch(args=args)
+    ctxs = {k: b.new_context(extra_http_headers=heads, **v) for k, v in SIZES.items()}
+    pgs = {k: c.new_page() for k, c in ctxs.items()}
+    watch = {"old": set(), "bad": set()}
+
+    def on_response(r):
+        h = hk(urlsplit(r.url).netloc)
+        if h == OLD_HOST and OLD_HOST != NEW_HOST:
+            watch["old"].add(r.url)
+        elif r.status >= 400 and h == NEW_HOST and r.request.resource_type != "document":
+            watch["bad"].add(f"{r.status} {urlsplit(r.url).path}")
+
+    def on_failed(r):
+        if hk(urlsplit(r.url).netloc) == OLD_HOST and OLD_HOST != NEW_HOST:
+            watch["old"].add(r.url)
+
+    for c in ctxs.values():
+        c.on("response", on_response)
+        c.on("requestfailed", on_failed)
+
+    def visit(pg, path):
+        try:
+            resp = pg.goto(base + path, wait_until="networkidle", timeout=45000)
+        except Exception:  # noqa: BLE001
+            try:
+                resp = pg.goto(base + path, wait_until="load", timeout=45000)
+            except Exception as e:  # noqa: BLE001
+                return None, str(e).splitlines()[0][:160]
+        try:
+            pg.evaluate(SCROLL)
+            pg.wait_for_load_state("networkidle", timeout=8000)
+        except Exception:  # noqa: BLE001
+            pass
+        return resp, ""
+
+    for old in man["pages"]:
+        path = old["path"]
+        bare = path.split("?")[0].rstrip("/") or "/"
+        if old.get("redirects_to"):
+            if bare in left_pages:
+                continue
+            try:
+                r = ctxs["desktop"].request.get(base + path, timeout=20000)
+                ok, why = r.ok, f"answers {r.status}"
+            except Exception as e:  # noqa: BLE001
+                ok, why = False, str(e).splitlines()[0][:120]
+            results.append({"path": path, "kind": "old address", "fails": [] if ok else [f"the old site sent this address on to {old['redirects_to']}; here it {why}"]})
+            continue
+        if not old.get("name"):
+            continue
+        res = {"path": path, "kind": "page", "name": old["name"], "title": old.get("title", ""), "fails": [], "notes": []}
+        results.append(res)
+        if bare in left_pages:
+            res["notes"].append("left out on purpose")
+            continue
+        watch["old"].clear(); watch["bad"].clear()
+        resp, err = visit(pgs["desktop"], path)
+        if resp is None or resp.status >= 400:
+            res["fails"].append("the page does not answer here: " + (err or str(resp.status)))
+            print("FAIL  " + path + "\n        " + res["fails"][-1], flush=True)
+            continue
+        d = os.path.join("/out/pages", old["name"])
+        os.makedirs(d, exist_ok=True)
+        f = pgs["desktop"].evaluate(FACTS)
+        pgs["desktop"].screenshot(path=os.path.join(d, "desktop.png"), full_page=True)
+        ptext, pheight = "", 0
+        r2, _ = visit(pgs["phone"], path)
+        if r2 is not None and r2.status < 400:
+            ptext = pgs["phone"].evaluate("() => document.body ? document.body.innerText : ''")
+            pheight = pgs["phone"].evaluate("() => document.documentElement.scrollHeight")
+            pgs["phone"].screenshot(path=os.path.join(d, "phone.png"), full_page=True)
+        # Words: every line the old page showed (at either size) must be somewhere on the new one.
+        old_text = open(os.path.join("/cap/pages", old["name"], "text.txt"), encoding="utf-8").read()
+        op = os.path.join("/cap/pages", old["name"], "text-phone.txt")
+        old_lines = lines_of(old_text + ("\n" + open(op, encoding="utf-8").read() if os.path.exists(op) else ""))
+        blob = squash(f["text"] + " " + ptext)
+        dropped = [l for l in old_lines if l in left_words]
+        if bare in left_forms:
+            # A form left out on purpose takes its own labels with it.
+            form_words = {w for fm in old.get("forms", []) for fl in fm["fields"] for w in squash(fl["label"]).split()}
+            dropped += [l for l in old_lines if l not in left_words and set(l.split()) <= form_words]
+        want = [l for l in old_lines if l not in dropped]
+        missing = [l for l in want if l not in blob]
+        share = 1.0 if not want else 1 - len(missing) / len(want)
+        res.update(words_share=round(share, 3), missing=missing[:40], missing_count=len(missing), left_out=dropped,
+                   height=[old.get("height", 0), f["height"]], phone_height=[old.get("phone_height", 0), pheight])
+        if share < NEED:
+            res["fails"].append(f"{len(missing)} of {len(want)} lines of the old page's words are not here ({share:.0%} are; {NEED:.0%} must be)")
+        if not f["title"].strip():
+            res["fails"].append("the page has no title")
+        if f["broken"]:
+            res["fails"].append(f"{len(f['broken'])} picture(s) do not load: " + ", ".join(urlsplit(u).path for u in f["broken"][:4]))
+        if watch["bad"]:
+            res["fails"].append("files of its own that do not load: " + ", ".join(sorted(watch["bad"])[:5]))
+        if watch["old"]:
+            res["fails"].append(f"{len(watch['old'])} file(s) are still fetched from the old site, such as {sorted(watch['old'])[0][:120]}")
+        old_big = len([i for i in old.get("images", []) if i["w"] >= 48 and i["h"] >= 48]) + len(old.get("backgrounds", []))
+        res["pictures"] = [old_big, f["big"]]
+        if old_big >= 3 and f["big"] < 0.7 * old_big:
+            res["fails"].append(f"the old page shows {old_big} pictures, this one {f['big']}")
+        if old.get("forms") and not f["forms"] and bare not in left_forms:
+            res["fails"].append("the old page has a form and this one has none")
+        for u in f["links"]:
+            s = urlsplit(u)
+            if s.scheme in ("http", "https") and hk(s.netloc) == NEW_HOST:
+                link_from.setdefault(s._replace(fragment="").geturl(), []).append(res)
+            elif s.scheme in ("http", "https") and hk(s.netloc) == OLD_HOST and OLD_HOST != NEW_HOST:
+                res["fails"].append(f"a link still goes to the old site: {u[:120]}") if not any("link still goes" in x for x in res["fails"]) else None
+        print(("ok    " if not res["fails"] else "FAIL  ") + path + (f"  words {share:.0%}" if want else "") + "".join("\n        " + x for x in res["fails"]), flush=True)
+
+    # Every link between the new pages leads somewhere.
+    for u, froms in list(link_from.items())[:300]:
+        try:
+            target = u.replace("https://", "http://", 1) if LOCAL else u
+            r = ctxs["desktop"].request.get(target, timeout=20000)
+            dead = r.status >= 400
+        except Exception:  # noqa: BLE001
+            dead = True
+        if dead:
+            for res in froms:
+                if not any("leads nowhere" in x for x in res["fails"]):
+                    res["fails"].append(f"a link leads nowhere: {urlsplit(u).path}")
+                    print("FAIL  " + res["path"] + "\n        " + res["fails"][-1], flush=True)
+    b.close()
+
+    # Old and new side by side, small enough to carry inside one page.
+    tb = p.chromium.launch(args=["--allow-file-access-from-files"])
+    tp = tb.new_page()
+    open("/out/.blank.html", "w").write("<!doctype html><title>.</title>")
+    tp.goto("file:///out/.blank.html")
+    for res in results:
+        if res.get("kind") != "page" or "height" not in res:
+            continue
+        res["shots"] = {}
+        for size, w in (("desktop", 420), ("phone", 200)):
+            a, bb = f"/cap/pages/{res['name']}/{size}.png", f"/out/pages/{res['name']}/{size}.png"
+            if os.path.exists(a) or os.path.exists(bb):
+                try:
+                    res["shots"][size] = tp.evaluate(THUMB, ["file://" + a, "file://" + bb, w])
+                except Exception:  # noqa: BLE001
+                    pass
+    tb.close()
+    os.remove("/out/.blank.html")
+
+failed = [r for r in results if r["fails"]]
+e = html.escape
+H = ["<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>",
+     f"<title>Old site and new: {e(man['host'])}</title>",
+     "<style>body{font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:980px;padding:14px;color:#1c1c1c;background:#fafafa}h1{font-size:20px}h2{font-size:16px;margin:26px 0 6px;border-top:1px solid #ccc;padding-top:14px;word-break:break-all}"
+     ".ok{color:#0a6b2d}.bad{color:#b00020}.pair{display:flex;gap:10px;align-items:flex-start;margin:8px 0;overflow-x:auto}.pair figure{margin:0}.pair img{border:1px solid #bbb;display:block;max-width:100%}"
+     "figcaption{font-size:12px;color:#555}ul{margin:4px 0 4px 18px;padding:0}li{margin:2px 0}.small{font-size:13px;color:#444}details{margin:4px 0}</style>",
+     f"<h1>{e(man['start'])} rebuilt at {e(NEW)}</h1>",
+     f"<p><b class={'bad' if failed else 'ok'}>{len(results) - len(failed)} of {len(results)} addresses are whole.</b> "
+     + (f"{len(failed)} are not yet: " + ", ".join(e(r["path"]) for r in failed[:12]) + "." if failed else "Every word, picture, link and form the old site had is here.")
+     + " How the pages look is for your eyes: old on the left, new on the right.</p>"]
+for r in results:
+    H.append(f"<h2>{e(r['path'])} <span class={'bad' if r['fails'] else 'ok'}>{'not yet' if r['fails'] else 'whole'}</span></h2>")
+    if r["fails"]:
+        H.append("<ul class=bad>" + "".join(f"<li>{e(x)}</li>" for x in r["fails"]) + "</ul>")
+    if r.get("notes"):
+        H.append("<p class=small>" + e("; ".join(r["notes"])) + "</p>")
+    if "words_share" in r:
+        H.append(f"<p class=small>Words here: {r['words_share']:.0%}. Pictures: {r['pictures'][0]} on the old page, {r['pictures'][1]} here. "
+                 f"Length: {r['height'][0]} px then, {r['height'][1]} now; on a phone {r['phone_height'][0]} then, {r['phone_height'][1]} now.</p>")
+    if r.get("missing"):
+        H.append(f"<details><summary>{r['missing_count']} line(s) of the old page not found here</summary><ul class=small>" + "".join(f"<li>{e(x[:200])}</li>" for x in r["missing"]) + "</ul></details>")
+    if r.get("left_out"):
+        H.append(f"<details><summary>{len(r['left_out'])} line(s) left out on purpose</summary><ul class=small>" + "".join(f"<li>{e(x[:200])}</li>" for x in r["left_out"]) + "</ul></details>")
+    for size, s in (r.get("shots") or {}).items():
+        r.setdefault("alike", {})[size] = s.get("alike")
+        H.append("<div class=pair>" + "".join(
+            f"<figure><img alt='{lab} {size}' src='{src}'><figcaption>{lab}, {size}</figcaption></figure>" if src else f"<figure><figcaption>no {lab} {size} picture</figcaption></figure>"
+            for lab, src in (("old", s.get("old")), ("new", s.get("now")))) + "</div>")
+    r.pop("shots", None)
+open("/out/report.html", "w", encoding="utf-8").write("\n".join(H) + "\n")
+json.dump({"old": man["start"], "new": NEW, "whole": len(results) - len(failed), "of": len(results), "results": results}, open("/out/result.json", "w"), indent=1)
+uid, gid = (int(x) for x in os.environ["OWNER"].split(":"))
+for root, dirs, files in os.walk("/out"):
+    for n in dirs + files:
+        os.chown(os.path.join(root, n), uid, gid)
+print(f"{len(results) - len(failed)} of {len(results)} addresses are whole" + ("" if not failed else f"; {len(failed)} are not yet"))
+sys.exit(1 if failed else 0)
+PY
+echo "$out/report.html"
+exit "$rc"

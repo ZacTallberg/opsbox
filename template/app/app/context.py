@@ -14,3 +14,17 @@ def _sha():
 
 def build_sha(request):
     return {"build_sha": _sha()}
+
+
+class NoIndexMiddleware:
+    """With NOINDEX=1 every answer tells search engines to leave it out (settings.NOINDEX)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from django.conf import settings
+        response = self.get_response(request)
+        if settings.NOINDEX:
+            response["X-Robots-Tag"] = "noindex, nofollow"
+        return response

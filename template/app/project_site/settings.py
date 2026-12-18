@@ -24,6 +24,9 @@ APP_HOST = os.environ.get("APP_HOST", "__APP__.__DOMAIN__")
 ALLOWED_HOSTS = [APP_HOST, "localhost", "127.0.0.1", "testserver"]
 ALLOWED_HOSTS += [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()]
 CSRF_TRUSTED_ORIGINS = [f"https://{APP_HOST}"]
+# A copy of a site that still lives somewhere else must not be found by search engines beside it:
+# `dokku config:set <app> NOINDEX=1` until the real address moves here (docs/SITES.md in the kit).
+NOINDEX = os.environ.get("NOINDEX", "0") == "1"
 
 if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
@@ -49,6 +52,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "app.context.NoIndexMiddleware",
 ]
 
 ROOT_URLCONF = "project_site.urls"

@@ -102,5 +102,9 @@ if [ "${SKIP_BROWSER:-0}" = 1 ]; then
 else
   echo "==> console page in a browser at phone size"
   CONSOLE_CHECK_SIGNIN=1 CONSOLE_MENU_ROWS=files,secondstep,signout "$repo/tools/check_console_page.sh" "$app:$sha"
+  echo "==> an existing site is taken down, and a rebuild is held against it (docs/SITES.md)"
+  bash "$tmp/tools/test_site_tools.sh" "$tmp/bin/opsbox-site-capture" "$tmp/bin/opsbox-site-compare"
 fi
+echo "==> the app template: it builds, carries its stamp, and keeps search engines out when told to"
+bash "$tmp/tools/test_template.sh" "$tmp/template/app"
 echo "checks passed for $sha (image $app:$sha is built)"

@@ -26,6 +26,11 @@ def home(request):
     return render(request, "app/home.html", {"sso_on": bool(settings.SSO_KEY)})
 
 
+def robots(request):
+    """Search engines are told to stay out while NOINDEX=1, and are welcome otherwise."""
+    return HttpResponse("User-agent: *\n" + ("Disallow: /\n" if settings.NOINDEX else "Allow: /\n"), content_type="text/plain")
+
+
 def health(request):
     return JsonResponse({"status": "ok", "app": settings.APP_NAME, "build": "build-" + _sha()})
 

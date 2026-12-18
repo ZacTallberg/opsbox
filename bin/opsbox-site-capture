@@ -1,0 +1,342 @@
+#!/usr/bin/env bash
+# opsbox-site-capture <address> [--out DIR] [--max N]: take down everything a visitor can see of an
+# existing site, so it can be rebuilt here (docs/SITES.md). For a site you own or have been asked to
+# rebuild. A real browser opens every page it can find from the front page and the sitemap, at
+# desktop and phone size, and writes into DIR (default ~/work/.captures/<host>):
+#   REPORT.md       what was found, in words: pages, forms, other people's services, fonts, what to decide
+#   manifest.json   every page (title, text, headings, links, pictures, forms, embeds) and every file
+#   pages/<name>/   page.html (as drawn), text.txt, desktop.png, phone.png
+#   assets/         the pictures, fonts, styles, video and documents the pages use
+# Nothing is changed on the old site: it is read the way a visitor's browser reads it.
+set -euo pipefail
+url="" out="" max=60
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out=$2; shift ;; --max) max=$2; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+[ -n "$url" ] || { usage; exit 2; }
+case "$url" in http://*|https://*) ;; *) url="https://$url" ;; esac
+printf '%s' "$max" | grep -Eq '^[0-9]+$' || { echo "--max takes a number of pages" >&2; exit 2; }
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env 2>/dev/null || true
+D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
+img=opsbox-pagecheck:1.49.0
+D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+host=$(printf '%s' "$url" | sed -E 's#^https?://([^/]+).*#\1#; s#^www\.##; s#[^A-Za-z0-9.-]+#-#g')
+[ -n "$out" ] || out="${OPSBOX_WORK:-$HOME/work}/.captures/$host"
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+D run --rm -i --network host -e URL="$url" -e MAX="$max" -e OWNER="$(id -u):$(id -g)" -v "$out:/out" "$img" python - <<'PY'
+import hashlib, json, os, re, sys, time
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from playwright.sync_api import sync_playwright
+
+START, OUT, MAX = os.environ["URL"], "/out", int(os.environ["MAX"])
+ONE_FILE, ALL_FILES = 40 * 2**20, 1500 * 2**20          # the most one file, and all of them, may weigh
+hk = lambda h: h.lower().split("@")[-1].removeprefix("www.")
+HOME = hk(urlsplit(START).netloc)
+# Addresses that are a visitor doing something, not a page to rebuild; and files, which are fetched as files.
+SKIP = re.compile(r"(log-?out|sign-?out|log-?in|sign-?in|wp-admin|wp-login|wp-json|/cart\b|/checkout|/account|add-to-cart|/feed/?$)", re.I)
+FILE = re.compile(r"\.(pdf|zip|docx?|xlsx?|pptx?|ics|vcf|epub|jpe?g|png|gif|webp|svg|avif|mp4|mov|webm|mp3|m4a|wav|xml|json|css|js)$", re.I)
+KEEP = re.compile(r"\.(pdf|zip|docx?|xlsx?|pptx?|ics|vcf|epub)$", re.I)
+DROP_Q = re.compile(r"^(utm_|fbclid$|gclid$|mc_|ref$|share$)", re.I)
+THEIRS = [("booking", r"calendly|acuityscheduling|squareup|square\.site|setmore|simplybook|bookings\.wix|fresha|vagaro|mindbody"),
+          ("shop or payment", r"shopify|stripe|paypal|ecwid|snipcart|gumroad|bigcartel|woocommerce"),
+          ("video", r"youtube|youtu\.be|vimeo|wistia"), ("map", r"google\.[a-z.]+/maps|maps\.google|mapbox|openstreetmap"),
+          ("mailing list", r"mailchimp|list-manage|convertkit|substack|klaviyo|constantcontact|mailerlite"),
+          ("social feed", r"instagram|facebook|twitter|x\.com|tiktok|elfsight|juicer"),
+          ("form service", r"typeform|jotform|formspree|google\.com/forms|wufoo|hsforms"),
+          ("chat", r"intercom|tawk|crisp\.chat|drift|zendesk"),
+          ("statistics", r"google-analytics|googletagmanager|gtag|plausible|hotjar|clarity\.ms|segment|matomo|fbevents")]
+
+
+def norm(u, base=None):
+    """A page address on this site, without the parts that do not change the page; else None."""
+    try:
+        s = urlsplit(urljoin(base, u) if base else u)
+    except ValueError:
+        return None
+    if s.scheme not in ("http", "https") or hk(s.netloc) != HOME:
+        return None
+    q = urlencode([(k, v) for k, v in parse_qsl(s.query, keep_blank_values=True) if not DROP_Q.match(k)])
+    return urlunsplit((s.scheme, s.netloc, s.path or "/", q, ""))
+
+
+def key(u):
+    s = urlsplit(u)
+    return (s.path.rstrip("/") or "/") + ("?" + s.query if s.query else "")
+
+
+def name_for(k, taken):
+    n = re.sub(r"[^A-Za-z0-9_.-]+", "-", k.strip("/").replace("/", "__"))[:70].strip("-") or "home"
+    if n in taken:
+        n = n[:60] + "-" + hashlib.sha1(k.encode()).hexdigest()[:6]
+    taken.add(n)
+    return n
+
+
+def asset_path(u):
+    s = urlsplit(u)
+    p = re.sub(r"[^A-Za-z0-9_./-]+", "-", s.path.lstrip("/")) or "index"
+    if p.endswith("/"):
+        p += "index"
+    parts = [x[:80] for x in p.split("/") if x not in ("", ".", "..")]
+    if s.query:
+        stem, dot, ext = parts[-1].rpartition(".")
+        h = hashlib.sha1(s.query.encode()).hexdigest()[:8]
+        parts[-1] = f"{stem}-{h}.{ext}" if dot else f"{parts[-1]}-{h}"
+    return os.path.join("assets", re.sub(r"[^A-Za-z0-9.-]+", "-", s.netloc), *parts)
+
+
+FACTS = r"""
+() => {
+  const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const abs = u => { try { return new URL(u, location.href).href } catch (e) { return '' } };
+  const st = el => { const s = getComputedStyle(el); return {font: s.fontFamily, size: s.fontSize, weight: s.fontWeight, color: s.color, background: s.backgroundColor}; };
+  const meta = n => (document.querySelector(`meta[name="${n}"], meta[property="${n}"]`) || {}).content || '';
+  const bgs = new Set();
+  for (const el of document.querySelectorAll('*')) {
+    const b = getComputedStyle(el).backgroundImage;
+    if (b && b.includes('url(')) for (const m of b.matchAll(/url\(["']?([^"')]+)["']?\)/g)) if (!m[1].startsWith('data:')) bgs.add(abs(m[1]));
+  }
+  return {
+    title: document.title, description: meta('description'), og_image: meta('og:image'), generator: meta('generator'),
+    lang: document.documentElement.lang || '', canonical: (document.querySelector('link[rel=canonical]') || {}).href || '',
+    icon: (document.querySelector('link[rel~=icon]') || {}).href || '',
+    text: document.body ? document.body.innerText : '',
+    headings: [...document.querySelectorAll('h1,h2,h3')].filter(vis).map(h => ({tag: h.tagName.toLowerCase(), text: h.innerText.trim().slice(0, 200), ...st(h)})),
+    images: [...document.images].filter(vis).map(i => { const r = i.getBoundingClientRect(); return {src: abs(i.currentSrc || i.src), alt: i.alt || '', w: Math.round(r.width), h: Math.round(r.height), loaded: i.naturalWidth > 0}; }),
+    backgrounds: [...bgs],
+    media: [...document.querySelectorAll('video, audio')].map(v => ({tag: v.tagName.toLowerCase(), src: abs(v.currentSrc || v.src || (v.querySelector('source') || {}).src || ''), poster: v.poster ? abs(v.poster) : ''})),
+    forms: [...document.forms].map(f => ({action: abs(f.getAttribute('action') || ''), method: (f.getAttribute('method') || 'get').toLowerCase(),
+      fields: [...f.elements].filter(e => e.type !== 'hidden' && (e.name || e.type === 'submit' || e.tagName === 'BUTTON')).map(e => ({name: e.name || '', type: e.type || e.tagName.toLowerCase(), required: !!e.required,
+        label: ((e.labels && e.labels[0] ? e.labels[0].innerText : '') || e.placeholder || e.getAttribute('aria-label') || e.innerText || e.value || '').trim().slice(0, 80)}))})),
+    links: [...document.querySelectorAll('a[href]')].map(a => ({href: abs(a.getAttribute('href')), text: (a.innerText || a.getAttribute('aria-label') || '').trim().slice(0, 80)})).filter(l => l.href),
+    frames: [...document.querySelectorAll('iframe[src]')].map(f => abs(f.src)).filter(Boolean),
+    scripts: [...document.scripts].map(s => s.src).filter(Boolean),
+    body: document.body ? st(document.body) : {},
+    fonts: [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')))],
+    height: document.documentElement.scrollHeight,
+  };
+}
+"""
+SCROLL = "async () => { const step = innerHeight * 0.8; for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += step) { scrollTo(0, y); await new Promise(r => setTimeout(r, 120)); } scrollTo(0, 0); await new Promise(r => setTimeout(r, 300)); }"
+
+assets, weight, skipped = {}, [0], []
+
+
+def keep(u, body, ctype):
+    if u in assets or u.startswith("data:") or not body:
+        return
+    if len(body) > ONE_FILE or weight[0] + len(body) > ALL_FILES:
+        skipped.append({"url": u, "bytes": len(body), "why": "too large to take"})
+        return
+    rel = asset_path(u)
+    full = os.path.join(OUT, rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as f:
+        f.write(body)
+    weight[0] += len(body)
+    assets[u] = {"file": rel, "type": (ctype or "").split(";")[0], "bytes": len(body)}
+
+
+def on_response(r):
+    try:
+        if r.status == 200 and r.request.resource_type in ("image", "font", "stylesheet"):
+            keep(r.url, r.body(), r.headers.get("content-type", ""))
+    except Exception:  # noqa: BLE001  a response that went away with its page
+        pass
+
+
+def open_page(pg, u):
+    try:
+        resp = pg.goto(u, wait_until="networkidle", timeout=45000)
+    except Exception:  # noqa: BLE001  a page that never goes quiet (a chat widget, a video) is still a page
+        try:
+            resp = pg.goto(u, wait_until="load", timeout=45000)
+        except Exception as e:  # noqa: BLE001
+            return None, str(e).splitlines()[0][:200]
+    try:
+        pg.evaluate(SCROLL)
+        pg.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:  # noqa: BLE001
+        pass
+    return resp, ""
+
+
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    desk = b.new_context(viewport={"width": 1440, "height": 900})
+    phone = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
+                          user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+    desk.on("response", on_response)
+    phone.on("response", on_response)
+    dp, pp = desk.new_page(), phone.new_page()
+
+    queue, seen, pages, taken, files_wanted = [START], set(), [], set(), {}
+    # The sitemap names pages nothing links to.
+    for sm in ("/sitemap.xml", "/sitemap_index.xml"):
+        try:
+            r = desk.request.get(urljoin(START, sm), timeout=15000)
+            locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", r.text())[:400] if r.ok else []
+            for loc in list(locs):
+                # A sitemap of sitemaps: one level down.
+                if loc.endswith(".xml") and hk(urlsplit(loc).netloc) == HOME:
+                    r2 = desk.request.get(loc, timeout=15000)
+                    locs += re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", r2.text())[:400] if r2.ok else []
+            queue += [norm(loc) for loc in locs if not loc.endswith(".xml") and norm(loc)]
+        except Exception:  # noqa: BLE001
+            pass
+
+    while queue and len(pages) < MAX:
+        u = queue.pop(0)
+        k = key(u)
+        if k in seen or SKIP.search(u) or FILE.search(urlsplit(u).path):
+            continue
+        seen.add(k)
+        resp, err = open_page(dp, u)
+        if resp is None:
+            pages.append({"url": u, "path": k, "error": err})
+            continue
+        final = norm(dp.url) or dp.url
+        if hk(urlsplit(dp.url).netloc) != HOME:
+            pages.append({"url": u, "path": k, "leaves_to": dp.url})
+            continue
+        if key(final) != k:
+            # An old address that sends visitors on: the rebuild must send them on too.
+            pages.append({"url": u, "path": k, "redirects_to": key(final)})
+            if key(final) in seen:
+                continue
+            seen.add(key(final))
+            u, k = final, key(final)
+        ctype = (resp.headers.get("content-type", "") if resp else "")
+        if resp.status >= 400 or "html" not in ctype:
+            pages.append({"url": u, "path": k, "status": resp.status, "type": ctype.split(";")[0]})
+            continue
+        name = name_for(k, taken)
+        d = os.path.join(OUT, "pages", name)
+        os.makedirs(d, exist_ok=True)
+        facts = dp.evaluate(FACTS)
+        open(os.path.join(d, "page.html"), "w", encoding="utf-8").write(dp.content())
+        open(os.path.join(d, "text.txt"), "w", encoding="utf-8").write(facts["text"])
+        dp.screenshot(path=os.path.join(d, "desktop.png"), full_page=True)
+        phone_text, phone_height = "", 0
+        r2, _ = open_page(pp, u)
+        if r2 is not None:
+            try:
+                phone_text = pp.evaluate("() => document.body ? document.body.innerText : ''")
+                phone_height = pp.evaluate("() => document.documentElement.scrollHeight")
+                pp.screenshot(path=os.path.join(d, "phone.png"), full_page=True)
+                open(os.path.join(d, "text-phone.txt"), "w", encoding="utf-8").write(phone_text)
+            except Exception:  # noqa: BLE001
+                pass
+        for l in facts["links"]:
+            n = norm(l["href"])
+            if n and KEEP.search(urlsplit(n).path):
+                files_wanted[n] = l["text"]
+            elif l["href"].startswith("http") and KEEP.search(urlsplit(l["href"]).path):
+                files_wanted[l["href"]] = l["text"]
+            elif n and key(n) not in seen:
+                queue.append(n)
+        for m in facts["media"]:
+            if m["src"].startswith("http"):
+                files_wanted[m["src"]] = m["tag"]
+        text = facts.pop("text")
+        pages.append({"url": u, "path": k, "name": name, "status": resp.status, "words": len(text.split()),
+                      "phone_height": phone_height, "phone_differs": bool({l.strip() for l in phone_text.splitlines() if len(l.strip()) > 3} - {l.strip() for l in text.splitlines()}), **facts})
+        print(f"  {len([x for x in pages if x.get('name')]):3d}  {k}  ({len(text.split())} words, {len(facts['images'])} pictures, {len(facts['forms'])} forms)", flush=True)
+        time.sleep(0.3)
+
+    # Documents and recordings the pages hand out: taken as files, up to the limits.
+    for fu, why in files_wanted.items():
+        if fu in assets:
+            continue
+        try:
+            h = desk.request.head(fu, timeout=20000)
+            size = int(h.headers.get("content-length", "0") or 0)
+            if size > ONE_FILE or weight[0] + size > ALL_FILES:
+                skipped.append({"url": fu, "bytes": size, "why": "too large to take: fetch it by hand"})
+                continue
+            r = desk.request.get(fu, timeout=120000)
+            if r.ok:
+                keep(fu, r.body(), r.headers.get("content-type", ""))
+        except Exception as e:  # noqa: BLE001
+            skipped.append({"url": fu, "bytes": 0, "why": str(e).splitlines()[0][:120]})
+    b.close()
+
+real = [x for x in pages if x.get("name")]
+if not real:
+    print("no page could be read at " + START + ": " + json.dumps(pages[:3]), file=sys.stderr)
+    sys.exit(1)
+
+# Whose services the old site leans on: a rebuild keeps, replaces or drops each one on purpose.
+theirs = {}
+for pg_ in real:
+    for u in pg_["frames"] + pg_["scripts"] + [f["action"] for f in pg_["forms"] if f["action"]]:
+        h = urlsplit(u).netloc.lower()
+        if not h or hk(h) == HOME:
+            continue
+        kind = next((n for n, pat in THEIRS if re.search(pat, u, re.I)), None)
+        if kind is None and u in pg_["scripts"]:
+            continue  # a library from a CDN is not a service the visitor uses
+        theirs.setdefault(kind or "embedded page", {}).setdefault(h, set()).add(pg_["path"])
+gen = " ".join(sorted({x.get("generator", "") for x in real if x.get("generator")}))
+hosts = " ".join(sorted({urlsplit(u).netloc for u in assets}))
+built_with = gen or next((n for n, pat in (("Wix", "wixstatic|parastorage"), ("Squarespace", "squarespace"), ("Shopify", "cdn.shopify"),
+                                           ("WordPress", "wp-content"), ("Webflow", "webflow"), ("Weebly", "weebly"), ("GoDaddy", "wsimg")) if re.search(pat, hosts, re.I)), "")
+manifest = {"start": START, "host": HOME, "taken_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "built_with": built_with,
+            "pages": pages, "assets": assets, "not_taken": skipped,
+            "services": {k: {h: sorted(v) for h, v in d.items()} for k, d in theirs.items()}}
+json.dump(manifest, open(os.path.join(OUT, "manifest.json"), "w"), indent=1)
+
+L = [f"# What is at {START}", "",
+     f"Taken {manifest['taken_at']}. {len(real)} pages, {len(assets)} files ({weight[0] // 2**20} MB)."
+     + (f" The site looks to be made with {built_with}." if built_with else ""), "",
+     "## Pages", ""]
+for x in real:
+    L.append(f"- `{x['path']}` \"{x['title'][:70]}\": {x['words']} words, {len(x['images'])} pictures"
+             + (f", {len(x['forms'])} form(s)" if x["forms"] else "") + (", the phone shows words the desktop does not" if x["phone_differs"] else "")
+             + f" (pages/{x['name']}/)")
+moved = [x for x in pages if x.get("redirects_to")]
+if moved:
+    L += ["", "## Old addresses that send visitors on (keep them working)", ""] + [f"- `{x['path']}` goes to `{x['redirects_to']}`" for x in moved]
+bad = [x for x in pages if not x.get("name") and not x.get("redirects_to")]
+if bad:
+    L += ["", "## Addresses that did not give a page", ""] + [f"- `{x['path']}`: {x.get('error') or x.get('leaves_to') or x.get('status')}" for x in bad]
+forms = [(x["path"], f) for x in real for f in x["forms"]]
+if forms:
+    L += ["", "## Forms (each needs somewhere to send what people type)", ""]
+    seen_f = set()
+    for path, f in forms:
+        sig = json.dumps(f, sort_keys=True)
+        if sig in seen_f:
+            continue
+        seen_f.add(sig)
+        L.append(f"- on `{path}`: " + ", ".join((fl["label"] or fl["name"] or fl["type"]) + (" (required)" if fl["required"] else "") for fl in f["fields"])
+                 + (f"; it sends to {urlsplit(f['action']).netloc}" if f["action"] and hk(urlsplit(f["action"]).netloc) != HOME else ""))
+if theirs:
+    L += ["", "## Other people's services the site leans on (keep, replace or drop each one on purpose)", ""]
+    for kind, d in sorted(theirs.items()):
+        for h, where in sorted(d.items()):
+            L.append(f"- {kind}: {h} (on {', '.join(sorted(where)[:5])}{' and more' if len(where) > 5 else ''})")
+fonts = sorted({f for x in real for f in x["fonts"]})
+if fonts:
+    L += ["", "## Typefaces the pages load", "", ", ".join(fonts) + ".",
+          "A typeface the old host licensed is not yours to carry over: check each one's licence, or choose an open one that looks alike."]
+if skipped:
+    L += ["", "## Files not taken", ""] + [f"- {s['url']} ({s['bytes'] // 2**20} MB): {s['why']}" for s in skipped[:40]]
+if len(real) >= MAX:
+    L += ["", f"Stopped at {MAX} pages; there may be more. Run again with --max."]
+open(os.path.join(OUT, "REPORT.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+uid, gid = (int(x) for x in os.environ["OWNER"].split(":"))
+for root, dirs, files in os.walk(OUT):
+    for n in dirs + files:
+        os.chown(os.path.join(root, n), uid, gid)
+print(f"{len(real)} pages and {len(assets)} files ({weight[0] // 2**20} MB)")
+PY
+echo "$out/REPORT.md"

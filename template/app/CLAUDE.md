@@ -17,3 +17,4 @@ __ABOUT__
   `<meta name="build" content="build-<sha>">` from `app/build_sha.txt`. Keep both when you change the
   base template or the Dockerfile.
 - Keep pages short and plain on a phone first (390x844); check with `opsbox-shot`.
+- `NOINDEX=1` in the app's settings keeps search engines out (every answer and `/robots.txt` say so).

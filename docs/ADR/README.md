@@ -32,3 +32,6 @@ what it costs, what was turned down. Code comments cite these by number.
 
 The numbers are the upstream console's, so a comment in a file made there finds its decision here.
 0020 is about that box's own disk and is not carried.
+
+Decisions of this kit's own carry a K:
+- [K001](K001-an-existing-site-is-rebuilt-and-proven-page-by-page.md) An existing site is rebuilt here, and proven page by page

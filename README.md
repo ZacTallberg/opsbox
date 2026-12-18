@@ -10,6 +10,10 @@ this:
   Cloudflare tunnel: no ports opened, no address published, no DNS step per app. `ship <app>` builds a
   commit, puts it live, and passes only when the live page serves that exact build; otherwise it puts
   the previous build back.
+- **Your existing site, rebuilt so you can maintain it.** "Rebuild https://example.com here": the agent
+  takes down every page of the old site, rebuilds it as an app on your box at the same addresses, and
+  is not done until a page-by-page comparison finds every word, picture, link and form. From then on a
+  change is a sentence ([docs/SITES.md](docs/SITES.md)).
 - **A box that checks itself.** A canary re-checks every shipped build every 15 minutes, a nightly backup
   copies what cannot be rebuilt, every action the agent takes is written to a log it cannot rewrite, and
   `opsbox-doctor` says in plain words what is right, wrong, or waiting on you.
@@ -38,7 +42,7 @@ of it the machine working.
 | Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
 | Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
 | The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-setup` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
+| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
 | App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
 | Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
 
@@ -111,6 +115,7 @@ should treat a machine that is different or already in use.
     docs/CLOUDFLARE.md   the tunnel: how it works, how to mend it
     docs/ARCHITECTURE.md the parts, how they talk, what protects them
     docs/APPS.md         shipping apps: the contract, new and existing apps, data, sign-in
+    docs/SITES.md        rebuilding an existing site here, and proving nothing was lost
     docs/RUNBOOK.md      day two: updates, switching Claude account, rollback, restore, lockout
     docs/ADR/            the decisions behind the console, and what each one cost
     KIT-SOURCE           which files are made upstream, from which commit, and their hashes

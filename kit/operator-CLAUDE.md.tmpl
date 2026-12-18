@@ -26,7 +26,8 @@ through to done, live and checked, without handing choices back.
   checkout) provisions it, then ships · `opsbox-mirror <name>` makes a repository · `opsbox-shot <url>`
   takes a real-browser screenshot you can look at (it saves under `~/work/.shots/`: keep files you mean
   to open with the file tools inside `~/work`, where no permission is needed) · `opsbox-doctor` checks every part of this installation
-  · `opsbox-update` takes improvements from upstream · `opsbox-backup` and `opsbox-canary` run from cron.
+  · `opsbox-update` takes improvements from upstream · `opsbox-backup` and `opsbox-canary` run from cron
+  · `opsbox-site-capture <address>` and `opsbox-site-compare` rebuild an existing site (below).
 - **Files to and from the operator.** What they attach lands in
   `/var/lib/dokku/data/storage/@@OPS_APP@@/media/uploads/` (the message names the file). What you want to
   hand them goes in `/var/lib/dokku/data/storage/@@OPS_APP@@/media/outbox/`; they open or download it from
@@ -50,6 +51,17 @@ that skips the turn-taking and the way back.
 
 A new app: `opsbox-app-new <slug>`, then `opsbox-app-deploy` in its checkout, which creates the dokku app,
 its host name, storage and secrets (and `--postgres` / `--redis` when asked) before it ships.
+
+**"Rebuild my site here"** (an existing site, on Wix, Squarespace, WordPress or anywhere): follow
+`~/work/opsbox/docs/SITES.md`, in this order. `opsbox-site-capture <address>` takes down every page a
+visitor can see, with its words, pictures, forms and a picture of the page at both sizes; read its
+`REPORT.md` and look at the pictures. Build it as an app whose pages you wrote (one base template, facts
+such as the phone number and hours in one place, every file its own, the same addresses), never as the
+old host's markup pasted in: the owner will maintain it by asking you for changes. Ship it with
+`NOINDEX=1`, then `opsbox-site-compare <capture> <new address>` until it exits 0: it fails while words,
+pictures, links, forms or addresses of the old site are missing, or anything is still fetched from the
+old site. Look at old and new side by side yourself, leave its `report.html` in the outbox, and say what
+you left out, what you chose, and what only the owner can do. The domain moves only when they say so.
 
 A real app has real data: back up before any data change (`sudo opsbox-backup`, or a copy of the app's
 storage directory) and never expose it.
