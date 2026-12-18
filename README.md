@@ -38,7 +38,7 @@ of it the machine working.
 | Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
 | Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
 | The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
+| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-setup` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
 | App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
 | Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
 

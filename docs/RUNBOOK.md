@@ -21,7 +21,7 @@ You need a shell on the box (SSH).
 - **A bad kit install:** `ls -dt /opt/opsbox-kit-*` lists installed kits, newest first;
   `sudo bash /opt/opsbox-kit-<earlier sha>/kit/bringup.sh` installs one again. (`ship-console.sh kit`
   does this by itself when an install fails.)
-- **Forgot the password:** `sudo install/40-console.sh password`.
+- **Forgot the password:** `sudo opsbox-setup console password`.
 - **Lost the phone and the recovery codes:** `sudo dokku run ops python manage.py secondstep off`.
 - **"Too many tries":** wait 30 minutes, or `sudo rm -rf /var/lib/dokku/data/storage/ops/throttle`.
 - **A chat is stuck:** in the console's menu turn on **Terminal view** to see and type into the real
@@ -32,13 +32,16 @@ You need a shell on the box (SSH).
 The same as linking one ([HUMAN-STEPS.md](HUMAN-STEPS.md) step 3): `claude setup-token` signed in as
 the other account, then
 
-    sudo ~/opsbox/install/30-agent.sh token        # paste the new token (hidden)
-    sudo ~/opsbox/install/30-agent.sh verify       # one real request: does this account answer
+    sudo opsbox-setup agent token        # paste the new token (hidden)
+    sudo opsbox-setup agent verify       # one real request: does this account answer
 
 That is the whole job ([ADR 0024](ADR/0024-what-the-second-review-found.md)): new chats use the new
 account at once, an idle chat is started again on it within a minute (its conversation resumes), and a
 chat at work moves when it finishes. No conversation is ended and nothing is restarted by hand. The
-previous token is kept: `sudo install/30-agent.sh previous` goes back.
+previous token is kept: `sudo opsbox-setup agent previous` goes back.
+
+(`opsbox-setup` runs the setup scripts as they stand on the box today. The folder you first installed
+from is not touched by an update, so use the command rather than that folder after the first day.)
 
 The agent in the console can run the first half for you: ask it to "switch Claude account". It starts
 `claude setup-token` in a scratch terminal, gives you the link, you authorize and paste back the code
@@ -54,7 +57,7 @@ Edit `/etc/opsbox/opsbox.env` (`OPSBOX_MODEL`, `OPSBOX_EFFORT`, `OPSBOX_PIN_MODE
 then install the kit again: `~/work/opsbox/tools/ship-console.sh kit` as the agent, or
 `sudo bash /opt/opsbox-kit-<current sha>/kit/bringup.sh`. These settings are part of the unit that
 holds the conversations, so **this restarts it**: chats that were at work come back by themselves and
-carry on, others resume when opened. `install/30-agent.sh verify` first, so you know the model answers.
+carry on, others resume when opened. `sudo opsbox-setup agent verify` first, so you know the model answers.
 
 ## Updating Claude Code
 
@@ -95,7 +98,7 @@ refuse an edited one until its line is taken out of `KIT-SOURCE` (it is then you
 ## Backups and restoring
 
 `OPSBOX_BACKUP_DEST` in `/etc/opsbox/opsbox.env` names a folder on another disk or a mounted share;
-`sudo install/50-extras.sh` schedules it nightly at 03:40; `sudo opsbox-backup` runs it now. Each run is
+`sudo opsbox-setup extras` schedules it nightly at 03:40; `sudo opsbox-backup` runs it now. Each run is
 a dated folder (unchanged files are hard links to the run before):
 
     storage/               every app's /var/lib/dokku/data/storage/<app> (database files excluded here)
@@ -125,7 +128,7 @@ console, put an [ntfy](https://ntfy.sh) topic in `/etc/opsbox/ntfy.env`:
     NTFY_TOPIC=<a long random topic name>
     NTFY_TOKEN=<optional access token>
 
-then `sudo install/50-extras.sh`. Subscribe to the topic in the ntfy app. A topic name is the only secret
+then `sudo opsbox-setup extras`. Subscribe to the topic in the ntfy app. A topic name is the only secret
 on the public ntfy.sh, so make it long, or run your own.
 
 ## More agents, confined to one site each

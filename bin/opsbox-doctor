@@ -69,7 +69,7 @@ if grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat' /etc/opsbox/claude.env; then
     info "not asked of Claude (run with --live for one real request)"
   fi
 else
-  wait_ "no subscription token yet: a person runs \`claude setup-token\`, then sudo install/30-agent.sh token (docs/HUMAN-STEPS.md step 3)"
+  wait_ "no subscription token yet: a person runs \`claude setup-token\`, then sudo opsbox-setup agent token (docs/HUMAN-STEPS.md step 3)"
 fi
 
 sec "console services"
@@ -106,7 +106,7 @@ if dokku apps:exists "$APP" >/dev/null 2>&1; then
     pw=$(sqlite3 "file:$db?mode=ro" "select password from auth_user where username='$OPERATOR'" 2>/dev/null)
     case "$pw" in
       "") fail "there is no operator account '$OPERATOR' in the console's database (OPERATOR_USERNAME changed after the first start?)" ;;
-      '!'*) wait_ "the operator has no console password yet: sudo install/40-console.sh password (docs/HUMAN-STEPS.md step 4)" ;;
+      '!'*) wait_ "the operator has no console password yet: sudo opsbox-setup console password (docs/HUMAN-STEPS.md step 4)" ;;
       *) ok "the operator '$OPERATOR' has a password"
          if [ "$(sqlite3 "file:$db?mode=ro" "select count(*) from studio_secondstep where confirmed=1" 2>/dev/null)" = 1 ]; then ok "the sign-in has its second step (an authenticator code)"
          else wait_ "the sign-in is a password alone: set up the second step at https://$HOST/studio/console/second-step/ (docs/HUMAN-STEPS.md step 5)"; fi ;;
@@ -159,7 +159,7 @@ if [ -n "${OPSBOX_BACKUP_DEST:-}" ]; then
   elif [ -n "$(find "$newest" -maxdepth 0 -mtime -2 2>/dev/null)" ]; then ok "newest backup: $newest"
   else fail "the newest backup is more than two days old: $newest (tail /var/log/opsbox-backup.log)"; fi
 else
-  wait_ "no backups: app data exists only on this box (set OPSBOX_BACKUP_DEST in $CONF, then install/50-extras.sh)"
+  wait_ "no backups: app data exists only on this box (set OPSBOX_BACKUP_DEST in $CONF, then sudo opsbox-setup extras)"
 fi
 [ -s /etc/opsbox/ntfy.env ] && ok "notifications configured" || info "notifications off (optional)"
 

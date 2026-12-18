@@ -108,7 +108,7 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   stopped." (`~/claude-control/live/keeper.log` says "restarted"). If that was you, check what was half
   done before repeating it.
 - **A new Claude account** (docs/ADR/0024): the sign-in is the one file `/etc/opsbox/claude.env`,
-  replaced with `sudo ~/work/opsbox/install/30-agent.sh token` (the token on stdin from a scratch tmux, never printed). That is the whole job: new chats use
+  replaced with `sudo opsbox-setup agent token` (the token on its stdin from a scratch tmux, never printed). That is the whole job: new chats use
   it at once, idle chats within a minute, a chat at work when it finishes. Do not restart windows or
   services for it.
 - **The tmux backbone holds every live conversation, including this one** (`opsbox-tmux`; stopping it runs

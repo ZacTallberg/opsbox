@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# opsbox-setup <step> [...]: run one of this kit's setup steps as it stands on this box today.
+#   sudo opsbox-setup agent token | previous | verify | move-chats     the Claude subscription
+#   sudo opsbox-setup console password                                 the console password
+#   sudo opsbox-setup tunnel ...                                       the Cloudflare tunnel
+#   sudo opsbox-setup extras                                           canary, backup, notifications
+# The folder the box was first installed from is not touched by an update, so its scripts grow old.
+# Every kit install leaves the current ones in /usr/local/share/opsbox/install, and this runs those.
+set -euo pipefail
+here=/usr/local/share/opsbox/install
+case "${1:-}" in
+  tunnel) s=20-tunnel.sh ;;
+  agent) s=30-agent.sh ;;
+  console) s=40-console.sh
+    [ "${2:-}" = password ] || { echo "only 'console password' runs from here: installing the console needs the whole repository (install/40-console.sh in a checkout)" >&2; exit 2; } ;;
+  extras) s=50-extras.sh ;;
+  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+step="$1"; shift
+[ -f "$here/$s" ] || { echo "$here/$s is not on this box yet: ship the kit once (tools/ship-console.sh kit), or run install/$s from a checkout" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$step" "$@"
+exec bash "$here/$s" "$@"

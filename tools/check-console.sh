@@ -55,6 +55,7 @@ grep -q "for f in .*login-apply.sh.*; do install" "$b" && grep -q 'opsbox-login.
 grep -q 'CONSOLE_SIGNOUT_MARK=' "$b" || { echo "FAIL: signing out every device would leave open terminals and notifications behind"; exit 1; }
 if sed -n '/^common="/,/^RestartSec=[0-9]*"$/p' "$b" | grep -n 'SIGNOUT_MARK\|ASK_WAIT\|NTFY'; then echo "FAIL: a setting of the two services was put in the text the backbone's unit shares: installing it would end every conversation"; exit 1; fi
 grep -q 'Upholds=opsbox-termd.service opsbox-api.service' "$b" || { echo "FAIL: one failed run of the firewall unit at boot would leave the console down"; exit 1; }
+grep -q 'git archive HEAD kit bin template install' "$tmp/tools/ship-console.sh" && grep -q 'cp -r ../install /usr/local/share/opsbox/install' "$b" || { echo "FAIL: an update would leave the box with the setup scripts it was first installed with (opsbox-setup)"; exit 1; }
 grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }
 echo "==> the screen fixtures were captured from the Claude Code this kit pins (docs/ADR/0006)"
 pin=$(grep '^OPSBOX_CLAUDE_VERSION=' "$tmp/install/opsbox.env.example" | cut -d= -f2)

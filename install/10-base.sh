@@ -126,6 +126,11 @@ for f in "$OPSBOX_REPO"/bin/opsbox-*; do install -o root -g root -m 755 "$f" "/u
 install -d -o root -g root -m 755 /usr/local/share/opsbox
 rm -rf /usr/local/share/opsbox/template
 cp -r "$OPSBOX_REPO/template" /usr/local/share/opsbox/template
+# The setup steps a person runs again later (a new token, the password, backups): `opsbox-setup`
+# runs this copy, which every kit install renews, so they do not grow old with this checkout.
+rm -rf /usr/local/share/opsbox/install
+cp -r "$OPSBOX_REPO/install" /usr/local/share/opsbox/install
+chown -R root:root /usr/local/share/opsbox/install
 git -C "$OPSBOX_REPO" rev-parse --short=7 HEAD > /usr/local/share/opsbox/VERSION 2>/dev/null || echo unknown > /usr/local/share/opsbox/VERSION
 install -d -o root -g root -m 755 /var/lib/opsbox /var/lib/opsbox/blessed /var/lib/opsbox/canary
 note "$(ls /usr/local/bin/opsbox-* | xargs -n1 basename | tr '\n' ' ')"

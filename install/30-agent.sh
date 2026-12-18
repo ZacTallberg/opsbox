@@ -39,7 +39,7 @@ hand_over() {
   sudo -u "$AGENT" tmux -L ops source-file "$f"; rm -f "${f:?}"
   systemctl restart opsbox-api.service
   note "new chats use this token from now on. Chats already open keep the one they started with:"
-  note "sudo install/30-agent.sh move-chats restarts the idle ones (their conversations are resumed)."
+  note "sudo opsbox-setup agent move-chats restarts the idle ones (their conversations are resumed)."
 }
 
 case "$cmd" in

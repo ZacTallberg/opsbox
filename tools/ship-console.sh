@@ -38,7 +38,7 @@ dir=/opt/opsbox-kit-$sha
 prev=$(cat "/home/${OPSBOX_AGENT_USER:-opsagent}/claude-control/kit.dir" 2>/dev/null || true); prev=${prev%/kit}
 { [ -n "$prev" ] && [ "$prev" != "$dir" ] && [ -f "$prev/kit/bringup.sh" ]; } || prev=$(ls -1dt /opt/opsbox-kit-* 2>/dev/null | grep -vx "$dir" | head -1 || true)
 sudo rm -rf "${dir:?}" && sudo mkdir -p "$dir"
-git archive HEAD kit bin template | sudo tar -x -C "$dir"
+git archive HEAD kit bin template install | sudo tar -x -C "$dir"
 echo "$sha" | sudo tee "$dir/VERSION" >/dev/null
 unit=opsbox-kit-$sha-$(date +%s)
 # A bring-up runs as its own unit, never inside this chat: if it restarts the backbone, the chat that
