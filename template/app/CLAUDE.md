@@ -33,7 +33,7 @@ __ABOUT__
   out, in the browser, on the live address. `opsbox-shot <address>` is one picture with no script.
 - Keep pages short and plain on a phone first (390x844); `opsbox-try` reports a page that scrolls sideways.
 - **On a schedule:** a management command plus `app.json` at the top of the repository,
-  `{"cron": [{"id": "nightly", "command": "python manage.py <command>", "schedule": "0 3 * * *"}]}`.
+  `{"cron": [{"command": "python manage.py <command>", "schedule": "0 3 * * *"}]}`.
   Dokku runs it in a container of the live image with the same data; `sudo dokku cron:list __APP__`
   shows it and `sudo dokku cron:run __APP__ <the ID it lists>` runs it now. Run it once that way and
   say so, and say when you could not wait to see the schedule itself fire.

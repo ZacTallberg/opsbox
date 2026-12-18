@@ -47,22 +47,27 @@ name=$(basename "$script" .py)
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 t=$(mktemp -d)
 trap 'find "$t" -depth -delete 2>/dev/null || true' EXIT
+for a in "${owners[@]:-}"; do
+  [ -z "$a" ] || printf '%s' "$a" | grep -Eq '^[a-z][a-z0-9-]{0,40}$' || { echo "opsbox-try: --owner takes an app's name, not '$a'" >&2; exit 2; }
+done
 # The apps this script arrives at as the operator: named with --owner, or written in it as owner="app".
-while read -r a; do [ -n "$a" ] && owners+=("$a"); done < <(grep -oE "owner *= *[\"'][a-z][a-z0-9-]*[\"']" "$script" | sed -E "s/.*[\"']([a-z0-9-]+)[\"']/\1/" | sort -u)
+# A name only found in the script may be something else (a variable, a selector), so it is not insisted on.
+found=()
+while read -r a; do [ -n "$a" ] && found+=("$a"); done < <(grep -oE "(^|[^A-Za-z0-9_-])owner *= *[\"'][a-z][a-z0-9-]{0,40}[\"']" "$script" | sed -E "s/.*[\"']([a-z0-9-]+)[\"']/\1/" | sort -u)
 umask 077
 {
   echo "BOX_DOMAIN=$domain"
   echo "BOX_OPERATOR=${OPSBOX_TRY_OPERATOR:-${OPSBOX_OPERATOR:-operator}}"
   echo "BOX_LOCAL=${locals[*]:-}"
   echo "BOX_OWNER=$(id -u):$(id -g)"
-  for a in $(printf '%s\n' "${owners[@]:-}" | sort -u); do
+  for a in $(printf '%s\n' "${owners[@]:-}" "${found[@]:-}" | sort -u); do
     [ -n "$a" ] || continue
     # A test hands the key in itself (OPSBOX_TRY_KEY_<APP>); on a box it is the one the console and the app share.
     v="OPSBOX_TRY_KEY_$(printf '%s' "$a" | tr 'a-z-' 'A-Z_')"
     key="${!v:-}"
     [ -n "$key" ] || key=$(DOKKU config:get "$a" SSO_KEY 2>/dev/null || true)
     if [ "${#key}" -ge 32 ]; then echo "BOX_KEY_$(printf '%s' "$a" | tr 'a-z-' 'A-Z_')=$key"
-    else echo "opsbox-try: $a has no sign-in from the console yet: run  opsbox-sso $a  first" >&2; exit 1; fi
+    elif printf '%s\n' "${owners[@]:-}" | grep -qx "$a"; then echo "opsbox-try: $a has no sign-in from the console yet: run  opsbox-sso $a  first" >&2; exit 1; fi
   done
 } > "$t/env"
 unset key
@@ -100,10 +105,14 @@ def make_pass(app, key, user=None, salt="opsbox.sso"):
     return value + ":" + _b64(hmac.new(k, value.encode(), hashlib.sha256).digest())
 
 
-def _https_front():
-    """https on this machine for the box's names: a pipe to nginx, which is all the tunnel is."""
+def _front():
+    """This machine for the box's names: https is unwrapped and piped to nginx, which is all the tunnel
+    is; plain http is piped as it comes. Returns the port and the mark of the certificate's key, the
+    only certificate the browser is told to excuse."""
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + DOMAIN, "-days", "2",
                     "-keyout", "/tmp/box-k.pem", "-out", "/tmp/box-c.pem"], check=True, capture_output=True)
+    pub = subprocess.run("openssl x509 -in /tmp/box-c.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64",
+                         shell=True, check=True, capture_output=True, text=True).stdout.strip()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain("/tmp/box-c.pem", "/tmp/box-k.pem")
     srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.1", 0)); srv.listen(128)
 
@@ -124,9 +133,13 @@ def _https_front():
 
     def one(raw):
         try:
-            c = ctx.wrap_socket(raw, server_side=True)
-            up = socket.create_connection(("127.0.0.1", int(os.environ.get("BOX_NGINX_PORT", "80"))))
-        except OSError:
+            raw.settimeout(20)
+            first = raw.recv(1, socket.MSG_PEEK)
+            c = ctx.wrap_socket(raw, server_side=True) if first == b"\x16" else raw  # 0x16 opens a TLS hello
+            c.settimeout(None)
+            up = socket.create_connection(("127.0.0.1", int(os.environ.get("BOX_NGINX_PORT", "80"))), timeout=20)
+            up.settimeout(None)
+        except (OSError, ValueError):
             raw.close(); return
         threading.Thread(target=pipe, args=(c, up), daemon=True).start()
         pipe(up, c)
@@ -136,7 +149,7 @@ def _https_front():
             raw, _ = srv.accept()
             threading.Thread(target=one, args=(raw,), daemon=True).start()
     threading.Thread(target=serve, daemon=True).start()
-    return srv.getsockname()[1]
+    return srv.getsockname()[1], pub
 
 
 class Box:
@@ -144,10 +157,12 @@ class Box:
         self.failed, self.look, self.pictures, self._n = [], [], [], 0
 
     def __enter__(self):
-        port = _https_front()
+        port, pub = _front()
         names = ["*." + DOMAIN, DOMAIN] + os.environ.get("BOX_LOCAL", "").split()
         self._pw = sync_playwright().start()
-        self.browser = self._pw.chromium.launch(args=["--host-resolver-rules=" + ", ".join("MAP %s 127.0.0.1:%d" % (n, port) for n in names)])
+        # Only the front's own certificate is excused: a bad certificate anywhere else is still an error.
+        self.browser = self._pw.chromium.launch(args=["--host-resolver-rules=" + ", ".join("MAP %s 127.0.0.1:%d" % (n, port) for n in names),
+                                                      "--ignore-certificate-errors-spki-list=" + pub])
         return self
 
     def _is_ours(self, url):
@@ -157,8 +172,10 @@ class Box:
     def _person(self, size, owner, dark, timezone, **kw):
         w, h, scale, touch = SIZES[size]
         ctx = self.browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, is_mobile=touch, has_touch=touch,
-                                       ignore_https_errors=True, extra_http_headers={"X-Forwarded-Proto": "https"},
                                        color_scheme="dark" if dark else "light", **({"timezone_id": timezone} if timezone else {}), **kw)
+        # nginx is told the request came by https, as the tunnel tells it: for the box's own names only.
+        ctx.route(lambda url: url.startswith("https://") and self._is_ours(url),
+                  lambda route: route.continue_(headers={**route.request.headers, "x-forwarded-proto": "https"}))
         page = ctx.new_page(); page._box_size = size
         who = "%s%s" % (size, " (operator at %s)" % owner if owner else "")
         page.on("pageerror", lambda e: self.failed.append("%s: script error on %s: %s" % (who, page.url, str(e)[:300])))
@@ -215,12 +232,6 @@ class Box:
             self.browser.close(); self._pw.stop()
         except Exception:  # noqa: BLE001
             pass
-        uid, gid = (os.environ.get("BOX_OWNER") or "0:0").split(":")
-        for f in os.listdir(OUT):
-            try:
-                os.chown(OUT + f, int(uid), int(gid))
-            except OSError:
-                pass
         if self.pictures:
             print("pictures: " + " ".join(self.pictures))
         for line in dict.fromkeys(self.look):
@@ -235,7 +246,9 @@ status=0
 D run --rm --network host --env-file "$t/env" -e PYTHONPATH=/box -e PYTHONDONTWRITEBYTECODE=1 \
   ${OPSBOX_TRY_NGINX_PORT:+-e BOX_NGINX_PORT="$OPSBOX_TRY_NGINX_PORT"} \
   -v "$t/box.py:/box/box.py:ro" -v "$(dirname "$script"):/script:ro" -v "$out:/out" -w /script \
-  "$img" timeout "${OPSBOX_TRY_TIMEOUT:-600}" python "/script/$(basename "$script")" || status=$?
+  -e BOX_SCRIPT="/script/$(basename "$script")" -e BOX_TIMEOUT="${OPSBOX_TRY_TIMEOUT:-600}" \
+  "$img" sh -c 'timeout "$BOX_TIMEOUT" python "$BOX_SCRIPT"; s=$?; chown -R "$BOX_OWNER" /out; exit $s' || status=$?
 echo "opsbox-try: pictures and files are in $out"
+[ "$status" != 124 ] || echo "opsbox-try: the trial was stopped after ${OPSBOX_TRY_TIMEOUT:-600} seconds" >&2
 [ "$status" = 0 ] || echo "opsbox-try: the trial did not pass (exit $status)" >&2
 exit "$status"

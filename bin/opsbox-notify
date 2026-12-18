@@ -31,7 +31,7 @@ import json, os, stat, sys, time, urllib.request
 
 OPERATOR, CONSOLE, STORAGE = os.environ["NOTIFY_OPERATOR"], os.environ["NOTIFY_CONSOLE"], os.environ["NOTIFY_STORAGE"]
 STATE, NTFY, SUBS = os.environ["NOTIFY_STATE"], os.environ["NOTIFY_NTFY"], os.environ["NOTIFY_SUBS"]
-PER_HOUR, KEEP, PER_RUN, MAX_BYTES = 6, 24 * 3600, 40, 4096
+PER_HOUR, KEEP, PER_RUN, MAX_BYTES, MAX_WAITING, MAX_LISTED = 6, 24 * 3600, 40, 4096, 200, 2000
 
 
 def clean(text, limit):
@@ -70,7 +70,7 @@ def send(title, message, urgent=False, tag=""):
     body = json.dumps({"title": title, "message": message, "priority": "high" if urgent else "default", "tags": tag}).encode()
     try:
         req = urllib.request.Request(CONSOLE + "/notify", data=body, headers={"Content-Type": "application/json", "X-Console-User": OPERATOR})
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=45) as r:  # it answers after trying every device
             ok = bool(json.load(r).get("ok"))
     except Exception as e:  # noqa: BLE001
         print("opsbox-notify: the console did not take it (%s)" % e, file=sys.stderr)
@@ -87,31 +87,57 @@ def send(title, message, urgent=False, tag=""):
     return ok
 
 
-def waiting(app):
-    """The notes an app has left, oldest first: plain small files only, whatever the app put there."""
-    d = os.path.join(STORAGE, app, "tell-owner")
+def spool(app):
+    """The folder an app leaves its notes in, opened once and held: everything after this goes by
+    this handle, so a folder swapped for a link to somewhere else mid-sweep leads nowhere. None when
+    there is no such folder, or it is not a real one."""
     try:
-        if not stat.S_ISDIR(os.lstat(d).st_mode):
-            return []
-        out = []
-        for e in os.scandir(d):
-            if e.name.endswith(".json") and e.is_file(follow_symlinks=False):
-                out.append((e.stat(follow_symlinks=False).st_mtime, e.path))
-        return sorted(out)
+        return os.open(os.path.join(STORAGE, app, "tell-owner"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        return []
+        return None
 
 
-def read_note(path):
+def waiting(fd):
+    """The notes in a held folder, oldest first: plain files only, and no more than MAX_LISTED looked at."""
+    out = []
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                return None
+        with os.scandir(fd) as it:
+            for n, e in enumerate(it):
+                if n >= MAX_LISTED:
+                    break
+                try:
+                    if e.name.endswith(".json") and not e.name.startswith(".") and e.is_file(follow_symlinks=False):
+                        out.append((e.stat(follow_symlinks=False).st_mtime, e.name))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return sorted(out)
+
+
+def read_note(fd, name):
+    """One note, or None. The name is looked at before it is opened (a link, a pipe or a device that
+    took a note's place is never opened), and only its first MAX_BYTES are read."""
+    look = -1
+    try:
+        look = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+        if not stat.S_ISREG(os.fstat(look).st_mode):
+            return None
+        with open("/proc/self/fd/%d" % look, "rb") as f:
             d = json.loads(f.read(MAX_BYTES + 1)[:MAX_BYTES].decode("utf-8", "replace"))
         return d if isinstance(d, dict) and clean(d.get("title"), 80) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
+    finally:
+        if look >= 0:
+            os.close(look)
+
+
+def drop(fd, name):
+    try:
+        os.unlink(name, dir_fd=fd)
+    except OSError:
+        pass
 
 
 def apps():
@@ -121,49 +147,85 @@ def apps():
         return []
 
 
-def sweep():
-    os.makedirs(STATE, mode=0o700, exist_ok=True)
-    now = time.time(); can_hear = heard()
-    for app in apps():
-        notes = waiting(app)
-        if not notes:
-            continue
-        sf = os.path.join(STATE, app + ".json")
-        try:
-            sent = [t for t in json.load(open(sf)) if now - t < 3600]
-        except (OSError, ValueError):
-            sent = []
-        for mtime, path in notes[:PER_RUN]:
+def sweep_app(app, fd, now, can_hear):
+    notes = waiting(fd)
+    if not notes:
+        return
+    sf = os.path.join(STATE, app + ".json")
+    try:
+        sent = [t for t in json.load(open(sf)) if isinstance(t, (int, float)) and now - t < 3600]
+    except (OSError, ValueError):
+        sent = []
+    try:
+        for mtime, name in notes[:PER_RUN]:
             if now - mtime > KEEP:
-                os.unlink(path); print("%s: dropped a note more than a day old" % app); continue
-            note = read_note(path)
+                drop(fd, name); print("%s: dropped a note more than a day old" % app); continue
+            note = read_note(fd, name)
             if note is None:
-                os.unlink(path); print("%s: dropped a file that is not a note" % app); continue
+                drop(fd, name); print("%s: dropped a file that is not a note" % app); continue
             if not can_hear or len(sent) >= PER_HOUR:
                 continue  # it waits: nobody would hear it yet, or the app has said enough this hour
+            # Counted before it is sent, so an app cannot win more than its six by making a send or
+            # the sweep fail half way. Taken away only once a road took it: a console that is down
+            # loses nothing, and the worst a slow one can do is say a note again within the six.
+            sent.append(now)
             if send("%s: %s" % (app, clean(note.get("title"), 80)), clean(note.get("message"), 300), bool(note.get("urgent")), app):
-                os.unlink(path); sent.append(now); print("%s: said \"%s\"" % (app, clean(note.get("title"), 80)))
-        for mtime, path in notes[200:]:  # an app writing without end: the first 200 wait their turn, the rest is noise
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+                drop(fd, name); print("%s: said \"%s\"" % (app, clean(note.get("title"), 80)))
+            else:
+                print("%s: could not say \"%s\"; it and the rest wait for the next sweep" % (app, clean(note.get("title"), 80)))
+                break
+        for mtime, name in notes[MAX_WAITING:]:  # an app writing without end: the first wait their turn, the rest is noise
+            drop(fd, name)
+    finally:
         tmp = sf + ".tmp"
         with open(tmp, "w") as f:
             json.dump(sent, f)
         os.replace(tmp, sf)
 
 
+def sweep():
+    import fcntl
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    lock = open(os.path.join(STATE, ".lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return  # the sweep before this one is still at it
+    now = time.time(); can_hear = heard()
+    for app in apps():
+        fd = spool(app)
+        if fd is None:
+            continue
+        try:
+            sweep_app(app, fd, now, can_hear)
+        except Exception as e:  # noqa: BLE001  (one app's trouble is not the next app's)
+            print("%s: the sweep could not finish (%s: %s)" % (app, type(e).__name__, e))
+        finally:
+            os.close(fd)
+
+
+def count_waiting(app):
+    fd = spool(app)
+    if fd is None:
+        return 0
+    try:
+        return len(waiting(fd))
+    finally:
+        os.close(fd)
+
+
 def status():
     n, c = devices(), ntfy()
     print("the operator's devices with \"Notify me\" on: %s" % ("cannot be read from this account" if n is None else n))
     print("ntfy channel: %s" % ("set" if c else "not set (optional: docs/RUNBOOK.md, Notifications)"))
-    if not n and not c:
+    if n is None and not c:
+        print("ask again as the agent account or with sudo to know whether anybody would hear")
+    elif not n and not c:
         print("nobody would hear a notification now: the operator turns on \"Notify me\" in the console's menu, on the phone that should get them")
     for app in apps():
-        w = waiting(app)
+        w = count_waiting(app)
         if w:
-            print("%s has %d waiting" % (app, len(w)))
+            print("%s has %d waiting" % (app, w))
     return 0 if (n or c) else 1
 
 

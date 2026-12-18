@@ -71,6 +71,9 @@ TEMPLATES = [{
 # SQLite takes one writer at a time. IMMEDIATE makes a second writer wait its turn (up to `timeout`
 # seconds); the default refuses it at once with "database is locked", which the first app made here
 # for two people met as soon as both tapped at the same moment (docs/ADR/K003 in the kit).
+# synchronous=NORMAL writes to the disk at checkpoints, not at every save: the database cannot be
+# damaged by a power cut, but the last few saves before one may be gone. Take it out for an app
+# where that matters more than the disk's wear.
 DATABASES = {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": str(DATA_DIR / "db.sqlite3"),
                 "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE",

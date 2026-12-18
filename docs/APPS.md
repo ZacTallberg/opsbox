@@ -119,7 +119,7 @@ will, in a real browser, on the app's own address:
 An app that does something every hour or every night carries the schedule in its repository: a
 command the app can run, and `app.json` at the top.
 
-    {"cron": [{"id": "hourly-check", "command": "python manage.py check_price", "schedule": "0 * * * *"}]}
+    {"cron": [{"command": "python manage.py check_price", "schedule": "0 * * * *"}]}
 
 Dokku reads it at each ship and runs the command in a fresh container of the live image, with the
 app's settings and its `/app/data`. `sudo dokku cron:list <app>` shows what is scheduled, under an ID

@@ -96,6 +96,7 @@ if [ -d ../bin ]; then
     printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
       '* * * * * root /usr/local/bin/opsbox-notify --sweep >> /var/log/opsbox-notify.log 2>&1' > /etc/cron.d/opsbox-notify
     chmod 644 /etc/cron.d/opsbox-notify
+    printf '%s\n' '/var/log/opsbox-notify.log {' '  size 1M' '  rotate 3' '  missingok' '  notifempty' '  compress' '}' > /etc/logrotate.d/opsbox-notify
   fi
   # The setup steps a person runs again later (opsbox-setup): renewed with every kit.
   if [ -d ../install ]; then rm -rf /usr/local/share/opsbox/install; cp -r ../install /usr/local/share/opsbox/install; chown -R root:root /usr/local/share/opsbox/install; fi
