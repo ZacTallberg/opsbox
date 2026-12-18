@@ -83,6 +83,12 @@ check "each chat gets its own copy of a repository" '[ -d "$a/app" ] && [ -d "$b
 oa=$(CONSOLE_CHAT=aaaaaaaa-1111 cw --land demo 2>&1); ob=$(CONSOLE_CHAT=bbbbbbbb-2222 cw --land demo 2>&1)
 check "both chats land their work on main, the second on top of the first" \
   'git -C "$T/demo.git" cat-file -e main:a.txt && git -C "$T/demo.git" cat-file -e main:b.txt && grep -q landed <<<"$oa$ob"' "$oa / $ob"
+sb=$(git -C "$b" rev-parse --short=7 HEAD); shared=$(git -C "$T/work/demo" rev-parse --short=7 HEAD)
+out=$(cd "$b" && HOME="$T" ship demo 2>&1)
+check "ship with no folder, run inside a chat's own copy, ships that copy and not the shared checkout behind it" \
+  '[ "$sb" != "$shared" ] && [ "$(cat "$T/live")" = "demo:$sb" ]' "$sb $shared $(cat "$T/live") $out"
+out=$(cd "$T" && HOME="$T" ship demo 2>&1)
+check "run from anywhere else, it ships the shared checkout as before" '[ "$(cat "$T/live")" = "demo:$shared" ]' "$(cat "$T/live") $out"
 (cd "$a" && git pull -q --rebase && echo a-says > app/page.txt && git commit -q -am "a edits page") && (cd "$b" && echo b-says > app/page.txt && git commit -q -am "b edits page")
 CONSOLE_CHAT=aaaaaaaa-1111 cw --land demo >/dev/null 2>&1
 ob=$(CONSOLE_CHAT=bbbbbbbb-2222 cw --land demo 2>&1); code=$?

@@ -44,8 +44,13 @@ chmod 755 "$leftdir"; chmod 644 "$leftdir/left-out.txt"
 host=$(printf '%s' "$new" | sed -E 's#^https?://([^/:]+).*#\1#')
 local_host=""
 case "$host" in *".${OPSBOX_DOMAIN:-_none_}") local_host=$host ;; esac
+# A site under this box's own domain is asked of nginx here, and the container is told so by name:
+# the links and the old addresses are asked for without the browser, which the browser's own host
+# rule below does not reach, and before the tunnel exists the name resolves nowhere (docs/ADR/K002).
+addhost=()
+[ -z "$local_host" ] || addhost=(--add-host "$local_host:127.0.0.1")
 rc=0
-D run --rm -i --network host -e NEW="$new" -e TEXT="$text" -e LOCAL_HOST="$local_host" -e OWNER="$(id -u):$(id -g)" \
+D run --rm -i --network host ${addhost[@]+"${addhost[@]}"} -e NEW="$new" -e TEXT="$text" -e LOCAL_HOST="$local_host" -e OWNER="$(id -u):$(id -g)" \
   -v "$cap:/cap:ro" -v "$out:/out" -v "$leftdir:/left:ro" "$img" python - <<'PY' || rc=$?
 import html, json, os, re, sys
 from urllib.parse import urljoin, urlsplit
@@ -178,6 +183,10 @@ with sync_playwright() as p:
             continue
         d = os.path.join("/out/pages", old["name"])
         os.makedirs(d, exist_ok=True)
+        landed = urlsplit(pgs["desktop"].url).path or "/"
+        if landed != (path.split("?")[0] or "/"):
+            # Still reachable, so not a failure; but search engines and links knew the old spelling.
+            res["notes"].append(f"the old site answered at this address; here it sends visitors on to {landed}")
         f = pgs["desktop"].evaluate(FACTS)
         pgs["desktop"].screenshot(path=os.path.join(d, "desktop.png"), full_page=True)
         ptext, pheight = "", 0

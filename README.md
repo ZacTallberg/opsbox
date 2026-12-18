@@ -91,6 +91,13 @@ On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
 - A wrong Claude token, put in on purpose and then taken back, was followed by every open chat within
   half a minute each way, with nothing restarted by hand and every conversation kept.
 
+- "Rebuild https://… here so I can maintain it", said to a real chat about a real 20-page
+  small-business site: 31 minutes later the site was live as an app at the same addresses, with its
+  facts in one file, its own pictures and typeface, a working contact form and an inbox for it, and
+  the comparison passing on all 20 pages. "We have a new phone number, change it everywhere" then
+  took under 3 minutes and one edited file. The chat also found and fixed a fault in the comparison
+  tool on the way ([docs/ADR/K002](docs/ADR/K002-the-comparison-asks-this-box-by-name-links-included.md)).
+
 Not proven by that run, because they need your accounts: the Cloudflare login and DNS record
 (`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
 and anything other than Ubuntu 24.04 on x86_64. [docs/INSTALL.md](docs/INSTALL.md) says how the agent

@@ -43,8 +43,10 @@ The rule that makes it maintainable: **anything the owner might ask to change is
   of generated boxes nobody can edit. Read it for what is on the page; write the page yourself.
 - **Facts in one place.** The name, phone, address, opening hours and social links live in one file
   the templates read, so "we close at five on Saturdays now" is one edit.
-- **The same addresses.** Every old path answers at the same path, and an old address that sent
-  visitors on still does. Links and bookmarks to the old site keep working after the move.
+- **The same addresses.** Every old path answers at the same path, spelled the same way (if the old
+  site served `/about`, do not send visitors on to `/about/`: the comparison's report notes each one
+  that does), and an old address that sent visitors on still does. Links and bookmarks to the old
+  site keep working after the move.
 - **Its own files.** Every picture, font and document is served by the app, copied from the
   capture's `assets/`. Nothing may be fetched from the old site: it will be switched off.
 - **Forms work, and say where they go.** Store what is sent in the app's database, with a page only
@@ -59,7 +61,7 @@ The rule that makes it maintainable: **anything the owner might ask to change is
 
 ## 3. Prove nothing was lost
 
-    ship <slug>
+    ship <slug>                      # from inside your own copy of the app (chatwork <slug>)
     opsbox-site-compare ~/work/.captures/example.com https://<slug>.<your domain>
 
 Every captured page is opened at the same path on the new site and held against the old one. A page

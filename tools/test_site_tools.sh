@@ -103,4 +103,16 @@ printf 'Every loaf is shaped by hand and proved overnight.\nform /contact.html\n
 out="$("$compare" "$t/cap" "http://127.0.0.1:$LOST" --out "$t/cmp-left" --left-out "$t/left.txt" 2>&1)"; rc=$?
 check "what was left out on purpose is not counted, and what was lost by accident still is" \
   "$([ "$rc" = 1 ] && ! grep -q 'words are not here' <<<"$out" && ! grep -q 'has a form' <<<"$out" && ! grep -q 'FAIL  /specials.html' <<<"$out" && grep -q 'do not load' <<<"$out" && echo ok)" "rc=$rc $out"
+
+# A rebuild under this box's own domain, as every rebuild is until its domain moves. Before the tunnel
+# exists that name resolves nowhere, so the box itself is asked: for the pages, and also for the links
+# and old addresses that are asked for without the browser (docs/ADR/K002).
+dom="$( . /etc/opsbox/opsbox.env 2>/dev/null; echo "${OPSBOX_DOMAIN:-}")"
+if [ -n "$dom" ]; then
+  out="$("$compare" "$t/cap" "http://rebuilt-check.$dom:$WHOLE" --out "$t/cmp-own" 2>&1)"; rc=$?
+  check "a rebuild under this box's own domain is asked of this machine: its links and old addresses too" \
+    "$([ "$rc" = 0 ] && grep -q '5 of 5 addresses are whole' <<<"$out" && echo ok)" "rc=$rc $out"
+else
+  echo "·    not a box (no OPSBOX_DOMAIN in /etc/opsbox/opsbox.env): a rebuild under the box's own domain is not tried"
+fi
 exit $bad

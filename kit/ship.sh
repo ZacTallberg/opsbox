@@ -55,7 +55,16 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-repo="${repo:-$HOME/work/$app}"
+if [ -z "$repo" ]; then
+  # Run from inside a copy of this app's repository (a chat's own copy), that copy is the one meant:
+  # the shared ~/work/<app> may be commits behind it, and shipping that would put old work live.
+  here="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$here" ] && { [ "$(basename "$here")" = "$app" ] || [ "$(basename "$(git -C "$here" remote get-url origin 2>/dev/null || true)" .git)" = "$app" ]; }; then
+    repo="$here"
+  else
+    repo="$HOME/work/$app"
+  fi
+fi
 git -C "$repo" rev-parse -q --verify "$commit^{commit}" >/dev/null || { echo "ship: no commit $commit in $repo" >&2; exit 2; }
 full=$(git -C "$repo" rev-parse "$commit^{commit}"); sha=${full:0:7}
 who="${CONSOLE_CHAT:-}"; who="${who:0:8}"
