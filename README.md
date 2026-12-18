@@ -72,11 +72,12 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 
 On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
 
-- The installer ran end to end in under 8 minutes, and `opsbox-doctor` reported nothing wrong.
+- The installer ran end to end in about 8 minutes, and `opsbox-doctor` reported nothing wrong. It was
+  run in both orders the guide allows: the Claude token before the console, and after it.
 - The console's own checks (`tools/check-console.sh`, run before every ship) passed on that machine:
-  335 assertions, the page in a real browser at phone size among them.
+  336 assertions, the page in a real browser at phone size among them.
 - Signed in through nginx like a browser, one sentence to a real Claude chat ("Start a small app called
-  hello from the template and put it live") had the app live with its build stamp checked 1 minute 25
+  hello from the template and put it live") had the app live with its build stamp checked 2 minutes 20
   seconds later. The chat said plainly that the public address could not be checked without a tunnel.
 - `opsbox-update` took the machine from the previous published version to this one: it ran the checks,
   shipped the app and the kit, and kept every open chat.
