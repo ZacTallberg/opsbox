@@ -1,8 +1,10 @@
+import re
 from functools import wraps
 from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth import get_user_model, login
+from django.contrib.auth.models import Group
 from django.core import signing
 from django.db import IntegrityError
 from django.http import HttpResponse, JsonResponse
@@ -12,12 +14,16 @@ from django.utils.html import escape
 from .context import _sha
 from .models import UsedPass
 
+CONSOLE_GROUP = "console"  # the console's people: its operator and its members
+
 
 def operator_required(view):
-    """For pages only the operator may see: anyone else is sent to sign in through the console."""
+    """For pages only the console's people may see: its operator, and the members it was given to
+    (ops ADR 0049), each arriving through the console. Anyone else is sent to sign in there."""
     @wraps(view)
     def inner(request, *args, **kwargs):
-        if request.user.is_authenticated and request.user.get_username() == settings.OPERATOR_USERNAME:
+        u = request.user
+        if u.is_authenticated and (u.get_username() == settings.OPERATOR_USERNAME or u.groups.filter(name=CONSOLE_GROUP).exists()):
             return view(request, *args, **kwargs)
         return redirect(settings.SSO_START + "?next=" + quote(request.get_full_path()))
     return inner
@@ -67,14 +73,16 @@ def health(request):
 
 
 def sso(request):
-    """Arrive signed in from the operator console. The console hands the operator a pass signed with
-    a key only it and this app hold; it is good for two minutes, once, for the operator's name only."""
+    """Arrive signed in from the console. The console hands whoever is signed in there (its operator,
+    or a member) a pass signed with a key only it and this app hold, good for two minutes, once. Each
+    arrives as their own account here; a member's name that this app already gave to someone of its
+    own sign-in is refused rather than taken over."""
     nxt = request.GET.get("next", "/")
     if not nxt.startswith("/") or nxt.startswith("//"):
         nxt = "/"
     try:
         d = signing.loads(request.GET.get("t", ""), key=settings.SSO_KEY, salt="opsbox.sso", max_age=120)
-        ok = len(settings.SSO_KEY) >= 32 and d.get("a") == settings.APP_NAME and d.get("u") == settings.OPERATOR_USERNAME
+        ok = len(settings.SSO_KEY) >= 32 and d.get("a") == settings.APP_NAME and (d.get("u") == settings.OPERATOR_USERNAME or re.fullmatch(r"[a-z0-9]{1,30}", str(d.get("u", ""))))
     except (signing.BadSignature, AttributeError):
         ok = False
     if ok:
@@ -84,10 +92,17 @@ def sso(request):
             ok = False
     if not ok:
         return HttpResponse("That sign-in link is not valid any more. Start again from the console.", status=403)
-    user, created = get_user_model().objects.get_or_create(
-        username=settings.OPERATOR_USERNAME, defaults={"is_staff": True, "is_superuser": True})
+    name = d["u"]
+    group = Group.objects.get_or_create(name=CONSOLE_GROUP)[0]
+    op = name == settings.OPERATOR_USERNAME
+    user, created = get_user_model().objects.get_or_create(username=name, defaults={"is_staff": op, "is_superuser": op})
     if created:
         user.set_unusable_password()
         user.save()
+        user.groups.add(group)
+    elif not op and not user.groups.filter(pk=group.pk).exists():
+        return HttpResponse("That name belongs to someone else here. Ask whoever runs the console.", status=403)
+    if op:
+        user.groups.add(group)
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     return redirect(nxt)

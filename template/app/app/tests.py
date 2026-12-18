@@ -45,6 +45,23 @@ class BornWith(TestCase):
         self.assertEqual(answer.status_code, 302)
         self.assertNotIn(b"secret", answer.content)
 
+    @override_settings(SSO_KEY="k" * 40, APP_NAME="t")
+    def test_a_member_of_the_console_arrives_as_themselves_and_cannot_take_an_app_account(self):
+        import secrets
+        from django.contrib.auth import get_user_model
+        from django.core import signing
+
+        def arrive(name):
+            c = self.client_class()
+            t = signing.dumps({"u": name, "n": secrets.token_urlsafe(16), "a": "t"}, key="k" * 40, salt="opsbox.sso")
+            return c, c.get("/sso/", {"t": t, "next": "/"})
+        c, answer = arrive("mum")
+        self.assertEqual(answer.status_code, 302)
+        self.assertEqual(int(c.session["_auth_user_id"]), get_user_model().objects.get(username="mum").pk)
+        get_user_model().objects.create_user("bob", password="his own sign-in here")
+        _, refused = arrive("bob")
+        self.assertEqual(refused.status_code, 403)
+
     def test_a_note_for_the_operator_is_left_where_the_box_looks(self):
         with tempfile.TemporaryDirectory() as d, override_settings(DATA_DIR=d):
             self.assertTrue(tell_owner("New sign-up", "Maria is bringing lasagne"))
