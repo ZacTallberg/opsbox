@@ -74,7 +74,9 @@ motion is respected for you.
   day fixed, and the year as a heat-map.
 - The phone: big targets, the main action under the thumb, the right keyboard, and an app they can
   add to the home screen (manifest and icon are there).
-Say in your answer what you added beyond the sentence.
+Three companion features at most in the first version, the ones they would miss first; a fourth
+tab or a second settings page is a second version. Say in your answer what you added beyond the
+sentence, and offer the next two or three in a line each: they are one message away.
 
 ## 6. Look, score, and go again
 Put realistic entries in with a command, not by tapping: `app/management/commands/demo.py`, where
@@ -83,7 +85,10 @@ in CSS) and `demo --clear` takes away exactly those. Run it in the live app, it 
 `sudo dokku enter __APP__ web python manage.py demo`. A trial that posts a form a hundred times
 takes minutes and shows nothing more.
 
-Then **one** `opsbox-try` script that does it all in one run: the first screen empty (before
+Then **one** `opsbox-try` script, which checks little and pictures much: that each page answers
+and a tap changes what it should. A picture shows more than an assertion, and an assertion about a
+label or a selector is the trial testing itself: when one is wrong, fix every one like it at once,
+not one run at a time. The script does it all in one run: the first screen empty (before
 `demo`), with entries (after), one add, change and delete by tapping, a stranger, and pictures with
 `box.phone()`, `box.desktop()` and `box.phone(dark=True)`. Open every picture and score it out of
 10 on each line. Write the scores in your notes, not your answer.

@@ -46,3 +46,12 @@ transcripts:
   to run the app would be a second thing to keep true.
 - Reading the console's sign-in keys from a file to spare its restart: it changes the console's
   sign-in for a restart nobody now waits for.
+
+## Measured, and a second step (same day)
+A chore chart asked the same way, with the above in place: answered in 18 minutes (birthdays 22),
+live at 9. Going live took one 39-second deploy where it had taken about three minutes. What was
+left was the agent writing: 8 minutes of code before the first deploy, for an app with four tabs,
+rotas, swaps, stars and a Sunday note; and five trial runs in a row, each fixing one wrong
+assertion of the trial script's own. So: three companion features at most in the first version,
+the next ones offered in a line each in the answer; and a trial that checks little, pictures
+much, and fixes every wrong assertion of a kind at once.
