@@ -74,12 +74,15 @@ On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
 
 - The installer ran end to end in under 8 minutes, and `opsbox-doctor` reported nothing wrong.
 - The console's own checks (`tools/check-console.sh`, run before every ship) passed on that machine:
-  about 250 assertions without the browser, 300 with the page in a real browser at phone size.
+  335 assertions, the page in a real browser at phone size among them.
 - Signed in through nginx like a browser, one sentence to a real Claude chat ("Start a small app called
-  hello from the template and put it live") had the app live with its build stamp checked 2 minutes 30
+  hello from the template and put it live") had the app live with its build stamp checked 1 minute 25
   seconds later. The chat said plainly that the public address could not be checked without a tunnel.
-- `opsbox-update` took a later commit from upstream, ran the checks, shipped the app and the kit, and
-  kept every open chat.
+- `opsbox-update` took the machine from the previous published version to this one: it ran the checks,
+  shipped the app and the kit, and kept every open chat.
+- A real chat on a step 200 seconds long was left alone by the watch for frozen agents.
+- A wrong Claude token, put in on purpose and then taken back, was followed by every open chat within
+  half a minute each way, with nothing restarted by hand and every conversation kept.
 
 Not proven by that run, because they need your accounts: the Cloudflare login and DNS record
 (`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
