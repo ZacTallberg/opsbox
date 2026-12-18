@@ -192,6 +192,125 @@ ok = done["tail"]["open"] is False and done["messages"][-1].get("end") is True a
     and "end" not in cutoff["messages"][-1] and halted["tail"]["stopped"] is True and halted["tail"]["open"] is True
 bad += not ok
 print(("ok  " if ok else "FAIL"), "the record's ending reads as finished, still open, cut off or stopped by the admin")
+# Each step is said in a line of plain words and never by its code (ADR 0025): a command by the
+# description it was run with, or by what it ran when it came with none; a change by its file. The
+# line also says how the step went, and the whole of the step is read back from the record by id.
+SECRET_CMD = "cd ~/work/openmic && python3 - <<'EOF'\nimport os\nprint(os.environ)\nEOF\ngrep -rn 'venue' . 2>&1 | head -5"
+def use(sid, name, at="2026-12-18T10:00:00.000Z", **inp):
+    return {"type": "assistant", "timestamp": at, "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": sid, "name": name, "input": inp}]}}
+def result(sid, content, tur=None, at="2026-12-18T10:00:07.000Z", err=False):
+    row = {"type": "user", "timestamp": at, "message": {"content": [{"type": "tool_result", "tool_use_id": sid, "content": content, "is_error": err}]}}
+    if tur is not None:
+        row["toolUseResult"] = tur
+    return row
+PATCH = [{"oldStart": 41, "oldLines": 2, "newStart": 41, "newLines": 3, "lines": [" def venue_list(request):", "-    venues = Venue.objects.exclude(postcode='')", "+    venues = Venue.objects.all()", "+    venues = venues.order_by('name')"]}]
+steps_rows = [
+    {"type": "user", "timestamp": "2026-12-18T09:59:00.000Z", "message": {"content": "the venue list hides one venue"}},
+    use("t1", "Bash", command=SECRET_CMD, description="Count the venues the page shows"),
+    result("t1", "12\n", {"stdout": "12\n\x1b[32mgreen\x1b[0m", "stderr": "Shell cwd was reset to /home/x", "interrupted": False}),
+    use("t2", "Bash", command=SECRET_CMD),
+    result("t2", "Exit code 1\nboom", "Error: Exit code 1\nboom", err=True),
+    use("t3", "Edit", file_path=os.path.join(os.environ["HOME"], "work/openmic/venues/views.py"), old_string="a", new_string="b"),
+    result("t3", "The file has been updated.", {"filePath": os.path.join(os.environ["HOME"], "work/openmic/venues/views.py"), "structuredPatch": PATCH}),
+    use("t4", "Write", file_path="/tmp/notes.md", content="one\ntwo\nthree"),
+    result("t4", "File created.", {"type": "create", "filePath": "/tmp/notes.md", "content": "one\ntwo\nthree", "structuredPatch": []}),
+    use("t5", "Read", file_path="/tmp/shot.png"),
+    result("t5", [{"type": "image", "source": {}}], {"type": "image", "file": {"base64": "QUJD", "type": "image/png", "dimensions": {"originalWidth": 390, "originalHeight": 844}}}),
+    use("t6", "Agent", description="check the other lists", prompt="Look at **every** list.", subagent_type="general-purpose"),
+    result("t6", [{"type": "text", "text": "None has it.<system-reminder>not for the page</system-reminder>"}], {"status": "completed"}),
+    use("t7", "Grep", pattern="postcode", path="/home/x/work/openmic"),
+    result("t7", "views.py:42"),
+    use("t8", "Bash", command="sudo -u studio git -C /srv/x status 2>&1 | tail -3; ls /srv | head"),
+    result("t8", "", {"stdout": "", "stderr": "", "bashEditDiff": {"files": [{"filePath": "/srv/x/a.py", "hunks": PATCH}], "moreFiles": 2}}),
+    use("t9", "Bash", command="ship openmic", description="Ship openmic and confirm the live stamp", at="2026-12-18T10:05:00.000Z"),
+]
+def steps_record(rs):
+    with open(os.path.join(c._PROJ, "dddd-4444.jsonl"), "w", encoding="utf-8") as f:
+        f.write("\n".join(json.dumps(r) for r in rs) + "\n")
+keep_key, c._live_key = c._live_key, lambda s: "dddd-4444"
+steps_record(steps_rows)
+cards = {b["id"]: b for m in c.chat("u-test")["messages"] for b in m.get("blocks", []) if b.get("kind") == "tool"}
+said = {k: v["label"] for k, v in cards.items()}
+ok = said["t1"] == "Count the venues the page shows" and said["t2"] == "Ran a Python script" and said["t8"] == "Looked through files" \
+    and said["t3"] == "Edited views.py" and said["t4"] == "Wrote notes.md" and said["t5"] == "Read shot.png" and said["t6"] == "Helper: check the other lists" \
+    and said["t7"] == "Searched for “postcode” in openmic" and not any("<<" in x or "&&" in x or "os.environ" in x or "mono" in cards[k] for k, x in said.items()) \
+    and [cards[k]["tool"] for k in ("t1", "t3", "t5", "t6", "t7")] == ["cmd", "edit", "read", "agent", "find"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"each step is said in a line of plain words, never by its code: {sorted(said.values())[:3]}")
+ok = cards["t2"].get("err") is True and "err" not in cards["t1"] and (cards["t3"]["add"], cards["t3"]["del"]) == (2, 1) and (cards["t4"]["add"], cards["t4"]["del"]) == (3, 0) \
+    and (cards["t8"]["add"], cards["t8"]["del"]) == (2, 1) and cards["t1"].get("done") is True and "done" not in cards["t9"] and c._live_step("dddd-4444") == "Ship openmic and confirm the live stamp"
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a step's line says that it failed and how many lines it changed, and the step being worked on is named in the same words")
+d = {k: c.step("u-test", "dddd-4444", k) for k in cards}
+kinds = lambda x: [(p["t"], p.get("label") or p.get("file")) for p in x["parts"]]
+ok = all(x["ok"] for x in d.values()) and kinds(d["t1"]) == [("code", "Command"), ("out", "Output")] and d["t1"]["parts"][0]["text"] == SECRET_CMD \
+    and d["t1"]["parts"][1]["text"] == "12\ngreen" and d["t1"]["took"] == 7 and d["t1"]["state"] == "done" \
+    and d["t2"]["state"] == "failed" and d["t2"]["parts"][1]["text"] == "Exit code 1\nboom" and d["t2"]["parts"][1]["bad"] is True \
+    and d["t9"]["state"] == "open" and kinds(d["t9"]) == [("code", "Command")]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the whole of a command is read back from the record: as it was run, what it printed, how long it took, whether it failed: {kinds(d['t1'])}")
+ch3, ch4, ch8 = d["t3"]["parts"][0], d["t4"]["parts"][0], d["t8"]["parts"][-1]
+ok = ch3["t"] == "diff" and ch3["file"] == "~/work/openmic/venues/views.py" and (ch3["add"], ch3["del"]) == (2, 1) and ch3["hunks"][0]["a"] == 41 and ch3["hunks"][0]["lines"][1].startswith("-") \
+    and ch4["new"] is True and ch4["hunks"][0]["lines"] == ["+one", "+two", "+three"] and ch8["t"] == "diff" and ch8["file"] == "/srv/x/a.py" \
+    and ["", "2 more changed files not shown"] in d["t8"]["facts"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a change is given line by line with where it starts, a new file as all new, and what a command changed with the command")
+ok = d["t5"]["parts"] == [{"t": "img", "label": "What it saw", "src": "data:image/png;base64,QUJD"}] and ["", "A picture, 390 by 844"] in d["t5"]["facts"] \
+    and kinds(d["t6"]) == [("md", "Asked"), ("md", "Came back")] and d["t6"]["parts"][1]["text"] == "None has it." and ["Helper", "general-purpose"] in d["t6"]["facts"] \
+    and ["Looked for", "postcode"] in d["t7"]["facts"] and d["t7"]["parts"][0]["text"] == "views.py:42"
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a picture the agent looked at, what a helper was asked and answered, and what a search found are given too, without Claude Code's own notes")
+with open(os.path.join(c._PROJ, "dddd-4444.jsonl"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(result("t9", "live", {"stdout": "x" * (c._STEP_CUT + 50), "stderr": ""}, at="2026-12-18T10:08:00.000Z")) + "\n")
+late = c.step("u-test", "dddd-4444", "t9")
+keep_owner, c._owner = c._owner, lambda sid: "u-someone-else"
+others = c.step("u-test", "dddd-4444", "t1")
+c._owner = keep_owner
+ok = late["state"] == "done" and late["took"] == 180 and len(late["parts"][1]["text"]) == c._STEP_CUT and late["parts"][1]["cut"] == 50 and c._live_step("dddd-4444") == "" \
+    and others == {"ok": False, "error": "no such conversation"} and c.step("u-test", "dddd-4444", "nope")["ok"] is False and c.step("u-test", "../../etc/passwd", "t1")["ok"] is False
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a result that arrives later is found, something long is cut and says by how much, and another admin's chat or a made-up step gives nothing")
+# What the independent review of ADR 0025 found. A command with no description is worded in a
+# moment whatever it holds (the wording runs while the record is being read, for every chat), and
+# what it says is true of the command: a write is not "looked", an option's value is not a program.
+import time
+t0 = time.time()
+hostile = [c._say_command(x) for x in ("1" * 100000, "QUJD" * 25000 + "=", "cat <<a" + "\n" * 100000, "<<a " * 25000, '"\\' * 50000, "> " * 50000)]
+spent = time.time() - t0
+words = {x: c._say_command(x) for x in ("cat > /etc/x.conf <<'EOF'\nserver {}\nEOF", "find /var/log -name '*.gz' -delete", "tmux -L studio capture-pane -p", "git -C ops log",
+                                        "timeout 5m ./deploy.sh", "/usr/bin/env python3 s.py", "curl -s https://x \\\n -H 'A: b'", "x=$(hostname)", "grep -rn foo . 2>&1 | head -5")}
+ok = spent < 2 and list(words.values()) == ["Wrote a file", "Ran find", "Ran tmux capture-pane", "Looked through files", "Ran deploy.sh", "Ran a Python script", "Ran curl", "Ran hostname", "Looked through files"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a command with no description is worded in a moment and truly: {spent:.2f}s for six hostile commands; {list(words.values())[:3]}")
+odd_rows = [
+    {"type": "user", "timestamp": "2026-12-18T11:00:00.000Z", "message": {"content": "change the file"}},
+    use("o1", "Edit", file_path="/tmp/a.py", old_string="one\ntwo", new_string="three"),
+    result("o1", "String to replace not found in file.", "Error: String to replace not found in file.", err=True),
+    use("o2", "Edit", file_path="/tmp/a.py", old_string="x", new_string="y"),
+    result("o2", "ok", {"filePath": "/tmp/a.py", "structuredPatch": [{"oldStart": "<img src=x onerror=alert(1)>", "newStart": 7, "lines": [" ctx", "+new"]},
+                                                                      {"oldStart": 1, "newStart": 1, "lines": ["+x"] * c._DIFF_CUT}, {"oldStart": 9000, "newStart": 9000, "lines": ["-y"] * 700}]}),
+    use("o3", "Bash", command="true"),
+    result("o3", "", {"stdout": "", "stderr": "", "bashEditDiff": {"files": [{"filePath": "/tmp/new.py", "created": True, "hunks": [{"oldStart": 0, "newStart": 1, "lines": ["+a"]}]}], "moreFiles": "many"}}),
+    use("o4", "Write", file_path="/tmp/b.md", content="one\ntwo\n"),
+    result("o4", "File created.", {"type": "create", "filePath": "/tmp/b.md", "content": "one\ntwo\n", "structuredPatch": []}),
+    use("o5", "Bash", command="true"), result("o5", "", {"structuredPatch": 5, "bashEditDiff": {"files": 7}}),
+    {"type": "assistant", "timestamp": "2026-12-18T11:00:09.000Z", "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "o6", "name": None, "input": "not a dict"}]}},
+    use("o7", "WebFetch", url="http://[::1/x", prompt="what is it"),
+    {"type": "user", "timestamp": "2026-12-18T11:00:10.000Z", "message": {"content": [{"type": "tool_result", "tool_use_id": ["o7"], "content": "x"}, {"type": "tool_result", "tool_use_id": "o7", "content": "y"}]}},
+    use("o8", "Agent", description="a long look", prompt="look"), use("o9", "Bash", command="true", description="A quick command"), result("o9", "done"),
+]
+steps_record(odd_rows)
+odd = {b["id"]: b for m in c.chat("u-test")["messages"] for b in m.get("blocks", []) if b.get("kind") == "tool"}
+od = {k: c.step("u-test", "dddd-4444", k) for k in odd}
+big = od["o2"]["parts"][0]
+ok = len(odd) == 9 and all(x["ok"] for x in od.values()) and all(odd[k].get("done") for k in odd if k not in ("o6", "o8")) and odd["o6"]["label"] == "A step" \
+    and [p["t"] for p in od["o1"]["parts"]] == ["out"] and "add" not in odd["o1"] and od["o1"]["state"] == "failed" \
+    and big["hunks"][0]["a"] is None and big["hunks"][0]["b"] == 7 and sum(len(h["lines"]) for h in big["hunks"]) == c._DIFF_CUT and big["cut"] == 702 \
+    and od["o3"]["parts"][-1]["new"] is True and od["o3"]["facts"] == [] and (odd["o4"]["add"], od["o4"]["parts"][0]["hunks"][0]["lines"]) == (2, ["+one", "+two"]) \
+    and odd["o7"]["label"] == "Read [::1" and c._live_step("dddd-4444") == "Helper: a long look"
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a refused edit is given no change, a long change says how much is left off, and a record's odd shapes lose no step: {sorted(odd)}; cut {big['cut']}")
+c._live_key = keep_key
 # A record is read once and then only what was added; a page that has the current state is told so.
 import threading
 import time

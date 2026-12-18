@@ -35,6 +35,46 @@ MSGS = {A: [{"role": "user", "text": "fix the open mic list", "at": LEFT - 600},
             {"role": "assistant", "blocks": [{"kind": "text", "text": "Extracting the console now."}], "at": LEFT - 880},
             {"role": "assistant", "blocks": [{"kind": "tool", "label": "Wrote README.md"}], "at": LEFT - 870}]}
 TAIL[A]["at"], TAIL[B]["at"] = LEFT + 300, LEFT - 870
+# A chat as the service sends it since ADR 0025: each step said in a line, with the id the page
+# asks for the whole of it by. Chats A and B above are as an older service sends them (the first
+# words of the command, no id): the page must still show those, as rows that open nothing.
+D = "dddddddd-0000-4000-8000-00000000000d"
+NAMES[D] = "Steps in plain words"
+TAIL[D] = {"open": False, "stopped": False, "at": LEFT + 900, "age": 300}
+
+
+def tool(sid, kind, label, **more):
+    return {"role": "assistant", "blocks": [dict({"kind": "tool", "id": sid, "tool": kind, "label": label, "done": True}, **more)], "at": LEFT + 700}
+
+
+MSGS[D] = [{"role": "user", "text": "the venue list hides one venue", "at": LEFT + 600},
+           tool("s1", "cmd", "Count the venues the page shows against the ones in the database"),
+           tool("s2", "edit", "Edited views.py", add=3, **{"del": 1}),
+           tool("s3", "cmd", "Run the venue tests", err=True),
+           {"role": "assistant", "blocks": [{"kind": "text", "text": "The filter dropped venues with no postcode."}], "at": LEFT + 800},
+           tool("s4", "read", "Read venues.png"), tool("s5", "find", "Searched for “postcode” in openmic"),
+           tool("s6", "agent", "Helper: check the other lists"), tool("s7", "cmd", "Ship openmic and confirm the live stamp"),
+           {"role": "assistant", "blocks": [{"kind": "text", "text": "Fixed and live."}], "at": LEFT + 900, "end": True}]
+PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+STEPS = {
+    "s1": {"tool": "cmd", "state": "done", "at": LEFT + 700, "took": 3, "facts": [],
+           "parts": [{"t": "code", "label": "Command", "text": "cd ~/work/openmic && python manage.py shell -c 'from venues.models import Venue; print(Venue.objects.count())' && curl -s https://openmic.example.com/ | grep -c venue-card", "cut": 0},
+                     {"t": "out", "label": "Output", "text": "\n".join("venue %d  a-very-long-unbroken-token-%s" % (i, "x" * 90) for i in range(60)), "cut": 1200}]},
+    "s2": {"tool": "edit", "state": "done", "at": LEFT + 720, "took": 0, "facts": [],
+           "parts": [{"t": "diff", "file": "~/work/openmic/venues/views.py", "new": False, "add": 3, "del": 1, "cut": 0,
+                      "hunks": [{"a": 41, "b": 41, "lines": [" def venue_list(request):", "-    venues = Venue.objects.exclude(postcode='')",
+                                                             "+    # A venue with no postcode is still a venue: it was being hidden.",
+                                                             "+    venues = Venue.objects.all()", "+    venues = venues.order_by('name')", "     return render(request, 'venues/list.html', {'venues': venues})"]}]}]},
+    "s3": {"tool": "cmd", "state": "failed", "at": LEFT + 740, "took": 12, "facts": [["", "Stopped before it finished"]],
+           "parts": [{"t": "code", "label": "Command", "text": "python manage.py test venues", "cut": 0},
+                     {"t": "out", "label": "Output", "text": "FAILED (failures=1)", "cut": 0, "bad": True}]},
+    "s4": {"tool": "read", "state": "done", "at": LEFT + 810, "took": 1, "facts": [["File", "~/work/openmic/out/venues.png"], ["", "A picture, 390 by 844"]],
+           "parts": [{"t": "img", "label": "What it saw", "src": PIXEL}]},
+    "s6": {"tool": "agent", "state": "done", "at": LEFT + 830, "took": 95, "facts": [["Helper", "general-purpose"]],
+           "parts": [{"t": "md", "label": "Asked", "text": "Check **every other list** for the same filter.", "cut": 0},
+                     {"t": "md", "label": "Came back", "text": "None of them has it.\n\n```\ngrep -rn exclude\n```", "cut": 0}]},
+    "s7": {"tool": "cmd", "state": "open", "at": LEFT + 890, "took": None, "facts": [], "parts": [{"t": "code", "label": "Command", "text": "ship openmic", "cut": 0}]},
+}
 
 
 def status():
@@ -116,6 +156,11 @@ def handle(route):
             else:
                 state["full"] += 1
                 out = {"id": state["live"], "stamp": stamp(), "messages": MSGS[state["live"]], "tail": TAIL[state["live"]]}
+        elif p == "/step":
+            sid = q.get("id", [""])[0]
+            state.setdefault("steps", []).append((q.get("conv", [""])[0], sid))
+            block = next((b for m in MSGS[state["live"]] for b in m.get("blocks", []) if b.get("id") == sid), None)
+            out = dict(STEPS[sid], ok=True, id=sid, label=block["label"]) if block and sid in STEPS else {"ok": False, "error": "no such step"}
         elif p == "/wait":
             state["waits"].append(q.get("since", [""])[0])
             out = {"stamp": stamp() + "|idle"}
@@ -240,7 +285,7 @@ with sync_playwright() as pw:
     page.wait_for_selector(".awayline", timeout=8000)
     line = page.inner_text(".awayline")
     order = page.evaluate("""(function(){var y=function(q){var e=document.querySelector(q);return e?e.getBoundingClientRect().top:-1;};
-      var acts=document.querySelectorAll('details.acts');
+      var acts=document.querySelectorAll('.acts');
       return [acts.length, acts[0].getBoundingClientRect().top, y('.awayline'), acts[1].getBoundingClientRect().top, y('.report')];})()""")
     check("coming back shows what was done while away, at the point the page was left",
           "Since you left at" in line and "3 steps" in line and "finished" in line
@@ -603,5 +648,116 @@ with sync_playwright() as pw:
     phone.wait_for_function("document.getElementById('chat').innerText.indexOf('Extracting the console') >= 0", timeout=12000)
     check("Undo by finger restores it, and a tap on a chat still opens it", posted("/restore") == [{"id": C}] and {"id": B} in posted("/resume"), state["posts"])
     check("no script errors on the touch screen", not terr, terr)
+    # Each step is said in a line of plain words, and a tap opens the whole of it (ADR 0025).
+    old = phone.evaluate("""(function(){var r=document.querySelectorAll('#chat .step');
+      return [r.length, document.querySelectorAll('#chat button.step').length, r.length ? r[0].tagName : ''];})()""")
+    check("a chat from a service that sends no step ids still shows its steps, as rows that open nothing", old[0] >= 1 and old[1] == 0 and old[2] == "DIV", old)
+    state.update(live=D, posts=[], steps=[])
+    state["rev"] += 1
+    phone.reload()
+    phone.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=15000)
+    rows = phone.evaluate("""(function(){var q=function(s){return Array.prototype.map.call(document.querySelectorAll(s),function(e){return e.innerText.replace(/\\s+/g,' ').trim();});};
+      var mono=Array.prototype.some.call(document.querySelectorAll('#chat .step .tl'),function(e){return /mono/i.test(getComputedStyle(e).fontFamily);});
+      return {flat:q('#chat .acts.flat .step'), folded:q('#chat details.acts > summary'), inside:q('#chat details.acts .step').length,
+              open:!!document.querySelector('#chat details.acts[open]'), mono:mono, wide:document.documentElement.scrollWidth-window.innerWidth};})()""")
+    check("a few steps are shown as lines of plain words, with how each went",
+          len(rows["flat"]) == 3 and rows["flat"][0].startswith("Count the venues the page shows") and "+3" in rows["flat"][1] and "\u22121" in rows["flat"][1]
+          and "failed" in rows["flat"][2] and not rows["mono"] and rows["wide"] <= 0, rows)
+    check("a longer run of steps folds under one line that counts them",
+          rows["folded"] == ["Ran 1 command, read 1 file, made 1 search, used 1 helper"] and rows["inside"] == 4 and not rows["open"], rows)
+    phone.tap('#chat .step[data-step="s1"]')
+    phone.wait_for_selector("#stepSheet.open .ss-pre.code", timeout=6000)
+    phone.wait_for_timeout(450)
+    one = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), box=document.getElementById('ssIn').getBoundingClientRect();
+      return {title:document.getElementById('ssTitle').innerText, kind:document.getElementById('ssKind').innerText, labels:Array.prototype.map.call(b.querySelectorAll('.ss-lab > span'),function(e){return e.innerText;}),
+        code:b.querySelector('.ss-pre.code').innerText, out:b.querySelector('.ss-pre.out').innerText.split('\\n').length, more:(b.querySelector('.ss-more')||{}).innerText||'',
+        cut:(b.querySelector('.ss-cut')||{}).innerText||'', wide:b.scrollWidth-b.clientWidth, left:box.left, right:window.innerWidth-box.right, bottom:window.innerHeight-box.bottom, top:box.top,
+        pos:document.getElementById('ssPos').innerText, prev:document.getElementById('ssPrev').disabled};})()""")
+    check("a tap on a step opens the whole of it: the command as it was run and what it printed",
+          state["steps"][0] == (D, "s1") and one["title"].startswith("Count the venues") and "COMMAND" in one["kind"].upper() and "TOOK 3S" in one["kind"].upper()
+          and [x.upper() for x in one["labels"]] == ["COMMAND", "OUTPUT"] and "grep -c venue-card" in one["code"], (state["steps"], one))
+    check("the sheet fits the phone: nothing runs off its side, long output is folded with a way to see it all",
+          one["wide"] <= 0 and one["left"] == 0 and one["right"] == 0 and abs(one["bottom"]) < 1 and one["top"] >= 20 and one["out"] == 28
+          and one["more"] == "Show all 60 lines" and "1,200" in one["cut"] and one["pos"] == "Step 1 of 7" and one["prev"], one)
+    phone.screenshot(path="/out/console-step-command-390.png")
+    phone.tap("#ssBody .ss-more")
+    phone.wait_for_function("document.querySelector('#ssBody .ss-pre.out').innerText.split('\\n').length === 60", timeout=4000)
+    phone.tap("#ssNext")
+    phone.wait_for_selector("#stepSheet.open .ss-diff .dl.add", timeout=6000)
+    two = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), t=function(s){return Array.prototype.map.call(b.querySelectorAll(s),function(e){return e.innerText;});};
+      return {title:document.getElementById('ssTitle').innerText, file:b.querySelector('.ss-file b').innerText, dir:b.querySelector('.ss-file .dir').innerText, cnt:b.querySelector('.ss-file .cnt').innerText.replace(/\\s+/g,' '),
+        add:t('.dl.add .tx'), del:t('.dl.del .tx'), nums:t('.dl .ln'), wide:b.scrollWidth-b.clientWidth,
+        colours:[getComputedStyle(b.querySelector('.dl.add')).backgroundColor, getComputedStyle(b.querySelector('.dl.del')).backgroundColor]};})()""")
+    check("a change is shown line by line: the file, what was taken out and what was put in, with line numbers",
+          two["title"] == "Edited views.py" and two["file"] == "views.py" and two["dir"] == "~/work/openmic/venues/" and two["cnt"] == "+3 \u22121"
+          and len(two["add"]) == 3 and two["del"] == ["    venues = Venue.objects.exclude(postcode='')"] and two["nums"] == ["41", "42", "42", "43", "44", "45"]
+          and two["wide"] <= 0 and two["colours"][0] != two["colours"][1], two)
+    phone.screenshot(path="/out/console-step-change-390.png")
+    phone.tap("#ssNext")
+    phone.wait_for_selector("#ssKind .st.bad", timeout=6000)
+    failed = (phone.inner_text("#ssKind .st.bad"), phone.inner_text("#ssBody .chips"), phone.eval_on_selector("#ssBody .ss-pre.out", "e => e.classList.contains('bad')"))
+    check("a step that failed says so, with what it printed", failed[0].upper() == "FAILED" and "Stopped before it finished" in failed[1] and failed[2], failed)
+    phone.tap("#ssNext")
+    phone.wait_for_selector("#ssBody img.ss-img", timeout=6000)
+    seen = phone.evaluate("(function(){var i=document.querySelector('#ssBody img.ss-img');return [i.complete&&i.naturalWidth, document.querySelector('#ssBody .ss-facts').innerText];})()")
+    check("a picture the agent looked at is shown", seen[0] == 1 and "venues.png" in seen[1], seen)
+    phone.tap("#ssNext")
+    phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('too far back') >= 0", timeout=6000)
+    check("a step the service no longer holds says so and keeps its summary", phone.inner_text("#ssTitle").startswith("Searched for"), phone.inner_text("#ssBody"))
+    phone.tap("#ssNext")
+    phone.wait_for_selector("#ssBody .ss-md strong", timeout=6000)
+    helper = phone.evaluate("(function(){var b=document.getElementById('ssBody');return [b.querySelectorAll('.ss-md').length, !!b.querySelector('.ss-md pre code'), b.scrollWidth-b.clientWidth];})()")
+    check("what a helper was asked and what came back are shown as written", helper[0] == 2 and helper[1] and helper[2] <= 0, helper)
+    phone.tap("#ssNext")
+    phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('No result was recorded') >= 0", timeout=6000)
+    check("the last step has no step after it", phone.is_disabled("#ssNext") and phone.inner_text("#ssPos") == "Step 7 of 7", phone.inner_text("#ssPos"))
+    # The open sheet follows the chat: the step gets its result and another step follows it.
+    STEPS["s7"] = dict(STEPS["s7"], state="done", took=40, parts=STEPS["s7"]["parts"] + [{"t": "out", "label": "Output", "text": "live: build-abc1234", "cut": 0}])
+    MSGS[D].insert(-1, tool("s8", "cmd", "Check the live page"))
+    state["rev"] += 1
+    phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('build-abc1234') >= 0 && !document.getElementById('ssNext').disabled", timeout=9000)
+    check("an open sheet takes up the step's result when it arrives, and the step that follows", phone.inner_text("#ssPos") == "Step 7 of 8" and "TOOK 40S" in phone.inner_text("#ssKind").upper(), phone.inner_text("#ssPos"))
+    state["perm"] = {"reason": "run this command", "command": "rm -rf build", "what": "Bash"}
+    phone.wait_for_selector("#permslot .permcard", timeout=9000)
+    phone.wait_for_function("!document.getElementById('stepSheet').classList.contains('open')", timeout=4000)
+    check("a question that arrives is not left under an open sheet", phone.is_visible("#permslot .permcard"), "")
+    phone.tap('#chat .step[data-step="s2"]')
+    phone.wait_for_selector("#stepSheet.open .ss-diff", timeout=6000)
+    phone.wait_for_timeout(4200)
+    check("a step opened while the question waits stays open", phone.evaluate("document.getElementById('stepSheet').classList.contains('open')"), "")
+    state["perm"] = None
+    phone.wait_for_function("!document.querySelector('#permslot .permcard')", timeout=9000)
+    phone.tap("#ssNext"); phone.tap("#ssNext"); phone.tap("#ssNext"); phone.tap("#ssNext"); phone.tap("#ssNext")
+    phone.wait_for_function("document.getElementById('ssPos').innerText === 'Step 7 of 8'", timeout=6000)
+    # The working line names the step in the same plain words, whole, and says under it how long it has been on it.
+    phone.tap("#ssClose")
+    state["work"] = {"phrase": "Shipping…", "elapsed": 420, "quiet": 300, "step": "Ship openmic and confirm that the live page serves the new build stamp"}
+    # A console that words its working line itself (SITE.working in its own page) is held to the part
+    # that is every console's: whatever it shows of the step is whole and not in the terminal's type.
+    own = "working: function" in open("/page/console.html", encoding="utf-8").read()
+    phone.wait_for_function("document.getElementById('chatact').classList.contains('show')" if own
+                            else "document.getElementById('chatactslow').textContent.indexOf('On this step for') >= 0", timeout=9000)
+    phone.wait_for_timeout(600)
+    line = phone.evaluate("(function(){var e=document.getElementById('chatactstep');return [e.innerText, e.scrollHeight<=e.clientHeight+1, e.scrollWidth<=e.clientWidth+1, document.getElementById('chatactslow').innerText, /mono/i.test(getComputedStyle(e).fontFamily)];})()")
+    check("the working line names the step in plain words, whole on a phone, and says how long it has been on it",
+          (own or (line[0] == "Ship openmic and confirm that the live page serves the new build stamp" and "On this step for 5m" in line[3]))
+          and line[0] in ("", "Ship openmic and confirm that the live page serves the new build stamp") and line[1] and line[2] and not line[4], line)
+    state["work"] = None
+    phone.wait_for_function("!document.getElementById('chatact').classList.contains('show')", timeout=9000)
+    phone.tap('#chat .step[data-step="s1"]')
+    phone.wait_for_selector("#stepSheet.open .ss-pre", timeout=6000)
+    here = phone.url
+    phone.go_back()
+    phone.wait_for_function("!document.getElementById('stepSheet').classList.contains('open')", timeout=4000)
+    check("the phone's Back closes the sheet and stays in the console", phone.url == here and phone.is_visible("#chat .step[data-step='s1']"), phone.url)
+    phone.tap('#chat .step[data-step="s2"]')
+    phone.wait_for_selector("#stepSheet.open .ss-diff", timeout=6000)
+    phone.tap("#ssClose")
+    phone.wait_for_function("!document.getElementById('stepSheet').classList.contains('open')", timeout=4000)
+    phone.wait_for_timeout(300)
+    phone.go_back()
+    phone.wait_for_timeout(500)
+    check("closing the sheet leaves nothing behind for Back to trip on", "/studio/console/" not in phone.url or not phone.evaluate("document.getElementById('stepSheet').classList.contains('open')"), phone.url)
+    check("no script errors in the step sheet", not terr, terr)
     browser.close()
 sys.exit(1 if bad else 0)

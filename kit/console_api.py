@@ -19,6 +19,7 @@ Endpoints (all JSON):
   GET  /snapshot?key=<sid>  last lines of a conversation (live pane if active, else file)
   GET  /messages            the chat on screen as clean messages (?have=<stamp> answers `same`)
   GET  /wait?since=<stamp>  answers when the chat on screen changes, or after 15 seconds
+  GET  /step?conv=&id=      the whole of one step of a chat: its command and output, its change
   GET  /reply               the assistant's latest message text (+ id), for reading aloud
   GET  /queue               messages waiting to be sent when the agent is next idle
   POST /send   {text}       type a message into the live session now (refused while it is
@@ -635,7 +636,7 @@ def _digest(path, mtime):
         return d
     for part in (head.rsplit(b"\n", 1)[0] if last else head, last):
         # The last part of a long record follows a request that is out of view.
-        st = {"out": [], "asked": part is last, "tail": {"open": False, "stopped": False, "at": 0}}
+        st = {"out": [], "asked": part is last, "steps": {}, "off": 0, "tail": {"open": False, "stopped": False, "at": 0}}
         seen = False
         for line in part.split(b"\n"):
             try:
@@ -1265,27 +1266,353 @@ def _at(o):
         return 0
 
 
+def _one_line(text, n=160):
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+# A command that came with no description is said by what it ran, never by its text. Programs whose
+# first argument says what was done ("git status" rather than "git"), and their options that take a
+# value; words that only start another program, and theirs; words that run nothing worth naming; and
+# programs that only look or pass text along, named when a command ran nothing else.
+_SUBCOMMANDS = {"git", "docker", "dokku", "systemctl", "apt", "apt-get", "npm", "pip", "pip3", "chatwork",
+                "tmux", "cargo", "go", "gh", "kubectl", "virsh"}
+_SUB_VALUES = {"git": {"-C", "-c", "--git-dir", "--work-tree"}, "tmux": {"-L", "-S", "-f"}, "docker": {"-H", "--context"},
+               "kubectl": {"-n", "--namespace", "--context"}, "npm": {"--prefix"}}
+_WRAPPERS = {"sudo": {"-u", "-g", "-C", "-h", "-p", "-U"}, "env": {"-u", "-C"}, "time": set(), "nohup": set(), "exec": set(),
+             "command": set(), "timeout": {"-s", "-k"}, "nice": {"-n"}, "xargs": {"-a", "-I", "-n", "-P", "-d", "-L", "-E"},
+             "then": set(), "do": set(), "else": set(), "elif": set(), "!": set()}
+_SILENT = {"cd", "echo", "printf", "true", "false", "set", "export", "source", ".", "if", "for", "while", "until", "fi", "done",
+           "[", "[[", "{", "}", "q", "exit", "return", "local", "read", "wait", "sleep", "test", "break", "continue", "case",
+           "esac", "in", "function", "select", "unset", "shift", "trap", ":"}
+_LOOKS = {"ls", "cat", "head", "tail", "grep", "rg", "wc", "find", "sort", "cut", "awk", "stat", "file", "tree", "jq",
+          "diff", "uniq", "tr", "less", "column", "nl", "basename", "dirname", "seq", "date", "which", "readlink",
+          "realpath", "sed", "git status", "git log", "git show", "git diff", "git rev-parse", "git ls-files"}
+_CHANGES = {"find": ("-delete", "-exec", "-execdir"), "sort": ("-o",), "awk": ("inplace",), "date": ("-s", "--set")}
+_SCRIPTS = {"python": "a Python script", "python3": "a Python script", "node": "a Node script", "bash": "a shell script",
+            "sh": "a shell script"}
+_HEREDOC = re.compile(r"<<-?\s{0,8}['\"]?(\w{1,40})")
+_REDIRECT = re.compile(r"\d{0,2}>>?\s{0,8}&?[^\s;|&()]{0,400}|<{1,3}\s{0,8}[^\s;|&()]{0,400}")
+_TO_A_FILE = re.compile(r"(?<![0-9&>])>>?\s{0,8}(?![&>]|/dev/)[^\s;|&()]")
+
+
+def _say_command(command):
+    """What a command with no description of its own did, in a line that is not the command: what
+    it ran, in order ("Ran git commit and git push"), or that it only looked. Only its first 6,000
+    characters are read, a line at a time: the line is a label and a huge command must not hold up
+    the reading of a record."""
+    lines, until = [], ""
+    for line in (command or "")[:6000].replace("\\\n", " ").split("\n"):
+        if until:
+            until = "" if line.strip() == until else until
+            continue
+        m = _HEREDOC.search(line)
+        if m:
+            until = m.group(1)
+        lines.append(line[:m.start()] + " " + line[m.end():] if m else line)
+    body = re.sub(r"'[^'\n]{0,2000}'|\"(?:[^\"\\\n]|\\.){0,2000}\"", " q ", "\n".join(lines))
+    wrote = bool(_TO_A_FILE.search(body))
+    body = _REDIRECT.sub(" ", body)
+    ran, looked = [], False
+    for part in re.split(r"&&|\|\||[;|\n&]|\$\(|`", body):
+        words = [w.strip("()") for w in part.split() if not re.fullmatch(r"[A-Za-z_]\w{0,60}=\S{0,400}", w)]
+        words = [w for w in words if w]
+        while words and os.path.basename(words[0]) in _WRAPPERS:
+            takes = _WRAPPERS[os.path.basename(words[0])]
+            words = words[1:]
+            while words and (words[0].startswith("-") or re.fullmatch(r"\d+[smhd]?|q", words[0])):
+                words = words[2:] if words[0] in takes else words[1:]
+        if not words or words[0] in _SILENT or len(words[0]) > 80 or not re.fullmatch(r"[\w./+~-]+", words[0]) \
+                or not any(ch.isalpha() for ch in words[0]):
+            continue
+        prog = os.path.basename(words[0])
+        said, rest = prog, words[1:]
+        if prog in _SUBCOMMANDS:
+            takes, sub = _SUB_VALUES.get(prog, ()), ""
+            while rest and not sub:
+                if rest[0] in takes:
+                    rest = rest[2:]
+                elif rest[0].startswith("-") or not re.fullmatch(r"[a-z][\w:-]{0,40}", rest[0]):
+                    rest = rest[1:]
+                else:
+                    sub = rest[0]
+            said = (prog + " " + sub).strip()
+        changes = (prog == "sed" and any(re.fullmatch(r"-\w{0,6}i\w{0,6}|--in-place\S{0,20}", w) for w in rest)) \
+            or any(w in _CHANGES.get(prog, ()) for w in rest)
+        if said in _LOOKS and not changes:
+            looked = True
+            continue
+        said = _SCRIPTS.get(prog, said)
+        if said not in ran:
+            ran.append(said)
+    if not ran:
+        return "Wrote a file" if wrote else "Looked through files" if looked else "Ran a command"
+    more = len(ran) - 2
+    if more > 1:
+        return "Ran " + ", ".join(ran[:2]) + " and " + str(more) + " more"
+    return "Ran " + (ran[0] if len(ran) == 1 else ", ".join(ran[:-1]) + " and " + ran[-1])
+
+
 def _tool_card(p):
-    """A clean, honest label for a tool action — the real file or the real command, shown plainly
-    the way you would to anyone you're building alongside (no euphemisms, no hiding)."""
-    name = p.get("name", "")
-    inp = p.get("input", {}) or {}
-    base = lambda k: os.path.basename(inp.get(k, "") or "") or "a file"
+    """One step, said in a line of plain words: what was done and to what, never the code that did
+    it. `tool` is the kind of step (the page's icon), `id` what the page asks /step for to show the
+    whole of it: the command and its output, the change line by line."""
+    name = str(p.get("name") or "")
+    inp = p.get("input") if isinstance(p.get("input"), dict) else {}
+    base = lambda k: os.path.basename(str(inp.get(k, "") or "").rstrip("/")) or "a file"
+    said = lambda k: _one_line(str(inp.get(k, "") or ""), 70)
+    tool, label = "dot", ""
     if name in ("Edit", "MultiEdit"):
-        return {"label": "Edited " + base("file_path")}
-    if name == "Write":
-        return {"label": "Wrote " + base("file_path")}
-    if name == "NotebookEdit":
-        return {"label": "Edited " + base("notebook_path")}
-    if name == "Read":
-        return {"label": "Read " + base("file_path")}
-    if name in ("Grep", "Glob"):
-        return {"label": "Searched the code"}
-    if name == "TodoWrite":
-        return {"label": "Updated the plan"}
+        tool, label = "edit", "Edited " + base("file_path")
+    elif name == "Write":
+        tool, label = "edit", "Wrote " + base("file_path")
+    elif name == "NotebookEdit":
+        tool, label = "edit", "Edited " + base("notebook_path")
+    elif name == "Read":
+        tool, label = "read", "Read " + base("file_path")
+    elif name == "Grep":
+        tool = "find"
+        label = "Searched for “" + said("pattern") + "”" + (" in " + base("path") if inp.get("path") else "")
+    elif name == "Glob":
+        tool, label = "find", "Looked for files named “" + said("pattern") + "”"
+    elif name == "TodoWrite":
+        label = "Updated the plan"
+    elif name == "Bash":
+        tool = "cmd"
+        label = _one_line(str(inp.get("description", "") or "")) or _say_command(str(inp.get("command", "") or ""))
+    elif name in ("Agent", "Task"):
+        tool, label = "agent", "Helper: " + (said("description") or "a piece of the work")
+    elif name == "SendMessage":
+        tool, label = "agent", "Message to a helper" + (": " + said("summary") if inp.get("summary") else "")
+    elif name == "WebFetch":
+        tool, label = "web", "Read " + (re.sub(r"^\w+://|/.*$", "", str(inp.get("url", "") or ""))[:80] or "a web page")
+    elif name == "WebSearch":
+        tool, label = "web", "Searched the web for “" + said("query") + "”"
+    elif name == "Skill":
+        label = "Used the " + (said("skill") or "a") + " skill"
+    elif name in ("ToolSearch", "ListAgents", "TaskStop", "ScheduleWakeup", "AskUserQuestion"):
+        label = {"ToolSearch": "Looked up a tool", "ListAgents": "Listed the helpers", "TaskStop": "Stopped a background job",
+                 "ScheduleWakeup": "Set a time to carry on", "AskUserQuestion": "Asked you a question"}[name]
+    elif name.startswith("mcp__"):
+        label = "Used " + " · ".join(x.replace("_", " ") for x in name.split("__")[1:][::-1])
+    else:
+        label = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).capitalize() or "A step"
+    card = {"label": label, "tool": tool}
+    if p.get("id"):
+        card["id"] = str(p["id"])
+    return card
+
+
+# --- the whole of one step (ADR 0025) ---------------------------------------------------
+# The chat says each step in a line. The page asks here for the rest when the line is tapped: the
+# command and what it printed, a change line by line, what a helper was asked and answered. It is
+# read from the two rows of the record the reader noted, not from a copy held in memory.
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+_STEP_CUT = 30000  # characters of one text sent to the page
+_DIFF_CUT = 1500   # lines of one file's change
+_PICTURE_CUT = 3000000  # characters of a picture the agent looked at
+
+
+def _result_text(part):
+    """A step's result as the agent was shown it."""
+    c = (part or {}).get("content")
+    if isinstance(c, list):
+        c = "\n".join(x.get("text", "") if x.get("type") == "text" else "[a picture]" if x.get("type") == "image" else ""
+                      for x in c if isinstance(x, dict))
+    return _REMINDER.sub("", _ANSI.sub("", c if isinstance(c, str) else "")).strip()
+
+
+def _hunk(h):
+    num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
+    lines = h.get("lines") if isinstance(h.get("lines"), list) else []
+    return {"a": num(h.get("oldStart")), "b": num(h.get("newStart")), "lines": [x for x in lines if isinstance(x, str)]}
+
+
+def _changes(name, inp, tur, pending=False):
+    """The files a step changed, as [{file, new, hunks: [{a, b, lines}]}] where a line starts with
+    "+", "-" or a space and a, b are the line numbers the hunk starts at before and after. Taken
+    from what Claude Code recorded of the change. For an edit still `pending` (no result yet) it is
+    what was asked for; an edit that was refused changed nothing and is given no change."""
+    t = tur if isinstance(tur, dict) else {}
+    out = []
+    whole = lambda body: ["+" + x for x in (body[:-1] if body.endswith("\n") else body).split("\n")]
+    patch = [h for h in t["structuredPatch"] if isinstance(h, dict)] if isinstance(t.get("structuredPatch"), list) else []
+    if patch:
+        out.append({"file": t.get("filePath") or inp.get("file_path") or "", "new": False, "hunks": [_hunk(h) for h in patch]})
+    elif t.get("type") == "create" or (name == "Write" and pending):
+        body = t.get("content") if isinstance(t.get("content"), str) else str(inp.get("content", "") or "")
+        if body:
+            out.append({"file": t.get("filePath") or inp.get("file_path") or "", "new": t.get("type") == "create",
+                        "hunks": [{"a": None, "b": 1, "lines": whole(body)}]})
+    elif name in ("Edit", "MultiEdit") and pending:
+        edits = inp.get("edits") if isinstance(inp.get("edits"), list) else [inp]
+        hunks = [{"a": None, "b": None, "lines": ["-" + x for x in str(e.get("old_string", "") or "").split("\n")]
+                  + ["+" + x for x in str(e.get("new_string", "") or "").split("\n")]} for e in edits if isinstance(e, dict)]
+        if hunks:
+            out.append({"file": inp.get("file_path") or "", "new": False, "hunks": hunks})
+    files = t["bashEditDiff"].get("files") if isinstance(t.get("bashEditDiff"), dict) else None
+    for f in files if isinstance(files, list) else []:
+        if isinstance(f, dict) and isinstance(f.get("hunks"), list) and f["hunks"]:
+            out.append({"file": f.get("filePath") or "", "new": f.get("created") is True,
+                        "hunks": [_hunk(h) for h in f["hunks"] if isinstance(h, dict)]})
+    for ch in out:
+        ch["file"] = _from_home(ch["file"])
+        ch["add"] = sum(1 for h in ch["hunks"] for x in h["lines"] if x.startswith("+"))
+        ch["del"] = sum(1 for h in ch["hunks"] for x in h["lines"] if x.startswith("-"))
+    return out
+
+
+def _from_home(path):
+    home = os.path.expanduser("~")
+    path = str(path or "")
+    return "~" + path[len(home):] if home != "/" and path.startswith(home + "/") else path
+
+
+def _step_result(card, part, tur):
+    """What a step's result adds to its line in the chat: that it failed, how many lines it changed."""
+    card["done"] = True
+    if part.get("is_error"):
+        card["err"] = True
+    done = _changes("", {}, tur)
+    add, cut = sum(ch["add"] for ch in done), sum(ch["del"] for ch in done)
+    if add or cut:
+        card["add"], card["del"] = add, cut
+
+
+def _row_at(path, off):
+    """The row of a record that starts at byte `off`."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(off)
+            return json.loads(f.readline())
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _row_part(row, kind, key, sid):
+    c = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
+    return next((p for p in c or [] if isinstance(p, dict) and p.get("type") == kind and p.get(key) == sid), None)
+
+
+def step(s, conv, sid):
+    """The whole of one step of a chat, for the page to show: {label, tool, state, at, took, facts,
+    parts}. A part is {t: "code" | "out" | "md", label, text, cut} or {t: "diff", file, add, del,
+    hunks, cut}; `cut` is how much was left off the end of something long."""
+    conv = conv or _live_key(s)
+    path = _transcript(conv)
+    owner = _owner(conv) if path else ""
+    if not path or not os.path.exists(path) or (owner.startswith("u-") and owner != s):
+        return {"ok": False, "error": "no such conversation"}
+    with _READ_LOCK:
+        r = _reader(path)
+        w = dict((r["steps"].get(sid) if r else None) or {})
+        card = dict(w.get("card") or {})
+    use = _row_at(path, w["use"]) if w else {}
+    p = _row_part(use, "tool_use", "id", sid)
+    if not p:
+        return {"ok": False, "error": "no such step"}
+    res = _row_at(path, w["res"]) if w["res"] is not None else {}
+    part = _row_part(res, "tool_result", "tool_use_id", sid)
+    tur = res.get("toolUseResult") if part else None
+    t = tur if isinstance(tur, dict) else {}
+    name = p.get("name", "")
+    inp = p.get("input") if isinstance(p.get("input"), dict) else {}
+    shown = _result_text(part)
+    failed = bool(part and part.get("is_error"))
+    facts, parts = [], []
+
+    def text(kind, label, body, **more):
+        body = body if isinstance(body, str) else json.dumps(body, indent=2, ensure_ascii=False)
+        body = body.strip("\n")
+        if body.strip():
+            parts.append({"t": kind, "label": label, "text": body[:_STEP_CUT], "cut": max(0, len(body) - _STEP_CUT), **more})
+
+    def fact(label, value):
+        if value:
+            facts.append([label, _one_line(str(value), 300)])
+
+    changes = _changes(name, inp, tur, pending=part is None)
     if name == "Bash":
-        return {"mono": True, "label": " ".join((inp.get("command", "") or "").split())[:140]}
-    return {"label": name or "…"}
+        text("code", "Command", str(inp.get("command", "") or ""))
+        out, err = _ANSI.sub("", str(t.get("stdout") or "")), _ANSI.sub("", str(t.get("stderr") or ""))
+        err = "\n".join(x for x in err.split("\n") if not x.startswith("Shell cwd was reset to "))
+        if part and not t:
+            out = shown
+        text("out", "Output", out, bad=failed and not err.strip())
+        text("out", "Error output", err, bad=failed)
+        fact("", "Left running in the background" if inp.get("run_in_background") or t.get("backgroundTaskId") else "")
+        fact("", "Stopped before it finished" if t.get("interrupted") else "")
+        fact("", t.get("returnCodeInterpretation"))
+        if part and not (out.strip() or err.strip() or changes):
+            fact("", "It printed nothing")
+    elif name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
+        if failed or not changes:
+            text("out", "What came back", shown, bad=failed)
+    elif name == "Read":
+        f = t.get("file") if isinstance(t.get("file"), dict) else {}
+        fact("File", _from_home(inp.get("file_path")))
+        if t.get("type") == "text" and isinstance(f.get("content"), str):
+            n, first, total = f.get("numLines") or 0, f.get("startLine") or 1, f.get("totalLines") or 0
+            if n and total and n < total:
+                fact("Lines", "%d to %d of %d" % (first, first + n - 1, total))
+            text("code", "What it read", f["content"])
+        elif isinstance(f.get("base64"), str) and str(f.get("type", "")).startswith("image/"):
+            d = f.get("dimensions") if isinstance(f.get("dimensions"), dict) else {}
+            fact("", "A picture" + (", %s by %s" % (d["originalWidth"], d["originalHeight"]) if d.get("originalWidth") else ""))
+            if len(f["base64"]) <= _PICTURE_CUT and re.fullmatch(r"image/(png|jpeg|gif|webp)", f["type"]):
+                parts.append({"t": "img", "label": "What it saw", "src": "data:" + f["type"] + ";base64," + f["base64"]})
+        else:
+            text("out", "What came back", shown, bad=failed)
+    elif name in ("Grep", "Glob"):
+        fact("Looked for", inp.get("pattern"))
+        fact("In", inp.get("path"))
+        fact("Only files named", inp.get("glob"))
+        text("out", "Found", shown, bad=failed)
+    elif name in ("Agent", "Task", "SendMessage"):
+        fact("Helper", inp.get("subagent_type") or inp.get("to") or inp.get("recipient"))
+        text("md", "Asked", str(inp.get("prompt") or inp.get("message") or inp.get("content") or ""))
+        text("md", "Came back", shown, bad=failed)
+    elif name in ("WebFetch", "WebSearch"):
+        fact("Page", inp.get("url"))
+        fact("Searched for", inp.get("query"))
+        text("md", "Looking for", str(inp.get("prompt") or ""))
+        text("md", "Found", shown, bad=failed)
+    else:
+        if inp:
+            text("code", "Asked for", inp)
+        text("out", "What came back", shown, bad=failed)
+    for ch in changes:
+        room, kept = _DIFF_CUT, []
+        for h in ch["hunks"]:
+            if room > 0:
+                kept.append({"a": h["a"], "b": h["b"], "lines": [x[:2000] for x in h["lines"][:room]]})
+            room -= len(h["lines"])
+        parts.append({"t": "diff", "file": ch["file"], "new": ch["new"], "add": ch["add"], "del": ch["del"],
+                      "hunks": kept, "cut": max(0, -room)})
+    more = t["bashEditDiff"].get("moreFiles") if isinstance(t.get("bashEditDiff"), dict) else 0
+    if isinstance(more, int) and more > 0:
+        fact("", "%d more changed %s not shown" % (more, "file" if more == 1 else "files"))
+    at, end = _at(use), _at(res) if part else 0
+    return {"ok": True, "id": sid, "conv": conv, "label": card.get("label") or _tool_card(p)["label"],
+            "tool": card.get("tool") or _tool_card(p)["tool"], "state": "failed" if failed else "done" if part else "open",
+            "at": at, "took": max(0, end - at) if at and end else None, "facts": facts, "parts": parts}
+
+
+def _live_step(conv):
+    """The step a working chat is on, in the words the chat shows it in: the newest step since the
+    last request that has no result yet (with a helper and a command started together, the one
+    still going). "" between steps and while the agent writes."""
+    path = _transcript(conv)
+    with _READ_LOCK:
+        r = _reader(path) if path else None
+        for m in reversed(r["out"][-40:] if r else []):
+            if m["role"] != "assistant":
+                break
+            for b in reversed(m["blocks"]):
+                if b["kind"] == "tool" and not b.get("done"):
+                    return b["label"]
+    return ""
 
 
 def messages(s, limit=160):
@@ -1314,8 +1641,14 @@ def _feed(st, o):
         raw = (_text_of(c) if isinstance(c, list) else c) or ""
         if raw.strip().startswith("[Request interrupted"):
             tail["open"] = tail["stopped"] = True
-        # skip tool_result echoes; keep real typed messages
+        # A step's result is not a message. It says where the result is, and how the step went.
         if isinstance(c, list) and any(isinstance(p, dict) and p.get("type") == "tool_result" for p in c):
+            for p in c:
+                sid = p.get("tool_use_id") if isinstance(p, dict) and p.get("type") == "tool_result" else None
+                step = st["steps"].get(sid) if isinstance(sid, str) else None
+                if step:
+                    step["res"] = st["off"]
+                    _step_result(step["card"], p, o.get("toolUseResult"))
             return
         if not _typed(o):
             return
@@ -1335,9 +1668,14 @@ def _feed(st, o):
             if p.get("type") == "text" and (p.get("text") or "").strip():
                 blocks.append({"kind": "text", "text": p["text"]})
             elif p.get("type") == "tool_use":
-                card = _tool_card(p)
+                try:
+                    card = _tool_card(p)
+                except Exception:  # noqa: BLE001  a step nobody can word is still a step that happened
+                    card = {"label": "A step", "tool": "dot"}
                 card["kind"] = "tool"
                 blocks.append(card)
+                if card.get("id"):
+                    st["steps"][card["id"]] = {"use": st["off"], "res": None, "card": card}
         # An answer is finished when the model ended its turn; a row that stops for a tool is
         # mid-work. A record that ends mid-work with the agent idle was cut off.
         # A request that died on an API error has an error row for an answer: still unfinished.
@@ -1376,7 +1714,7 @@ def _reader(path):
         else:
             same = False
         if not same:
-            st = {"pos": 0, "ino": info.st_ino, "mark": b"", "out": [], "asked": False,
+            st = {"pos": 0, "ino": info.st_ino, "mark": b"", "out": [], "asked": False, "steps": {}, "off": 0,
                   "tail": {"open": False, "stopped": False, "at": 0}}
             while len(_READERS) >= 16:
                 _READERS.pop(min(_READERS, key=lambda k: _READERS[k]["used"]))
@@ -1385,7 +1723,9 @@ def _reader(path):
         f.seek(st["pos"])
         data = f.read()
         cut = data.rfind(b"\n") + 1  # a row still being written waits for its newline
+        off = st["pos"]
         for line in data[:cut].split(b"\n"):
+            st["off"], off = off, off + len(line) + 1
             if not line:
                 continue
             try:
@@ -1397,6 +1737,8 @@ def _reader(path):
             st["mark"] = (st["mark"] + data[:cut])[-48:]
         if len(st["out"]) > _KEEP:
             del st["out"][:-_KEEP + 200]
+            held = {b.get("id") for m in st["out"] for b in m.get("blocks", ())}
+            st["steps"] = {k: v for k, v in st["steps"].items() if k in held}
     return st
 
 
@@ -2762,7 +3104,8 @@ def status(s):
     conv = (cur["conv"] if cur else "") or _sidecar(s)
     pane = _pane(cur["wid"] if cur else s)
     la = _read(cur["wid"] if cur else s, pane)
-    phrase, elapsed, step = _progress(pane) if la["activity"] == "working" else ("", None, "")
+    phrase, elapsed, _ = _progress(pane) if la["activity"] == "working" else ("", None, "")
+    step = _live_step(conv) if la["activity"] == "working" else ""
     # A chat whose own turn has ended while its helpers are still at it is at work, for the count.
     rest = [(w, _live_activity(w["wid"])) for w in wins if cur and w["wid"] != cur["wid"]]
     others = ["working" if o.get("activity") == "idle" and _agents(o) else o.get("activity") for _, o in rest]
@@ -2863,6 +3206,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, {"queue": queue_list(s)})
             if path == "/messages":
                 return self._send(200, chat(s, have=q.get("have", [""])[0]))
+            if path == "/step":
+                return self._send(200, step(s, q.get("conv", [""])[0], q.get("id", [""])[0]))
             if path == "/wait":
                 _SEEN[s] = time.time()
                 return self._send(200, wait(s, q.get("since", [""])[0]))

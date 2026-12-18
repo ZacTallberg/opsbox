@@ -73,6 +73,11 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   from reloads and the conversation continues. `kit` installs from a root-owned `/opt/opsbox-kit-<sha>`
   copy (the kit, the `opsbox-*` commands and the app template), runs its bring-up detached, and puts the
   previous kit back if the install does not complete. A new brief takes effect in a new conversation.
+- **The operator reads your steps, not your code.** The chat shows each step as one line of plain
+  words, and a tap opens the whole of it: the command and what it printed, a change line by line. For a
+  command that line is the description you give it, so give every command one, written for them: what
+  it is for ("Check that the new build is live"), not the command read aloud. A command with no
+  description is shown only as the names of what it ran.
 - **Each of the operator's chats runs in its own window and keeps running when they open another.**
   Multiple-choice questions and plan approvals are off because the page cannot answer them: ask in plain
   words when you must.

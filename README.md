@@ -53,6 +53,8 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 ## What the console does
 
 - Every chat runs in its own window and keeps running when you open another or close the page.
+- Each step the agent takes is one line of plain words in the chat. Tap it for the whole step: the
+  command and what it printed, or the change line by line.
 - Messages sent while the agent is busy are held and delivered in order; "Send now" cuts in.
 - A chat that was cut off (a crash, an API error, a reboot) is picked up again by itself.
 - Notifications to your own browser or phone when a chat finishes, needs you, or stops.
