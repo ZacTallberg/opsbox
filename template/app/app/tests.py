@@ -20,6 +20,18 @@ class BornWith(TestCase):
         self.assertContains(self.client.get("/icon.svg"), "<svg")
         self.assertContains(self.client.get("/"), 'rel="manifest"')
 
+    def test_names_get_a_colour_and_initials_of_their_own(self):
+        from .templatetags.look import hue, initials
+        self.assertEqual(hue("Lily"), hue(" lily "))
+        self.assertTrue(0 <= hue("Grandma Ruth") < 360)
+        self.assertEqual((initials("Grandma Ruth"), initials("lily"), initials("")), ("GR", "L", "?"))
+
+    def test_a_picture_someone_added_is_served_and_nothing_outside_it(self):
+        with tempfile.TemporaryDirectory() as d, override_settings(MEDIA_ROOT=d):
+            open(os.path.join(d, "face.jpg"), "wb").write(b"\xff\xd8picture")
+            self.assertEqual(b"".join(self.client.get("/media/face.jpg").streaming_content), b"\xff\xd8picture")
+            self.assertIn(self.client.get("/media/../settings.py").status_code, (400, 404))
+
     def test_health_answers(self):
         self.assertEqual(self.client.get("/health/").json()["status"], "ok")
 

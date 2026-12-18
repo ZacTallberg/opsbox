@@ -212,6 +212,101 @@ dialog.sheet::backdrop { background:rgba(10,6,8,.45); backdrop-filter:blur(3px);
   @view-transition { navigation:none; }
 }
 
+/* ---------- parts that show the subject, not a form ---------- */
+
+/* a person or a thing at a glance: <span class="avatar" style="--h:{{ hue }}">ML</span> (hue 0-359 from the name; .lg, .xl) */
+.avatar { --h:12; flex:0 0 auto; width:44px; height:44px; border-radius:50%; display:inline-grid; place-items:center; overflow:hidden;
+          font:700 .95rem/1 var(--body); letter-spacing:.02em; color:hsl(var(--h) 55% 22%);
+          background:linear-gradient(135deg, hsl(var(--h) 85% 82%), hsl(calc(var(--h) + 40) 80% 70%)); box-shadow:inset 0 0 0 2px rgba(255,255,255,.5); }
+.avatar img { width:100%; height:100%; object-fit:cover; }
+.avatar.lg { width:64px; height:64px; font-size:1.3rem; } .avatar.xl { width:104px; height:104px; font-size:2.1rem; }
+.avatars { display:flex; } .avatars .avatar { margin-left:-10px; box-shadow:0 0 0 3px var(--surface); } .avatars .avatar:first-child { margin-left:0; }
+@media (prefers-color-scheme: dark) { :root:not([data-scheme="light"]) .avatar { color:hsl(var(--h) 60% 92%); background:linear-gradient(135deg, hsl(var(--h) 45% 34%), hsl(calc(var(--h) + 40) 50% 26%)); } }
+
+/* a ring that fills: <svg class="ring" viewBox="0 0 120 120" style="--v:67"><circle class="track" cx="60" cy="60" r="52"/>
+   <circle class="fill" cx="60" cy="60" r="52" pathLength="100"/></svg>, inside .ring-wrap with a <b> in the middle */
+.ring-wrap { position:relative; display:inline-grid; place-items:center; width:var(--size, 120px); aspect-ratio:1; }
+.ring-wrap > b, .ring-wrap > span { position:absolute; text-align:center; font:var(--display-weight) 1.6rem/1 var(--display); }
+.ring { width:100%; height:100%; transform:rotate(-90deg); }
+.ring circle { fill:none; stroke-width:12; stroke-linecap:round; }
+.ring .track { stroke:color-mix(in srgb, currentColor 14%, transparent); }
+.ring .fill { stroke:var(--ring, var(--accent)); stroke-dasharray:var(--v, 0) 100; animation:ring-in 1.1s var(--ease) both; }
+@keyframes ring-in { from { stroke-dasharray:0 100; } }
+
+/* the one number they came for: <div class="countdown"><b>4</b><span>days until<br>Lily turns 9</span></div> */
+.countdown { display:flex; align-items:center; gap:16px; }
+.countdown b { font:var(--display-weight) clamp(4.2rem, 24vw, 7rem)/.85 var(--display); letter-spacing:-.05em; font-variant-numeric:tabular-nums;
+               background:linear-gradient(160deg, var(--count-1, var(--ink)) 35%, var(--count-2, var(--accent))); -webkit-background-clip:text;
+               background-clip:text; color:transparent; animation:pop .6s var(--spring) both; }
+.countdown span { font-size:1.05rem; line-height:1.3; opacity:.9; }
+.hero .countdown { --count-1:#fff; --count-2:color-mix(in srgb, var(--accent-2) 70%, #fff); }
+
+/* things in time: <ol class="timeline"><li><time>…</time><div>…</div></li></ol> */
+.timeline { list-style:none; margin:0; padding:0 0 0 22px; position:relative; }
+.timeline::before { content:""; position:absolute; left:6px; top:6px; bottom:6px; width:2px; border-radius:2px;
+                    background:linear-gradient(var(--accent), color-mix(in srgb, var(--accent-2) 60%, transparent)); }
+.timeline > li { position:relative; padding:0 0 18px 14px; }
+.timeline > li::before { content:""; position:absolute; left:-22px; top:5px; width:14px; height:14px; border-radius:50%; background:var(--surface);
+                         box-shadow:0 0 0 3px var(--accent); }
+.timeline > li.now::before { background:var(--accent); box-shadow:0 0 0 3px var(--accent), 0 0 0 9px color-mix(in srgb, var(--accent) 25%, transparent);
+                             animation:beat 2s ease-in-out infinite; }
+.timeline time { display:block; font:700 .74rem/1.2 var(--body); letter-spacing:.1em; text-transform:uppercase; color:var(--accent); margin-bottom:2px; }
+@keyframes beat { 50% { box-shadow:0 0 0 3px var(--accent), 0 0 0 14px transparent; } }
+
+/* days as squares, darker for more: <div class="heat"><i data-l="0..4" title="…"></i>…</div> (7 rows, a column a week) */
+.heat { display:grid; grid-auto-flow:column; grid-template-rows:repeat(7, 1fr); gap:4px; overflow-x:auto; }
+.heat i { width:14px; height:14px; border-radius:4px; background:color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.heat i[data-l="1"] { background:color-mix(in srgb, var(--accent) 30%, var(--surface)); }
+.heat i[data-l="2"] { background:color-mix(in srgb, var(--accent) 55%, var(--surface)); }
+.heat i[data-l="3"] { background:color-mix(in srgb, var(--accent) 80%, var(--surface)); }
+.heat i[data-l="4"] { background:var(--accent); }
+.heat i.today { outline:2px solid var(--ink); outline-offset:1px; }
+
+/* a little bar chart: <div class="bars"><i style="--v:40%" data-label="Jan"></i>…</div> */
+.bars { display:flex; align-items:flex-end; gap:6px; height:var(--height, 120px); padding-bottom:20px; }
+.bars i { flex:1; height:var(--v, 0%); min-height:3px; border-radius:6px 6px 3px 3px; position:relative;
+          background:linear-gradient(var(--accent-2), var(--accent)); animation:bar-up .8s var(--ease) both; animation-delay:calc(var(--i, 0) * 40ms); }
+.bars i.on { box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.bars i::after { content:attr(data-label); position:absolute; bottom:-19px; left:50%; transform:translateX(-50%); font-size:.68rem; color:var(--ink-2); white-space:nowrap; }
+@keyframes bar-up { from { height:0; } }
+
+/* cards that scroll sideways and snap: <div class="rail"><div class="card">…</div>…</div> */
+.rail { display:flex; gap:12px; overflow-x:auto; scroll-snap-type:x mandatory; padding:4px 20px 14px; margin:0 -20px; scrollbar-width:none; }
+.rail::-webkit-scrollbar { display:none; }
+.rail > * { flex:0 0 var(--w, 78%); scroll-snap-align:center; }
+
+/* a card with presence: .card.feature (a glowing edge), .card.ticket (a torn edge), .card.photo (a picture behind words) */
+.card.feature { border:0; position:relative; background:linear-gradient(var(--surface), var(--surface)) padding-box,
+                linear-gradient(135deg, var(--accent), var(--accent-2)) border-box; border:2px solid transparent; }
+.card.photo { position:relative; overflow:hidden; color:#fff; min-height:180px; display:flex; flex-direction:column; justify-content:flex-end;
+              background:var(--hero-1) center/cover no-repeat; border:0; }
+.card.photo::before { content:""; position:absolute; inset:0; background:linear-gradient(transparent 30%, rgba(0,0,0,.65)); }
+.card.photo > * { position:relative; }
+
+/* a backdrop with character behind a hero or a section: .art-dots, .art-grid, .art-waves */
+.art-dots { background-image:radial-gradient(color-mix(in srgb, currentColor 18%, transparent) 1.2px, transparent 1.3px); background-size:16px 16px; }
+.art-grid { background-image:linear-gradient(color-mix(in srgb, currentColor 8%, transparent) 1px, transparent 1px),
+            linear-gradient(90deg, color-mix(in srgb, currentColor 8%, transparent) 1px, transparent 1px); background-size:24px 24px; }
+.hero.art-dots, .hero.art-grid { background-color:var(--hero-1); }
+.hero .emblem { position:absolute; right:18px; top:16px; font-size:3.4rem; line-height:1; transform:rotate(8deg); filter:drop-shadow(0 10px 18px rgba(0,0,0,.35));
+                animation:bob 4s ease-in-out infinite; }
+
+/* empty is never blank: show what it will look like, faded, under the call to begin */
+.preview { position:relative; pointer-events:none; user-select:none; opacity:.55; filter:saturate(.6); }
+.preview::after { content:attr(data-label); position:absolute; top:10px; right:12px; font:700 .66rem/1 var(--body); letter-spacing:.14em;
+                  text-transform:uppercase; padding:6px 9px; border-radius:999px; background:var(--ink); color:var(--bg); opacity:.85; }
+
+/* a bottom bar of sections for an app with several: <nav class="tabbar"><a aria-current="page" href="/">🏠<span>Home</span></a>…</nav> */
+.tabbar { position:fixed; left:0; right:0; bottom:0; z-index:30; display:flex; justify-content:space-around; padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));
+          background:color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px); border-top:1px solid var(--line); }
+.tabbar a { display:grid; justify-items:center; gap:2px; font-size:1.3rem; line-height:1; text-decoration:none; color:var(--ink-2); padding:6px 14px; border-radius:14px; }
+.tabbar a span { font:600 .7rem/1 var(--body); }
+.tabbar a[aria-current="page"] { color:var(--accent); background:var(--tint); }
+body:has(.tabbar) .page { padding-bottom:96px; }
+
+/* confetti for a moment worth it: appConfetti() from the script, or data-confetti on any element on the page */
+.confetti { position:fixed; inset:0; pointer-events:none; z-index:60; }
+
 /* ---------- wider screens ---------- */
 @media (min-width:900px) {
   .hero { padding:44px 44px 40px; }

@@ -10,4 +10,5 @@ urlpatterns = [
     path("sso/", views.sso, name="sso"),
     path("manifest.webmanifest", views.manifest, name="manifest"),
     path("icon.svg", views.icon, name="icon"),
+    path("media/<path:path>", views.media, name="media"),
 ]

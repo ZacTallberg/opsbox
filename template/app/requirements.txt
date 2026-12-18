@@ -1,3 +1,4 @@
 Django==6.0.3
 uvicorn[standard]==0.52.3
 whitenoise==6.8.2
+pillow==13.0.0

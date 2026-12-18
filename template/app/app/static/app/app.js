@@ -74,6 +74,26 @@
   // The row just added or changed is shown: redirect to a URL ending #item-<id> and give the row that id.
   if (location.hash.indexOf("#item-") === 0) { var f = document.getElementById(location.hash.slice(1)); if (f) { f.classList.add("fresh"); f.scrollIntoView({ block: "center" }); } }
 
+  // A burst of confetti in the app's own colours: appConfetti(), or data-confetti on an element of the page.
+  function confetti() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    var cv = document.createElement("canvas"), cx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1, cs = getComputedStyle(document.documentElement);
+    var cols = [cs.getPropertyValue("--accent"), cs.getPropertyValue("--accent-2"), "#ffd166", "#ffffff", "#7bdff2"].map(function (c) { return c.trim() || "#e2553b"; });
+    cv.className = "confetti"; cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; cv.style.width = innerWidth + "px"; cv.style.height = innerHeight + "px";
+    document.body.appendChild(cv); cx.scale(dpr, dpr);
+    var ps = []; for (var i = 0; i < 140; i++) ps.push({ x: innerWidth / 2 + (Math.random() - .5) * 80, y: innerHeight * .35, vx: (Math.random() - .5) * 13,
+      vy: -Math.random() * 13 - 4, r: Math.random() * 6 + 4, a: Math.random() * 6.3, va: (Math.random() - .5) * .3, c: cols[i % cols.length] });
+    var t0 = performance.now();
+    (function frame(t) {
+      cx.clearRect(0, 0, innerWidth, innerHeight);
+      ps.forEach(function (p) { p.vy += .32; p.vx *= .985; p.x += p.vx; p.y += p.vy; p.a += p.va;
+        cx.save(); cx.translate(p.x, p.y); cx.rotate(p.a); cx.fillStyle = p.c; cx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); cx.restore(); });
+      if (t - t0 < 3200) requestAnimationFrame(frame); else cv.remove();
+    })(t0);
+  }
+  window.appConfetti = confetti;
+  if (document.querySelector("[data-confetti]")) setTimeout(confetti, 350);
+
   // The header gets a line under it once the page scrolls.
   var top = document.querySelector(".top");
   if (top) addEventListener("scroll", function () { top.style.borderBottomColor = scrollY > 4 ? "var(--line)" : "transparent"; }, { passive: true });

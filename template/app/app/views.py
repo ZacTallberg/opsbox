@@ -53,6 +53,15 @@ def icon(request):
     return resp
 
 
+def media(request, path):
+    """Pictures people added (an ImageField saves under /app/data/media). For a private app, wrap this in
+    operator_required like its pages, so a stranger cannot fetch them by address."""
+    from django.views.static import serve
+    resp = serve(request, path, document_root=settings.MEDIA_ROOT)
+    resp["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
 def health(request):
     return JsonResponse({"status": "ok", "app": settings.APP_NAME, "build": "build-" + _sha()})
 

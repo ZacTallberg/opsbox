@@ -98,6 +98,7 @@ STORAGES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 MEDIA_ROOT = DATA_DIR / "media"
+MEDIA_URL = "/media/"
 
 # Signing in through the operator console (README.md, "Signing in"). Off until SSO_KEY is set.
 OPERATOR_USERNAME = os.environ.get("OPERATOR_USERNAME", "__OPERATOR__")
