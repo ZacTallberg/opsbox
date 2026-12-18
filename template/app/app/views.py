@@ -7,6 +7,7 @@ from django.core import signing
 from django.db import IntegrityError
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.html import escape
 
 from .context import _sha
 from .models import UsedPass
@@ -29,6 +30,27 @@ def home(request):
 def robots(request):
     """Search engines are told to stay out while NOINDEX=1, and are welcome otherwise."""
     return HttpResponse("User-agent: *\n" + ("Disallow: /\n" if settings.NOINDEX else "Allow: /\n"), content_type="text/plain")
+
+
+def manifest(request):
+    """Lets a phone keep the app on its home screen and open it full screen, like an app of its own."""
+    return JsonResponse({"name": settings.APP_TITLE, "short_name": settings.APP_TITLE[:12], "start_url": "/", "display": "standalone",
+                         "background_color": "#ffffff", "theme_color": settings.APP_COLOR,
+                         "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]},
+                        content_type="application/manifest+json")
+
+
+def icon(request):
+    """The app's icon: its first letter on its colour. Replace it with a drawing of its own when there is one."""
+    letter = escape((settings.APP_TITLE.strip() or "A")[0].upper())
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+           '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s" stop-opacity=".72"/></linearGradient></defs>'
+           '<rect width="512" height="512" rx="112" fill="%s"/><rect width="512" height="512" rx="112" fill="url(#g)"/>'
+           '<text x="256" y="338" text-anchor="middle" font-family="Georgia,serif" font-size="280" font-weight="700" fill="#fff">%s</text></svg>'
+           % (settings.APP_COLOR, settings.APP_COLOR, "#1b1416", letter))
+    resp = HttpResponse(svg, content_type="image/svg+xml")
+    resp["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 
 def health(request):

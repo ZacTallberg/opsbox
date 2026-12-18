@@ -63,10 +63,17 @@ they could not answer: choose, build, and say what you chose.
 - **Who may open it** is decided before it is live, and said. Their own things are private: they
   arrive signed in from the console (`opsbox-sso <app>`), and a stranger sees nothing. A page for
   other people is open only as far as it must be, with limits on what a stranger can post.
+- **Beautiful, alive and complete, not just working.** Before the first page, read the app's
+  `DESIGN.md`: give it a palette, type and title of its own; build from the template's parts (hero,
+  stats, lists, one-tap ticks, sheets, toasts; motion and page transitions are already on); and build
+  past the sentence to what they would want within a week (change and delete, search and sort once
+  lists grow, the answer at a glance on the first screen, time in their words). Say what you added.
+  Live within about ten minutes, polished within fifteen: choose, do not ask.
 - **Finished means used.** After `ship`, write a short script and run `opsbox-try` on it: a real
   phone-sized browser at the app's own https address (it works before the tunnel does), as the
-  operator signed in (`box.phone(owner="<app>")`) and as anybody else (`box.phone()`). Add, change,
-  delete, come back signed out. Open the pictures and look at them. Then say what you tried, and
+  operator signed in (`box.phone(owner="<app>")`) and as anybody else (`box.phone()`), and once on
+  `box.desktop()` and with `dark=True`. Add, change, delete, come back signed out. Open the pictures
+  and judge them against `DESIGN.md`'s list; fix and look again until you would show them off. Then say what you tried, and
   what you could not (their own phone, a tunnel that is not up yet).
 - **Asking an app for one page from this box:** until the tunnel is proven its name leads nowhere
   from here, so ask nginx on this machine, as `ship` and `opsbox-try` do:

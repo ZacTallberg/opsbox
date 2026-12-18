@@ -1,19 +1,28 @@
-<!doctype html>
-<html lang="en">
+{% load static %}<!doctype html>
+<html lang="en" data-palette="{% block palette %}ember{% endblock %}" data-type="{% block type %}warm{% endblock %}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="build" content="build-{{ build_sha }}">
-<title>{% block title %}__APP__{% endblock %}</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem; }
-  h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
-  .muted { opacity: .7; }
-</style>
+<meta name="theme-color" content="{% block theme_color %}#fbf7f2{% endblock %}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="{{ app_title }}">
+<title>{% block title %}{{ app_title }}{% endblock %}</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="{% static 'app/fonts/inter.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{% static 'app/app.css' %}">
+<script src="{% static 'app/app.js' %}" defer></script>
+{% block head %}{% endblock %}
 </head>
 <body>
-<main>{% block body %}{% endblock %}</main>
+<div class="page{% block page_class %}{% endblock %}">
+  <nav class="top">
+    <a class="brand" href="/"><span class="dot"></span>{{ app_title }}</a>
+    <div class="row">{% block top_actions %}{% endblock %}</div>
+  </nav>
+  <main>{% block body %}{% endblock %}</main>
+</div>
+{% if messages %}<div class="toasts" role="status">{% for m in messages %}<div class="toast{% if m.level_tag == 'error' %} error{% endif %}">{{ m }}</div>{% endfor %}</div>{% endif %}
 </body>
 </html>

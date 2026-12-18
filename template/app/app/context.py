@@ -16,6 +16,11 @@ def build_sha(request):
     return {"build_sha": _sha()}
 
 
+def app_info(request):
+    from django.conf import settings
+    return {"app_title": settings.APP_TITLE, "app_color": settings.APP_COLOR}
+
+
 class NoIndexMiddleware:
     """With NOINDEX=1 every answer tells search engines to leave it out (settings.NOINDEX)."""
 

@@ -7,6 +7,10 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 APP_NAME = "__APP__"
+# What people see: the name at the top of every page, on the home-screen icon and in the tab. Its colour
+# is the icon's and the phone's bar; keep it the palette's accent (app.css).
+APP_TITLE = "__APP_TITLE__"
+APP_COLOR = "#e2553b"
 
 # Dokku mounts persistent storage at /app/data; the database lives there so it survives every ship.
 DATA_DIR = Path("/app/data") if Path("/app/data").is_dir() else BASE_DIR
@@ -65,6 +69,7 @@ TEMPLATES = [{
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
         "app.context.build_sha",
+        "app.context.app_info",
     ]},
 }]
 

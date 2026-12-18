@@ -14,6 +14,12 @@ class BornWith(TestCase):
     def test_the_front_page_says_which_build_it_is(self):
         self.assertContains(self.client.get("/"), '<meta name="build" content="build-')
 
+    def test_it_can_live_on_a_home_screen(self):
+        m = self.client.get("/manifest.webmanifest").json()
+        self.assertEqual((m["display"], m["icons"][0]["src"]), ("standalone", "/icon.svg"))
+        self.assertContains(self.client.get("/icon.svg"), "<svg")
+        self.assertContains(self.client.get("/"), 'rel="manifest"')
+
     def test_health_answers(self):
         self.assertEqual(self.client.get("/health/").json()["status"], "ok")
 

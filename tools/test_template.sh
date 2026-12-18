@@ -11,7 +11,7 @@ check() { if [ "$2" = ok ]; then echo "ok   $1"; else echo "FAIL $1 ${3:-}"; bad
 trap 'D rm -f "$name" "$name-quiet" "$name-sso" >/dev/null 2>&1; D rmi -f "$tag" >/dev/null 2>&1; find "$t" -depth -delete 2>/dev/null' EXIT
 cp -r "$src" "$t/app"
 find "$t/app" -type f \( -name '*.py' -o -name '*.md' -o -name '*.html' -o -name 'Dockerfile' \) -print0 \
-  | xargs -0 sed -i -e 's|__APP_UPPER__|DEMO|g' -e 's|__APP__|demo|g' -e 's|__DOMAIN__|check.test|g' -e 's|__ABOUT__|A demo.|g' \
+  | xargs -0 sed -i -e 's|__APP_TITLE__|Demo|g' -e 's|__APP_UPPER__|DEMO|g' -e 's|__APP__|demo|g' -e 's|__DOMAIN__|check.test|g' -e 's|__ABOUT__|A demo.|g' \
       -e 's|__OPS_HOST__|ops.check.test|g' -e 's|__OPERATOR__|operator|g'
 echo abc1234 > "$t/app/app/build_sha.txt"
 out="$(D build -q -t "$tag" "$t/app" 2>&1)" || { echo "FAIL the template's image builds: $out"; exit 1; }
@@ -25,6 +25,13 @@ up() {  # <name> <port> [docker run options]
   for _ in $(seq 1 40); do ask "$p" /health/ 2>/dev/null | grep -q '"status"' && return 0; sleep 1; done; return 1; }
 up "$name" "$port" || { echo "FAIL the template's app starts: $(D logs "$name" 2>&1 | tail -5)"; exit 1; }
 check "the front page carries the build stamp" "$(ask "$port" / | grep -q 'content="build-abc1234"' && echo ok)"
+look() {  # the stylesheet the front page names, a typeface it names, the icon and the manifest, as served
+  local home css sheet font; home=$(ask "$port" /); css=$(printf '%s' "$home" | grep -o '/static/app/app\.[0-9a-f]*\.css' | head -1)
+  [ -n "$css" ] || return 1; sheet=$(ask "$port" "$css"); font=$(printf '%s' "$sheet" | grep -o 'fonts/inter\.[0-9a-f]*\.woff2' | head -1)
+  [[ "$sheet" == *@font-face* && -n "$font" && "$home" == *"<h1>Demo</h1>"* ]] || return 1
+  [[ "$(ask "$port" "/static/app/$font" | head -c 600 | tr -d '\r')" == *$'\n'[Cc]ontent-[Tt]ype:\ font/woff2* ]] || return 1
+  [[ "$(ask "$port" /icon.svg)" == *"<svg"* && "$(ask "$port" /manifest.webmanifest)" == *'"display": "standalone"'* ]]; }
+check "every app is born with its look: the stylesheet, its typefaces, a home-screen icon and its title" "$(look && echo ok)"
 check "search engines are welcome unless told otherwise" "$(ask "$port" /robots.txt | grep -q '^Allow: /' && ! ask "$port" / | grep -qi '^x-robots-tag' && echo ok)" "$(ask "$port" /robots.txt | tail -3)"
 up "$name-quiet" "$((port + 1))" -e NOINDEX=1 || { echo "FAIL the template's app starts with NOINDEX=1: $(D logs "$name-quiet" 2>&1 | tail -5)"; exit 1; }
 check "with NOINDEX=1 every answer and robots.txt keep them out" "$(ask "$((port + 1))" /robots.txt | grep -q '^Disallow: /' && ask "$((port + 1))" / | grep -qi '^x-robots-tag: noindex' && echo ok)" "$(ask "$((port + 1))" / | head -12)"

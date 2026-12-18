@@ -13,8 +13,9 @@ dest="${OPSBOX_WORK:-$HOME/work}/$slug"
 [ ! -e "$dest" ] || { echo "$dest exists" >&2; exit 1; }
 mkdir -p "$(dirname "$dest")"
 cp -r /usr/local/share/opsbox/template/app "$dest"
+title=$(printf '%s' "$slug" | sed 's/-/ /g; s/\b./\u&/g')
 find "$dest" -type f \( -name '*.py' -o -name '*.md' -o -name '*.html' -o -name 'Dockerfile' -o -name '*.toml' \) -print0 \
-  | xargs -0 sed -i -e "s|__APP_UPPER__|$(printf '%s' "$slug" | tr 'a-z-' 'A-Z_')|g" -e "s|__APP__|$slug|g" -e "s|__DOMAIN__|$OPSBOX_DOMAIN|g" -e "s|__ABOUT__|$(printf '%s' "$about" | sed 's/[|&\\]/\\&/g')|g" \
+  | xargs -0 sed -i -e "s|__APP_TITLE__|$title|g" -e "s|__APP_UPPER__|$(printf '%s' "$slug" | tr 'a-z-' 'A-Z_')|g" -e "s|__APP__|$slug|g" -e "s|__DOMAIN__|$OPSBOX_DOMAIN|g" -e "s|__ABOUT__|$(printf '%s' "$about" | sed 's/[|&\\]/\\&/g')|g" \
       -e "s|__OPS_HOST__|${OPSBOX_OPS_HOST:-ops.$OPSBOX_DOMAIN}|g" -e "s|__OPERATOR__|${OPSBOX_OPERATOR:-operator}|g"
 [ -d "/srv/git/$slug.git" ] || opsbox-mirror "$slug" >/dev/null
 cd "$dest"

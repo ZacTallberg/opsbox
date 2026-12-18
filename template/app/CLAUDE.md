@@ -31,7 +31,10 @@ __ABOUT__
   operator's phone arriving signed in, `box.phone()` is anybody else, `box.shot(page, "name")` is a
   picture to open and look at (`opsbox-try -h` has the rest). Add, change, delete, come back signed
   out, in the browser, on the live address. `opsbox-shot <address>` is one picture with no script.
-- Keep pages short and plain on a phone first (390x844); `opsbox-try` reports a page that scrolls sideways.
+- **How it looks and feels is half the job:** read `DESIGN.md` before the first page. Give the app its own
+  palette, type and title, build from the parts in `app/static/app/app.css`, make it complete (their
+  next wish already there), and look at it on a phone, a computer and in dark mode before answering.
+  Phone first (390x844); `opsbox-try` reports a page that scrolls sideways.
 - **On a schedule:** a management command plus `app.json` at the top of the repository,
   `{"cron": [{"command": "python manage.py <command>", "schedule": "0 3 * * *"}]}`.
   Dokku runs it in a container of the live image with the same data; `sudo dokku cron:list __APP__`
