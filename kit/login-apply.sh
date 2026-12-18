@@ -18,7 +18,9 @@ case "$tok" in *[!A-Za-z0-9_.~+/=-]*) echo "login: the token in $ENVF has charac
 want="$(printf %s "$tok" | sha256sum | cut -c1-12)"
 as() { runuser -u "$U" -- "$@"; }
 if as tmux -L "$SOCK" list-sessions >/dev/null 2>&1; then
-  have="$(as tmux -L "$SOCK" show-environment -g CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null | sed 's/^[^=]*=//' | tr -d '\n' | sha256sum | cut -c1-12)"
+  # A backbone started before there was a sign-in holds none: tmux then answers with an error,
+  # which is "none", not a reason to stop.
+  have="$({ as tmux -L "$SOCK" show-environment -g CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null || true; } | sed 's/^[^=]*=//' | tr -d '\n' | sha256sum | cut -c1-12)"
   if [ "$have" != "$want" ]; then
     conf="$(mktemp /run/console-login.XXXXXX)"
     trap 'rm -f "$conf"' EXIT
@@ -35,7 +37,9 @@ fi
 for unit in "$@"; do
   pid="$(systemctl show -p MainPID --value "$unit" 2>/dev/null || true)"
   [ -n "$pid" ] && [ "$pid" != 0 ] || continue
-  has="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^CLAUDE_CODE_OAUTH_TOKEN=//p' | tr -d '\n' | sha256sum | cut -c1-12)"
+  # The service may be restarted under this look (the path unit and a person can both run this):
+  # a process that has gone holds nothing, and is not a reason to stop either.
+  has="$({ tr '\0' '\n' < "/proc/$pid/environ" || true; } 2>/dev/null | sed -n 's/^CLAUDE_CODE_OAUTH_TOKEN=//p' | tr -d '\n' | sha256sum | cut -c1-12)"
   if [ "$has" != "$want" ]; then
     systemctl restart "$unit"
     echo "login: restarted $unit (it held sign-in $has)"

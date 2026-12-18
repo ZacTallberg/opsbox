@@ -95,8 +95,10 @@ The agent then runs `sudo install/30-agent.sh verify`, which makes one real requ
 what came back. If your plan does not include the configured model, that is where you find out: set
 `OPSBOX_MODEL` in `/etc/opsbox/opsbox.env` (for example `opus` or `sonnet`) and verify again.
 
-Switching to another Claude account later is the same four steps; the old token is kept so you can go
-back ([RUNBOOK.md](RUNBOOK.md), "Switching Claude account").
+Switching to another Claude account later is the same four steps, with `sudo opsbox-setup agent token`
+for the last one (it runs the box's current script; the folder you installed from grows old). The
+console follows by itself, and the old token is kept so you can go back ([RUNBOOK.md](RUNBOOK.md),
+"Switching Claude account").
 
 ## 4. Choose the console password
 

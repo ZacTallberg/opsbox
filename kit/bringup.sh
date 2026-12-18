@@ -413,7 +413,10 @@ fi
 sleep 2
 systemctl restart opsbox-termd.service opsbox-api.service
 systemctl enable -q --now opsbox-login.path
-bash "$CTRL/login-apply.sh" "$U" ops opsbox-api.service opsbox-termd.service | sed 's/^/   /'
+# The two services were started a moment ago and read the file then: only the backbone is looked at.
+# A sign-in file this cannot use is said, and is not a reason to leave the console half installed.
+bash "$CTRL/login-apply.sh" "$U" ops 2>&1 | sed 's/^/   /' \
+  || echo "   WARN: the sign-in to Claude was not applied (the line above says why); the rest is installed"
 sleep 2
 for s in opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
 

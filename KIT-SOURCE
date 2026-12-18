@@ -1,7 +1,7 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit 8de86db
+commit 2f1fa2c
 68c57a31774db1dcc99bcff0c1f1c3e09a7576ef7174b6a2cf79488bbd0a0f08  kit/console_api.py
 22a94abee2461719988a5efd814e8f700e75b9997a231c19d8e600b5acc4df60  kit/term_server.py
 f949225881c2e9759fe431845052f9f039a4bf4e623a9117cab2c1829e1724de  kit/claude-launch.sh
@@ -13,7 +13,7 @@ bbfe2a6efd3d561887285e0cee9772ffbbaf1cdb5f9624cf4f60f24245954e4c  kit/tool-log.p
 1ccb84045b7eee883d742091a06b6946529942b93309423b387951c4e371b2be  kit/console-firewall.sh
 db19e884fa71bbb6db4ed35075122e990b2043f4a0427b185a9504010f39beb1  kit/storage-gate.sh
 df2717faffc9527fa8b57d6199cb79de28feadc4c1de4db748b05a4dad3b681e  kit/log-files.sh
-bee87e6ff16a3081f519131001cdd7943c435acffe251a43a14bd295128569e8  kit/login-apply.sh
+064416a9dcdf04164d984744d064bc59cdade620d479417559b444849408195c  kit/login-apply.sh
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  console/studio/__init__.py
 79646d63c42f26a02da6c59a255d500904c272d40e928b1516ee4f6154d10fc4  console/studio/apps.py
 638c47873f23dbf9130642c43b2d8b1c35f614ce6855d7722cd3f2716cddff3a  console/studio/models.py
@@ -34,7 +34,7 @@ fe1937de50c1c22702fb71fa06ae0522cb08d4879208df23ab465f8e74137ac4  tools/test_con
 7c983925b518e924fa100f94007269b441cb2692168c49f5b96a26aaac7ce9c0  tools/test_console_firewall.sh
 1cdae51c8680260c15d867ec3cd558a024f7d28645a741053d59d9a625e87a2c  tools/test_storage_gate.sh
 f2ae4f77d2325e48b21a9053070f62e0243f3ea24d0a39d9bb9f35e9ae48a730  tools/test_log_files.sh
-7be8f8b5aa26a8de63e3d38f9ab1783d4d1b3f327b1157ad2db144bca38892c9  tools/test_login_apply.sh
+961ac4455a00323b0c36d8268f7c03e2da2e2fff54b1d5555dd230c8405747f4  tools/test_login_apply.sh
 20cd3951e582d89bbedbf3e2784a6fd03a7ec0cc6988a6fa498915a99b6d5598  tools/fake_claude.sh
 ba70c1e6d10e2b7650fc848fc53a110ee8f8976ece93a7f57053cf86093aad21  tools/check_console_page.py
 d2596a5d0fcdb042be3f50e72d38d73496aa9230e4d641a10ddb6010baf80199  tools/check_console_page.sh

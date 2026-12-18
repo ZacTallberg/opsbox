@@ -23,13 +23,18 @@ cmd="${1:-}"
 # The sign-in is the one file $TOKFILE. The console follows a change to it by itself (a path unit runs
 # kit/login-apply.sh): the tmux server that holds the conversations is given the new token without
 # being restarted, the two services are restarted, and the control service moves each chat over once
-# it is idle. It is run here as well so the answer is on the screen. The token is never on a command line.
+# it is idle. Its answer is shown here. The token is never on a command line.
 hand_over() {
   systemctl is-active -q opsbox-tmux.service 2>/dev/null || { note "the console services are not installed yet: they read the token when they are"; return 0; }
-  local apply; apply="$(getent passwd "$AGENT" | cut -d: -f6)/claude-control/login-apply.sh"
-  if [ -f "$apply" ]; then
-    bash "$apply" "$AGENT" ops opsbox-api.service opsbox-termd.service | sed 's/^/   /'
-    note "new chats use this sign-in from now on. An idle chat moves to it within a minute, a chat at work when it finishes."
+  if [ -f /etc/systemd/system/opsbox-login.service ]; then
+    # The path unit has seen the file change already. Starting the same unit waits for that run,
+    # or makes one more after it: never two at once.
+    if systemctl start opsbox-login.service; then
+      journalctl -u opsbox-login.service -o cat -n 8 --since "-2min" 2>/dev/null | grep '^login:' | sed 's/^/    /' || true
+      note "new chats use this sign-in from now on. An idle chat moves to it within a minute, a chat at work when it finishes."
+    else
+      warn "the console did not take the new sign-in: sudo journalctl -u opsbox-login.service -n 20 says why"
+    fi
     return 0
   fi
   # A kit from before the follower: hand the token over through a private file.
@@ -39,7 +44,7 @@ hand_over() {
   sudo -u "$AGENT" tmux -L ops source-file "$f"; rm -f "${f:?}"
   systemctl restart opsbox-api.service
   note "new chats use this token from now on. Chats already open keep the one they started with:"
-  note "sudo opsbox-setup agent move-chats restarts the idle ones (their conversations are resumed)."
+  note "sudo install/30-agent.sh move-chats restarts the idle ones (their conversations are resumed)."
 }
 
 case "$cmd" in
@@ -70,7 +75,8 @@ case "$cmd" in
     case "$tok" in sk-ant-oat*) ;; *) die "that is not a setup-token token (those start with sk-ant-oat). An API key (sk-ant-api...) is a different thing: docs/HUMAN-STEPS.md step 3" ;; esac
     umask 077
     # The token in use until now is kept beside the new one: going back is `30-agent.sh previous`.
-    if [ -s "$TOKFILE" ] && ! grep -qxF "CLAUDE_CODE_OAUTH_TOKEN=$tok" "$TOKFILE"; then cp -p "$TOKFILE" "$TOKFILE.previous"; fi
+    # (compared through a pipe: printf is the shell's own, so the token is on no command line.)
+    if [ -s "$TOKFILE" ] && ! printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" | cmp -s - "$TOKFILE"; then cp -p "$TOKFILE" "$TOKFILE.previous"; fi
     printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$TOKFILE"
     unset tok
     chown root:root "$TOKFILE"; chmod 600 "$TOKFILE"
@@ -103,8 +109,9 @@ case "$cmd" in
     # As nobody, in an empty folder, with nothing saved: the answer says only whether the token and model work.
     d=$(mktemp -d); chmod 755 "$d"; chown nobody "$d"
     set +e
+    # The token goes down in the environment, which other accounts cannot read; a command line they can.
     out=$(cd "$d" && set -a && . "$TOKFILE" && set +a && \
-      runuser -u nobody -- env HOME="$d" CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN" DISABLE_AUTOUPDATER=1 \
+      runuser -u nobody -- env HOME="$d" DISABLE_AUTOUPDATER=1 \
         timeout 120 claude -p "Reply with the single word READY." --model "$model" --effort low --tools "" \
         --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
     rc=$?

@@ -116,7 +116,9 @@ which step is next and what it is waiting for. `sudo opsbox-doctor` shows the sa
 
 ## Taking it out
 
-`sudo systemctl disable --now opsbox-tmux opsbox-termd opsbox-api opsbox-firewall opsbox-log-offbox.timer cloudflared`,
+`sudo systemctl disable --now opsbox-firewall opsbox-login.path opsbox-storage-gate.timer opsbox-log-offbox.timer`
+first (the firewall unit keeps the two console services up while it is active, and takes them down
+with it), then `sudo systemctl disable --now opsbox-termd opsbox-api opsbox-tmux cloudflared`,
 remove `/etc/systemd/system/opsbox-*`, `/etc/cron.d/opsbox-*`, `/usr/local/bin/opsbox-*`, `ship` and
 `chatwork` there, the agent account, and `/etc/opsbox`. `sudo dokku apps:destroy <app>` removes an app
 and `/var/lib/dokku/data/storage/<app>` its data. In Cloudflare, delete the tunnel and the `*` record.

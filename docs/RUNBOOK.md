@@ -73,7 +73,7 @@ The console reads the CLI's own screen, so the version is pinned and moved on pu
 3. Point the tests at the new fixture where they name the old one, set `OPSBOX_CLAUDE_VERSION` in
    `install/opsbox.env.example` and in `/etc/opsbox/opsbox.env`, and run `tools/check-console.sh`.
 4. Commit, push, `tools/ship-console.sh kit`.
-5. Start a chat on a long step and watch `tmux -L ops list-windows -a -F '#{@conv} #{window_activity}'`
+5. Start a chat on a long step and watch `sudo -u <agent> tmux -L ops list-windows -a -F '#{@conv} #{window_activity}'`
    for a minute: the working chat's number must move every second or two. The console restarts an
    agent whose screen says working and has stopped moving ([ADR 0023](ADR/0023-a-chat-that-says-working-must-be-moving.md)),
    so a version that draws less often would be restarted while it works.

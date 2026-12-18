@@ -53,7 +53,7 @@ grep -q 'model-override' "$tmp/kit/claude-launch.sh" && grep -q 'CONSOLE_FALLBAC
 grep -q 'CONSOLE_ASK_WAIT=' "$b" || { echo "FAIL: a question nobody answers would hold its chat for good"; exit 1; }
 grep -q "for f in .*login-apply.sh.*; do install" "$b" && grep -q 'opsbox-login.path' "$b" || { echo "FAIL: a changed sign-in to Claude would no longer reach the console by itself"; exit 1; }
 grep -q 'CONSOLE_SIGNOUT_MARK=' "$b" || { echo "FAIL: signing out every device would leave open terminals and notifications behind"; exit 1; }
-if sed -n '/^common="/,/^RestartSec=[0-9]*"$/p' "$b" | grep -n 'SIGNOUT_MARK\|ASK_WAIT\|NTFY'; then echo "FAIL: a setting of the two services was put in the text the backbone's unit shares: installing it would end every conversation"; exit 1; fi
+if { sed -n '/^common="/,/^RestartSec=[0-9]*"$/p' "$b"; sed -n '/opsbox-tmux.service <<UNIT/,/^UNIT$/p' "$b"; } | grep -n 'SIGNOUT_MARK\|ASK_WAIT\|NTFY'; then echo "FAIL: a setting of the two services was put in the text the backbone's unit shares: installing it would end every conversation"; exit 1; fi
 grep -q 'Upholds=opsbox-termd.service opsbox-api.service' "$b" || { echo "FAIL: one failed run of the firewall unit at boot would leave the console down"; exit 1; }
 grep -q 'git archive HEAD kit bin template install' "$tmp/tools/ship-console.sh" && grep -q 'cp -r ../install /usr/local/share/opsbox/install' "$b" || { echo "FAIL: an update would leave the box with the setup scripts it was first installed with (opsbox-setup)"; exit 1; }
 grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }

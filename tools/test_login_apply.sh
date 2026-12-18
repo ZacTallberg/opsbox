@@ -22,4 +22,11 @@ check "a file whose token is not a token is refused and nothing runs" "$([ "$rc"
 : > "$t/oauth.env"
 sudo env CLAUDE_LOGIN_ENV="$t/oauth.env" bash "$script" "$me" "$sock" >/dev/null 2>&1; rc=$?
 check "an empty file changes nothing" "$([ "$rc" = 0 ] && [ "$(held)" = sk-ant-2nd-BBBB_bb-2 ] && echo ok)" "rc=$rc"
+# A backbone started before there was any sign-in (a console installed first, linked afterwards).
+tmux -L "$sock" kill-server 2>/dev/null; sleep 0.3
+env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_OAUTH_TOKEN tmux -L "$sock" new-session -d -s keep "tail -f /dev/null"
+tmux -L "$sock" set-environment -g -u CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null
+printf 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-third-CCCC\n' > "$t/oauth.env"
+out="$(sudo env CLAUDE_LOGIN_ENV="$t/oauth.env" bash "$script" "$me" "$sock" opsconsole-no-such-unit.service 2>&1)"; rc=$?
+check "a backbone that held no sign-in is given the first one" "$([ "$rc" = 0 ] && [ "$(held)" = sk-ant-third-CCCC ] && echo ok)" "rc=$rc $out"
 exit $bad
