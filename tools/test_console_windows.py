@@ -27,7 +27,8 @@ env = {
     "CC_CLAUDE_FLAGS": "--dangerously-skip-permissions", "CONSOLE_MAX_LIVE": "3", "TERM_TMUX_SESSION": "keep",
 }
 os.environ.update(env)
-for k in ("TMUX", "TMUX_PANE"):
+# Nothing of the chat that runs this check reaches its scratch server: its own id least of all.
+for k in ("TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT"):
     os.environ.pop(k, None)
 spec = importlib.util.spec_from_file_location("console_api", api_path)
 c = importlib.util.module_from_spec(spec)
@@ -35,6 +36,9 @@ spec.loader.exec_module(c)
 
 S = "u-test"
 bad = 0
+# Told to stop (the check that runs this failed elsewhere), it still closes its tmux server below.
+import signal
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
 
 
 def check(name, ok, detail=""):
@@ -224,7 +228,7 @@ try:
     c.resume(S, cur)
     c.submit(S, "ask")
     until(lambda: act(cur) == "needs-you")
-    c._ASKING[w_cur["wid"]] = time.time() - 20
+    c._ASKING[w_cur["wid"]] = (c._ask_key(c._pane(w_cur["wid"])), time.time() - 20)
     r = c.submit(S, "ok")
     check("a plain ok typed under a question allows it and is not typed into the chat",
           r.get("state") == "answered" and until(lambda: record(cur).count("approved") == 2) and "ok" not in record(cur), (r, record(cur)))
@@ -455,6 +459,22 @@ try:
         r2 = call("/restore", {"id": gone})
         check("POST /delete takes a chat out of the list and POST /restore puts it back",
               had and r.get("ok") and not after and r2.get("ok") and gone in ids(), (had, r, after, r2))
+        # Asking to read under a name nobody has signed in with starts nothing. On 2026-12-18 a check
+        # that asked for one step as "nobody" left a session, with an agent in it, on the live server.
+        def as_ghost(path, body=None):
+            req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Console-User": "ghost", "Content-Type": "application/json"},
+                                         data=None if body is None else json.dumps(body).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    return json.loads(resp.read())
+            except Exception as exc:  # noqa: BLE001
+                return {"error": str(exc)}
+        for path in ("/messages", "/conversations", "/queue", "/reply", "/wait?since=x", "/step?id=x"):
+            as_ghost(path)
+        for path in ("/interrupt", "/respond", "/notify", "/dismiss", "/queue/remove"):
+            as_ghost(path, {"id": "x", "title": "t", "decision": "deny"})
+        check("reading, or an action that needs no session, never starts a session for the name it is asked under",
+              c._tmux("has-session", "-t", "u-ghost").returncode != 0, c._tmux("list-sessions", "-F", "#S").stdout.split())
     finally:
         srv.terminate()
         err = srv.stderr.read().decode(errors="replace")
@@ -467,7 +487,7 @@ try:
     c._tmux("kill-session", "-t", S)
     back = c.revive(S)
     check("the chats at work when the session went down are reopened, each in its own window",
-          sorted(back) == sorted(convs) and until(lambda: set(convs) <= {w["conv"] for w in c._windows(S)}, 15)
+          back and set(back) <= set(convs) and until(lambda: set(convs) <= {w["conv"] for w in c._windows(S)}, 15)
           and all(c._KEEPER.get(x, {}).get("revive") for x in convs), (back, c._windows(S)))
 
     # --- the same, when the open page asked first and the session is already back ----------------
@@ -483,10 +503,32 @@ try:
     seen = {}
     back = c.reconcile(seen)
     check("with the page open, the chats at work still come back after a restart",
-          sorted(back.get(S, [])) == sorted(convs) and until(lambda: set(convs) <= {w["conv"] for w in c._windows(S)}, 15)
+          back.get(S) and set(back[S]) <= set(convs) and until(lambda: set(convs) <= {w["conv"] for w in c._windows(S)}, 15)
           and all(c._KEEPER.get(x, {}).get("revive") for x in convs), (back, c._windows(S)))
     n = len(c._windows(S))
     check("a second look at the same session opens nothing more", c.reconcile(seen) == {} and len(c._windows(S)) == n, c._windows(S))
+    check("a restart of the service alone, with every chat still running, reopens nothing and says nothing", c.revive(S) == [] and c.reconcile({}) == {} and len(c._windows(S)) == n, c._windows(S))
+    # A chat whose own turn was over while its helpers were still at work: after a restart it used to
+    # sit finished-looking for ever, waiting for helpers that were gone. It comes back and is told.
+    wa, wb = convs
+    for x in convs:
+        c._KEEPER.pop(x, None)
+    with open(c._transcript(wb), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+                            "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Three helpers are on it. I will report when they do."}]}}) + "\n")
+    with open(c._open_note(S), "w", encoding="utf-8") as f:
+        json.dump({"working": [], "waiting": [wb]}, f)
+    c._tmux("kill-session", "-t", S)
+    c._ensure(S)
+    back = c.revive(S)
+    until(lambda: any(w["conv"] == wb for w in c._windows(S)), 10)
+    ready(wb)
+    did = []
+    for _ in range(5):
+        did.append(c.keeper_step(S, next(w for w in c._windows(S) if w["conv"] == wb), c._KEEPER.setdefault(wb, {})))
+        time.sleep(0.3)
+    check("a chat that was waiting on its helpers when the box went down comes back and is told they are gone, once",
+          back == [wb] and did.count("told-lost") == 1 and until(lambda: any(c.LOST_TEXT[:60] in r for r in record(wb)), 6) and not c._KEEPER[wb].get("lost"), (back, did, record(wb)[-2:]))
 
     # --- out of usage on the console's model: the chat carries on with another (ADR 0014) --------
     c.FALLBACK = "other-model"
@@ -599,6 +641,136 @@ try:
     check("what was deleted over 30 days ago is removed for good, and nothing newer",
           gone == 1 and not os.path.exists(os.path.join(c.DELETED_DIR, d + ".jsonl")) and not os.path.exists(c._deleted_note(d))
           and os.path.exists(note_last) and os.path.exists(os.path.join(c.DELETED_DIR, last["conv"] + ".jsonl")), (gone, os.listdir(c.DELETED_DIR)))
+
+    # --- a request is about the chat its page names (ADR 0026) -------------------------------
+    import uuid
+
+    def find(conv):
+        return next((w for w in c._windows(S) if w["conv"] == conv), None)
+
+    def pump(conv, text, secs=15):
+        states, end = {}, time.time() + secs
+        while time.time() < end and text not in record(conv):
+            for w in c._windows(S):
+                c.dispatch_step(S, w, states.setdefault(w["wid"], {"idle_streak": 0, "waiting_since": 0.0}))
+            time.sleep(0.3)
+        return text in record(conv)
+
+    p1 = str(uuid.uuid4())
+    r = c.new_conversation(S, p1)
+    check("a new chat takes the id its page gave it, and is the chat on screen", r == {"ok": True, "id": p1} and c._current(S)["conv"] == p1, (r, c._windows(S)))
+    ready(p1)
+    c.submit(S, "work 6", conv=p1)
+    until(lambda: act(p1) == "working")
+    # The page of another device is still on a chat it made a moment ago, whose "new chat" never
+    # reached the service. Its first words name that chat.
+    p2 = str(uuid.uuid4())
+    r = c.submit(S, "first words of p2", conv=p2)
+    w2 = find(p2)
+    check("a first message for a chat the service had not heard of opens it in the background and is held for its agent",
+          r.get("state") == "queued" and r.get("conv") == p2 and w2 and not w2["active"] and c._current(S)["conv"] == p1, (r, c._windows(S)))
+    check("it goes to that chat once its agent is up, and to no other", pump(p2, "first words of p2") and "first words of p2" not in record(p1), (record(p2), record(p1)))
+    st1, st2 = c.status(S, p1), c.status(S, p2)
+    check("each page is told the state of the chat it names", st1["live_id"] == p1 and st1["activity"] == "working" and st2["live_id"] == p2 and st2["activity"] == "idle"
+          and st2["screen"] == p1 and st2["background"]["working"] == 1, (st1["activity"], st2["activity"], st2["background"]))
+    m2 = c.chat(S, conv=p2)
+    check("and the messages of that chat", m2["id"] == p2 and [m.get("text") for m in m2["messages"] if m["role"] == "user"] == ["first words of p2"] and m2["first"] == 0, m2)
+    r = c.interrupt(S, p2)
+    check("Stop for a chat with nothing running presses no key: its agent is still there", r == {"ok": True, "idle": True} and act(p2) == "idle" and act(p1) == "working", (r, act(p2), act(p1)))
+    pressed, real = [], c._tmux
+    c._tmux = lambda *a, **kw: (pressed.append(a) or real("display-message", "-p", "")) if "C-c" in a else real(*a, **kw)  # the stand-in would exit on the key
+    r = c.interrupt(S, p1)
+    c._tmux = real
+    check("Stop for the named chat presses the key in that chat's window, whichever is on screen",
+          r == {"ok": True} and pressed == [("send-keys", "-t", find(p1)["wid"], "C-c")], (r, pressed))
+    until(lambda: act(p1) != "working", 10)
+    # A chat that was closed is opened again, in the background, by a message for it.
+    c._tmux("kill-window", "-t", w2["wid"])
+    until(lambda: find(p2) is None)
+    st = c.status(S, p2)
+    r = c.submit(S, "words for a closed chat", conv=p2)
+    check("a closed chat reads idle and closed, and a message for it opens it and is held",
+          st["closed"] is True and st["activity"] == "idle" and "gone" not in st and r.get("state") == "queued" and find(p2) and not find(p2)["active"], (st.get("closed"), r))
+    check("it is delivered to it when its agent is back", pump(p2, "words for a closed chat"), record(p2))
+    gone = c.status(S, str(uuid.uuid4()))
+    check("a chat that does not exist is said to be gone, with the chat on screen named", gone.get("gone") is True and gone["screen"] == p1, gone.get("gone"))
+
+    # --- two requests for one chat at the same moment start one agent -------------------------
+    # A first message can reach the service in the same instant as the "new chat" it belongs to.
+    twins = []
+    for n in range(3):
+        x = str(uuid.uuid4())
+        both = [threading.Thread(target=c.new_conversation, args=(S, x)), threading.Thread(target=c.submit, args=(S, "first words", False, x)),
+                threading.Thread(target=c._window_for, args=(S, x))]
+        for t in both:
+            t.start()
+        for t in both:
+            t.join()
+        twins.append(len([w for w in c._windows(S) if w["conv"] == x]))
+    check("a new chat and its first message arriving together start one agent for it, not two", twins == [1, 1, 1], twins)
+
+    # --- the backbone's own session is put back if it goes ------------------------------------
+    c._tmux("set-hook", "-gu", "session-closed")  # (the service run over HTTP above set tmux's own hook: this is the watch from outside)
+    chats = len(c._windows(S))
+    c._tmux("kill-session", "-t", "keep")
+    c._admin_sessions()
+    put = c.keep_primary()
+    c._admin_sessions()
+    check("the backbone's own session, gone while chats run, is put back at once and the chats are untouched",
+          put and c._tmux("has-session", "-t", "keep").returncode == 0 and len(c._windows(S)) == chats and not c.keep_primary(), (put, c._SESSIONS))
+
+    # --- a message is typed whole, whatever it begins or ends with ----------------------------
+    p3 = str(uuid.uuid4())
+    c.new_conversation(S, p3)
+    ready(p3)
+    texts = ["- fix the header", "--help me with this", "run it; then stop;"]
+    for t in texts:
+        r = c.submit(S, t, conv=p3)
+        until(lambda: any(t[:40] in row for row in record(p3)), 8)
+        until(lambda: act(p3) == "idle", 8)
+    got = record(p3)
+    # (The stand-in reads a line at a time, which the terminal caps at 4 KB: a long one is typed into
+    # a window that takes it raw.)
+    long_file = os.path.join(home, "long.txt")
+    raw = c._tmux("new-window", "-d", "-P", "-F", "#{window_id}", "-t", S + ":", "stty raw -echo; exec cat > " + long_file).stdout.strip()
+    time.sleep(0.6)
+    long_text = ("é- " + "x" * 97) * 200 + ";"
+    typed_ok = c._type(raw, long_text)
+    until(lambda: os.path.exists(long_file) and os.path.getsize(long_file) >= len(long_text.encode()), 8)
+    c._tmux("kill-window", "-t", raw)
+    with open(long_file, encoding="utf-8") as f:
+        arrived = f.read()
+    check("a message that begins with a dash or ends with a semicolon reaches the agent whole, and one of 20,000 characters is typed whole",
+          all(t in got for t in texts) and typed_ok and arrived == long_text, ([g[:30] + "…%d" % len(g) for g in got], typed_ok, len(arrived), len(long_text)))
+    # A held message's agent is not ready: the try leaves no mark, so it goes in the moment the agent is.
+    qid = c.queue_add(S, "held for a moment", p3)["id"]
+    real_box = c._box
+    c._box = lambda pane: None
+    states = {"idle_streak": 5, "waiting_since": 0.0}
+    c.dispatch_step(S, find(p3), states)
+    c._box = real_box
+    marked = [i.get("sending") for i in c._q_load(S) if i["id"] == qid]
+    first = c.queue_send_now(S, qid)
+    second = c.queue_send_now(S, qid)
+    check("a held message whose agent was not ready carries no mark from the try, and 'Send now' tapped twice types it once",
+          marked == [None] and first.get("ok") and second.get("ok") is False and until(lambda: record(p3).count("held for a moment") == 1, 6)
+          and not until(lambda: record(p3).count("held for a moment") > 1, 2), (marked, first, second, record(p3)[-3:]))
+    # tmux itself puts that session back the instant it closes, while chats are there: nothing has to
+    # be looking. And a deliberate stop of the server still stops it.
+    c._HOOKED["at"] = 0
+    c.hook_primary()
+    chats = len(c._windows(S))
+    c._tmux("kill-session", "-t", "keep")
+    back_at_once = c._tmux("has-session", "-t", "keep").returncode == 0
+    primary_pid = c._tmux("list-panes", "-t", "keep", "-F", "#{pane_pid}").stdout.strip()
+    os.kill(int(primary_pid), 15)
+    back_again = until(lambda: c._tmux("has-session", "-t", "keep").returncode == 0, 2)
+    server_pid = c._tmux("display-message", "-p", "#{pid}").stdout.strip()
+    still = len(c._windows(S))
+    c._tmux("kill-server")
+    stopped = until(lambda: not os.path.exists("/proc/" + server_pid), 5)
+    check("tmux puts the backbone's session back the moment it closes or its process dies, the chats untouched; and stopping the server still stops it",
+          back_at_once and back_again and still == chats and stopped, (back_at_once, back_again, still, chats, stopped))
 finally:
     subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
     shutil.rmtree(home, ignore_errors=True)

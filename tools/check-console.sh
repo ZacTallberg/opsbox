@@ -86,6 +86,7 @@ for ph in $(grep -o '@@[A-Z_]*@@' "$tmp/kit/operator-CLAUDE.md.tmpl" | sort -u);
 done
 echo "==> queue and agent reading"
 python3 "$tmp/tools/test_console_queue.py" "$tmp/kit/console_api.py"
+python3 "$tmp/tools/test_console_chats.py" "$tmp/kit/console_api.py"
 echo "==> one window per chat, on a scratch tmux server (docs/ADR/0006)"
 python3 "$tmp/tools/test_console_windows.py" "$tmp/kit/console_api.py" "$tmp/kit/claude-launch.sh"
 echo "==> ship pipeline and per-chat working copies"

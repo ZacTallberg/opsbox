@@ -1,0 +1,323 @@
+"""Offline checks of ADR 0026 (run by check-console.sh): a request is about the chat its page names,
+a chat's messages are numbered and handed over in parts, and what the admin typed is shown as typed.
+
+    python3 tools/test_console_chats.py _ops/console/console_api.py
+"""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import time
+import uuid
+
+# Nothing here reaches a real tmux server. A chat's own shell names the live one (TERM_TMUX_SOCKET),
+# and this file used to inherit that: any call it had not stood in for went to the live chats.
+os.environ["TERM_TMUX_SOCKET"] = "offline-%d" % os.getpid()
+for name in ("TERM_TMUX_SESSION", "TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT", "CONSOLE_STATE_DIR"):
+    os.environ.pop(name, None)
+os.environ["HOME"] = tempfile.mkdtemp()
+os.makedirs(os.path.join(os.environ["HOME"], "claude-control", "live"))
+spec = importlib.util.spec_from_file_location("console_api", sys.argv[1])
+c = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c)
+c.LIVE_DIR = os.path.join(os.environ["HOME"], "claude-control", "live")
+c.OWNERS_DIR = os.path.join(os.environ["HOME"], "claude-control", "owners")
+c._PROJ = os.path.join(os.environ["HOME"], "proj")
+os.makedirs(c._PROJ)
+c.DISMISSED = os.path.join(os.environ["HOME"], "dismissed.json")
+c.DELETED_DIR = os.path.join(c.LIVE_DIR, "deleted")
+c.TITLES = os.path.join(os.environ["HOME"], "titles.json")
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-bash-approval.txt"), encoding="utf-8") as f:
+    DIALOG = f.read()
+RULE = "─" * 60
+IDLE = f"\n❯ earlier\n\n● done\n\n{RULE}\n❯ \n{RULE}\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+bad = 0
+
+
+def check(name, ok, detail=""):
+    global bad
+    bad += not ok
+    print(("ok  " if ok else "FAIL"), name, "" if ok else "-> " + str(detail)[:400])
+
+
+# --- what the admin typed is shown as typed ---------------------------------------------------
+shown = ["/srv/git/ops.git is behind, pull it", '<div class="hero"> is cut off on a phone', "<p>this paragraph</p> reads badly", "a plain message"]
+hidden = ["<task-notification>\n<task-id>a1</task-id>", "<command-name>/model</command-name>\n<command-message>model</command-message>",
+          "<local-command-stdout>Set model to Fable</local-command-stdout>", "<system-reminder>\nnote</system-reminder>",
+          "<bash-input>ls</bash-input>", "<user-prompt-submit-hook>x</user-prompt-submit-hook>", "Caveat: the messages below", "[Request interrupted by user]", "", "   "]
+got = ([c._clean_user(t) for t in shown], [c._clean_user(t) for t in hidden])
+check("a message that begins with a path or a piece of a page is shown; Claude Code's own bookkeeping rows are not",
+      got == (shown, [""] * len(hidden)), got)
+
+
+# --- a chat's messages, numbered and in parts -------------------------------------------------
+def row(kind, text, n, stop=None):
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(1797600000 + n))
+    if kind == "user":
+        return {"type": "user", "timestamp": at, "message": {"role": "user", "content": text}}
+    part = {"type": "text", "text": text} if kind == "text" else {"type": "tool_use", "name": "Read", "input": {"file_path": text}}
+    return {"type": "assistant", "timestamp": at, "message": {"role": "assistant", "model": "m", "stop_reason": stop or ("end_turn" if kind == "text" else "tool_use"), "content": [part]}}
+
+
+def turn(n):
+    return [row("user", f"question {n}", n * 10), row("tool", f"/x/file-{n}.py", n * 10 + 1), row("tool", f"/x/other-{n}.py", n * 10 + 2), row("text", f"Answer {n}.", n * 10 + 3)]
+
+
+LONG = str(uuid.uuid4())
+path = os.path.join(c._PROJ, LONG + ".jsonl")
+with open(path, "w") as f:
+    for n in range(30):
+        for r in turn(n):
+            f.write(json.dumps(r) + "\n")
+S = "u-test"
+c._live_key = lambda s: LONG
+first = c.chat(S, limit=10, conv=LONG)
+m = first["messages"]
+ok = first["total"] == 120 and first["first"] == 108 and len(m) == 12 and m[0] == {"role": "user", "text": "question 27", "at": 1797600270} \
+    and m[-1]["blocks"][0]["text"] == "Answer 29." and first["gen"] and "more" not in first
+check("a chat is sent from the start of a turn, numbered: the request is never cut from above its own work", ok, (first["total"], first["first"], len(m), m[:1]))
+same = c.chat(S, limit=10, conv=LONG, have=first["stamp"])
+none = c.chat(S, limit=10, conv=LONG, after=f"{first['gen']}:120")
+with open(path, "a") as f:
+    f.write(json.dumps(row("user", "question 30", 300)) + "\n")
+more = c.chat(S, limit=10, conv=LONG, have=first["stamp"], after=f"{first['gen']}:120")
+other = c.chat(S, limit=10, conv=LONG, have=first["stamp"], after="not-this-reading:120")
+ahead = c.chat(S, limit=10, conv=LONG, after=f"{first['gen']}:500")
+ok = same.get("same") is True and "messages" not in same and same["total"] == 120 \
+    and none.get("more") is True and none["messages"] == [] \
+    and more.get("more") is True and more["first"] == 120 and [x.get("text") for x in more["messages"]] == ["question 30"] and more["total"] == 121 \
+    and "more" not in other and other["first"] == 108 and len(other["messages"]) == 13 and "more" not in ahead and ahead["first"] == 108
+check("a page that holds a chat is sent only what was added; one whose numbers are from another reading is sent the chat afresh", ok,
+      (same.get("same"), none.get("more"), more.get("first"), other.get("first"), ahead.get("first")))
+before = c.chat(S, limit=10, conv=LONG, before=108)
+ok = before["first"] == 96 and before["before"] == 108 and len(before["messages"]) == 12 and before["messages"][0]["text"] == "question 24" \
+    and before["messages"][-1]["blocks"][0]["text"] == "Answer 26."
+top = c.chat(S, limit=10, conv=LONG, before=4)
+ok = ok and top["first"] == 0 and len(top["messages"]) == 4 and top["messages"][0]["text"] == "question 0"
+check("the messages before those are sent when asked for, a turn at a time, back to the first", ok, (before["first"], len(before["messages"]), top["first"]))
+# The reader lets go of the oldest messages of a very long chat. Their numbers do not change, and
+# they are still there to be asked for (read again from the record).
+keep = c._KEEP
+c._KEEP = 440
+with c._READ_LOCK:
+    c._READERS.clear()
+with open(path, "a") as f:
+    f.write(json.dumps(row("text", "Answer 30.", 301)) + "\n")
+    for n in range(31, 140):
+        for r in turn(n):
+            f.write(json.dumps(r) + "\n")
+late = c.chat(S, limit=10, conv=LONG)
+with c._READ_LOCK:
+    held = (c._READERS[path]["base"], len(c._READERS[path]["out"]))
+old = c.chat(S, limit=10, conv=LONG, before=12)
+ok = late["total"] == 558 and held[0] > 0 and held[0] + held[1] == 558 and late["messages"][0]["text"] == "question 137" and late["first"] == 546 \
+    and old["first"] == 0 and [x.get("text") for x in old["messages"] if x["role"] == "user"] == ["question 0", "question 1", "question 2"]
+check("a very long chat keeps its numbering when the reader lets go of its oldest messages, and those are still handed over", ok, (late["total"], held, late["first"], old["first"]))
+c._KEEP = keep
+
+# --- a request is about the chat its page names -----------------------------------------------
+A, B, C = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+for conv in (A, B, C):
+    with open(os.path.join(c._PROJ, conv + ".jsonl"), "w") as f:
+        for r in turn(1):
+            f.write(json.dumps(r) + "\n")
+wins = [{"wid": "@1", "conv": A, "active": True}, {"wid": "@2", "conv": B, "active": False}]
+c._windows = lambda s: list(wins)
+c._sidecar = lambda s: A
+c._live_key = lambda s: A
+c._site_health = lambda: ("ok", "")
+c._admin_sessions = lambda: [S]
+panes = {"@1": IDLE, "@2": IDLE, S: IDLE}
+c._pane = lambda t, lines=0: panes.get(t)
+c._writing = lambda t: (0.0, 1e9, "")
+c._still = lambda t: (0.0, "", 0)
+typed, keys, opened = [], [], []
+c.send_text = lambda t, text: (typed.append((t, text)) or {"ok": True}) if t not in ("@7", "@8") else {"ok": False, "error": "starting"}
+
+
+class R:
+    returncode, stdout = 0, ""
+
+
+c._tmux = lambda *a, **kw: keys.append(a) or R()
+
+
+def fake_open(s, sid, background=False):
+    wid = "@%d" % (7 + len(opened))
+    opened.append((sid, background))
+    wins.append({"wid": wid, "conv": sid, "active": False})
+    panes[wid] = IDLE
+    return wid
+
+
+c._open = fake_open
+r1 = c.submit(S, "for the chat on screen")
+r2 = c.submit(S, "for the other chat", conv=B)
+ok = typed == [("@1", "for the chat on screen"), ("@2", "for the other chat")] and r1["conv"] == A and r2["conv"] == B and r2["state"] == "sent"
+check("a message goes to the chat its page names, whichever chat the service has on screen", ok, typed)
+r3 = c.submit(S, "for a chat that was closed", conv=C)
+NEW = str(uuid.uuid4())
+r4 = c.submit(S, "the first words of a chat the page has just made", conv=NEW)
+r5 = c.submit(S, "nowhere", conv="not-a-chat")
+held = {i["conv"]: i["text"] for i in c._q_load(S)}
+ok = opened == [(C, True), (NEW, True)] and r3["state"] == "queued" and r3["conv"] == C and held.get(C) == "for a chat that was closed" \
+    and r4["state"] == "queued" and held.get(NEW, "").startswith("the first words") and r5 == {"ok": False, "error": "no such conversation"} and len(typed) == 2
+check("a message for a closed chat, or for one the page has only just made, opens it in the background and waits for its agent; one for no chat is refused", ok, (opened, r3, r4, r5))
+listed = {x["id"]: x.get("queued") for x in c.conversations(S)}
+check("the chat list says how many messages are waiting for each chat", listed.get(C) == 1 and listed.get(A) == 0 and listed.get(B) == 0, listed)
+wins[:] = wins[:2]
+st = c.status(S, B)
+shut = c.status(S, C)
+ok = st["live_id"] == B and st["screen"] == A and st["activity"] == "idle" and not st["closed"] and st["background"]["running"] == 1 \
+    and shut["live_id"] == C and shut["closed"] is True and shut["activity"] == "idle" and "gone" not in shut \
+    and c.status(S)["live_id"] == A
+with c._QLOCK:
+    c._q_save(S, [])
+gone = c.status(S, str(uuid.uuid4()))
+ok = ok and gone.get("gone") is True and gone["screen"] == A
+check("the state answered is the named chat's; a closed chat is idle and says it is closed; a chat that is not there is said to be gone", ok,
+      (st["live_id"], st["screen"], shut.get("closed"), gone.get("gone")))
+# A message still owed to a chat that has since been deleted does not start a chat under its old id.
+os.makedirs(c.DELETED_DIR, exist_ok=True)
+DEAD = str(uuid.uuid4())
+with open(c._deleted_note(DEAD), "w") as f:
+    f.write("{}")
+before_open = len(opened)
+dead = c.submit(S, "words for a chat that was deleted", conv=DEAD)
+check("a message owed to a deleted chat is refused (the page puts it back in the box) and starts nothing under the old id",
+      dead == {"ok": False, "error": "no such conversation"} and len(opened) == before_open, (dead, opened[before_open:]))
+gone_q = c.queue_remove(S, "no-such-id", B)
+now_q = c.queue_send_now(S, "no-such-id", B)
+check("an answer about a held message that is already gone gives the named chat's queue, not the on-screen chat's",
+      gone_q == {"ok": False, "queue": []} and now_q.get("error") == "not queued" and now_q.get("queue") == [], (gone_q, now_q))
+# Stop is for the named chat, and only while it has something to stop.
+keys.clear()
+c._read = lambda t, pane: {"activity": "working" if t == "@2" else "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+c.dismiss = lambda s, conv: {"ok": True}
+s1 = c.interrupt(S, B)
+s2 = c.interrupt(S, A)
+s3 = c.interrupt(S, C)
+pressed = [a for a in keys if "C-c" in a]
+ok = s1 == {"ok": True} and pressed == [("send-keys", "-t", "@2", "C-c")] and s2 == {"ok": True, "idle": True} and s3 == {"ok": False, "error": "not running"}
+check("Stop stops the chat its page names; a chat with nothing to stop is sent no key (a second one would end its agent)", ok, (s1, s2, s3, pressed))
+# Stop presses its key once: a second tap within moments presses nothing (two would end the agent).
+keys.clear()
+c._STOP_KEY.clear()
+t1, t2 = c.interrupt(S, B), c.interrupt(S, B)
+check("two taps on Stop press the key once", t1 == {"ok": True} and t2 == {"ok": True} and [a for a in keys if "C-c" in a] == [("send-keys", "-t", "@2", "C-c")], keys)
+# tmux not answering which windows there are is not "there are none".
+listing = c._windows
+real_tmux_fake = c._tmux
+
+
+class Silent:
+    returncode, stdout = 124, ""
+
+
+spec2 = importlib.util.spec_from_file_location("console_api_2", sys.argv[1])
+c2 = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(c2)
+c2._tmux = lambda *a, **kw: Silent()
+c2._open = lambda *a, **kw: opened.append(("opened on silence",)) or "@99"
+try:
+    c2.submit(S, "words while tmux is silent", conv=A)
+    raised = False
+except c2.TmuxSilent:
+    raised = True
+check("tmux not answering which windows there are fails the request and opens nothing (it used to open a second agent)",
+      raised and ("opened on silence",) not in opened and c2._agent_quiet("@1") == 0.0 and c2._has_jobs("@1") is True, opened[-2:])
+c._windows = lambda s: list(wins)
+# A chat told its helpers are gone is told only while that is still what its record ends on.
+c._read = lambda t, pane: {"activity": "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+said = []
+c.send_text = lambda t, text: said.append((t, text)) or {"ok": True}
+with c._READ_LOCK:
+    at_a = c._reader(c._transcript(A))["tail"]["at"]
+k_now, k_old = {"lost": at_a}, {"lost": at_a - 500}
+did_now = [c.keeper_step(S, wins[0], k_now) for _ in range(4)]
+did_old = [c.keeper_step(S, wins[0], k_old) for _ in range(4)]
+check("a chat whose helpers a restart took away is told once; one whose record has moved on since is not told at all",
+      did_now.count("told-lost") == 1 and [t for t, _ in said] == ["@1"] and c.LOST_TEXT in said[0][1] and "told-lost" not in did_old and not k_old.get("lost"), (did_now, did_old, said))
+c.send_text = lambda t, text: (typed.append((t, text)) or {"ok": True}) if t not in ("@7", "@8") else {"ok": False, "error": "starting"}
+c._read = lambda t, pane: {"activity": "working" if t == "@2" else "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+# A question's countdown is not part of the question.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-rm-check-countdown.txt"), encoding="utf-8") as f:
+    TICKING = f.read()
+import re as _re
+later = _re.sub(r"request in \d+:\d\d", "request in 0:07", TICKING)
+check("a question with a countdown is the same question a second later", later != TICKING and c._ask_key(TICKING) == c._ask_key(later)
+      and c._ask(TICKING)["command"] == c._ask(later)["command"] and c._ask(TICKING)["what"] == c._ask(later)["what"], (c._ask(TICKING), c._ask(later)))
+# An answer is for the question the page showed.
+asked = c._ask(DIALOG)
+panes["@2"] = DIALOG
+keys.clear()
+a1 = c.respond("@2", "approve", {"command": "rm -rf /somewhere/else", "what": asked["what"]})
+none_pressed = [a for a in keys if a[0] == "send-keys"]
+shows = iter([DIALOG, IDLE, IDLE])
+c._pane = lambda t, lines=0: next(shows, IDLE)
+a2 = c.respond("@2", "approve", {"command": asked["command"], "what": asked["what"]})
+ok = a1 == {"ok": False, "error": "changed"} and not none_pressed and a2 == {"ok": True} and ("send-keys", "-t", "@2", "Enter") in keys
+check("an answer for a question that is no longer the one on screen presses nothing; for the one on screen it is given", ok, (a1, a2, keys))
+c._pane = lambda t, lines=0: panes.get(t)
+# A new chat under the id its page gave it.
+shown_ids = []
+c._show = lambda s, sid: shown_ids.append(sid) or True
+n1 = c.new_conversation(S, NEW)
+n2 = c.new_conversation(S, "../../etc/passwd")
+n3 = c.new_conversation(S, A)
+ok = n1 == {"ok": True, "id": NEW} and n2 == {"ok": False, "error": "bad id"} and n3 == {"ok": True, "id": A} and shown_ids == [NEW, A]
+check("a new chat takes the id its page gave it; an id that is not one is refused", ok, (n1, n2, n3))
+# Who is looking at which chat.
+c._SEEN.clear()
+c._saw(S, B)
+ok = c._watching(S) and c._watching(S, B) and not c._watching(S, A)
+check("a page is counted as looking at the chat it names, not at the one on the service's screen", ok, dict(c._SEEN))
+ok = c._conv_arg(S, B) == B and c._conv_arg(S, "x") == "" and c._conv_arg(S, None) == "" and c._conv_arg(S, "../" + B) == ""
+os.makedirs(c.OWNERS_DIR, exist_ok=True)
+with open(os.path.join(c.OWNERS_DIR, C), "w") as f:
+    f.write("u-someoneelse\n")
+ok = ok and c._conv_arg(S, C) == ""
+check("a name that is not a conversation id, or is another admin's chat, names no chat", ok)
+# --- what the agent says between its steps (it is on its screen, not in its record) ------------
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-notes-between-steps.txt"), encoding="utf-8") as f:
+    SCREEN = f.read()
+found = c._screen_notes(SCREEN)
+ok = [settled for _, settled in found] == [True, True, True, False] \
+    and found[0][0].startswith("On it: closing every item") and found[0][0].endswith("then the remaining console work.") and "\n" not in found[0][0] \
+    and found[1][0].endswith("is being built.") and "summary" not in found[1][0] \
+    and found[2][0] == "Three things remain:\n- the hook that puts the session back\n- the new-line key\n1. and the banner\n\nA second paragraph of the same note, after a blank line." \
+    and found[3][0].startswith("The last words on screen") and not any("background agents" in t or "finished" in t or "starts like a note" in t or "Read 3 files" in t for t, _ in found)
+check("the agent's own words are read off its screen: whole, in order, without Claude Code's notices or a step's output, and the last one is known to be unfinished", ok, found)
+c.NOTES_DIR = os.path.join(c.LIVE_DIR, "notes")
+NOTED = str(uuid.uuid4())
+with open(os.path.join(c._PROJ, NOTED + ".jsonl"), "w") as f:
+    f.write(json.dumps(row("user", "finish the rest", 500)) + "\n")
+    f.write(json.dumps(row("text", "On it: closing every item that was left open or handed back. Starting with the three that had only been reported "
+                           "(the failed nightly job, the site that does not answer, the disk), then the remaining console work.", 501, stop="tool_use")) + "\n")
+    f.write(json.dumps(row("tool", "/x/a.py", 502)) + "\n")
+    f.write(json.dumps(row("tool", "/x/b.py", 560)) + "\n")
+t0 = 1797600000 + 530
+w_n = {"wid": "@5", "conv": NOTED, "active": False}
+early = "\n".join(SCREEN.split("\n● Read 3 files")[0].split("\n")[:-4]) + "\n● The alert for the site that moved is retired, since it\n\n* Swooping… (1s)\n"
+kept0 = c.notes_step(w_n, early, now=t0)            # the first note is complete; the second is seen while it is being written
+stamp_before = c._stamp(NOTED)
+kept1 = c.notes_step(w_n, SCREEN, now=t0 + 9)       # and again once its step has followed it
+kept2 = c.notes_step(w_n, SCREEN, now=t0 + 12)
+got = c.chat(S, conv=NOTED)
+notes = got.get("notes", [])
+ok = kept0 == 1 and kept1 == 2 and kept2 == 0 and c._stamp(NOTED) != stamp_before and os.path.exists(c._notes_file(NOTED)) \
+    and [n["text"][:20] for n in notes] == ["The alert for the si", "Three things remain:"] and abs(notes[0]["at"] - t0) < 0.1 and notes[1]["at"] > notes[0]["at"]
+check("finished words are kept beside the chat once, with the time they were first seen being written, and sent with its messages (not the ones the record holds itself)", ok, (kept1, kept2, notes))
+with c._NOTES_LOCK:
+    c._NOTES_MEM.clear()
+again = c.notes_step(w_n, SCREEN, now=t0 + 60)
+panes["@5"] = SCREEN
+wins.append(w_n)
+c._read = lambda t, pane: {"activity": "working" if t in ("@2", "@5") else "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+st_n, st_idle = c.status(S, NOTED), c.status(S, A)
+wins.remove(w_n)
+old = c.chat(S, conv=NOTED, before=1)
+check("a restart of the service keeps nothing twice; the words being written now are in the chat's state while it works; earlier messages bring no later notes",
+      again == 0 and st_n["note"].startswith("The last words on screen") and st_idle["note"] == "" and old.get("notes") == [], (again, st_n.get("note"), old.get("notes")))
+sys.exit(1 if bad else 0)

@@ -17,14 +17,18 @@ from playwright.sync_api import sync_playwright
 from urllib.parse import urlparse, parse_qs
 
 A, B, C = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002", "cccccccc-0000-4000-8000-00000000000c"
-state = {"live": A, "perm": None, "posts": [], "down": False, "signed_out": False, "rev": 1, "hold_resume": False,
-         "waits": [], "same": 0, "full": 0, "deleted": set()}
-NAMES = {A: "Open mic list", B: "Shareable console"}
+# `live` is the chat the service has on its own screen (what another device last opened). The page
+# names the chat it shows in every request (`conv`), and the stand-in answers for that one, as the
+# service does (ADR 0026).
+state = {"live": A, "perm": None, "posts": [], "gets": [], "down": False, "signed_out": False, "rev": 1, "hold_resume": False,
+         "waits": [], "same": 0, "full": 0, "more": 0, "deleted": set(), "gen": 1, "fail": {}, "queues": {}, "refused": set(), "fail_before": 0}
+NAMES = {A: "Open mic list", B: "Shareable console", C: "Homelab failover"}
 
 
-def stamp():
-    return "%s:%d" % (state["live"], state["rev"])
-TAIL = {A: {"open": False, "stopped": False, "at": 0, "age": 900}, B: {"open": True, "stopped": False, "at": 0, "age": 900}}
+def stamp(conv=None):
+    return "%s:%d" % (conv or state["live"], state["rev"])
+TAIL = {A: {"open": False, "stopped": False, "at": 0, "age": 900}, B: {"open": True, "stopped": False, "at": 0, "age": 900},
+        C: {"open": False, "stopped": False, "at": 0, "age": 90000}}
 LEFT = int(time.time()) - 1200  # when this phone last had chat A on screen
 MSGS = {A: [{"role": "user", "text": "fix the open mic list", "at": LEFT - 600},
             {"role": "assistant", "blocks": [{"kind": "tool", "label": "Read views.py"}], "at": LEFT - 500},
@@ -32,7 +36,7 @@ MSGS = {A: [{"role": "user", "text": "fix the open mic list", "at": LEFT - 600},
             {"role": "assistant", "blocks": [{"kind": "tool", "mono": True, "label": "bash deploy.sh"}], "at": LEFT + 120},
             {"role": "assistant", "blocks": [{"kind": "text", "text": "**Checked**\nFixed and live."}], "at": LEFT + 300, "end": True}],
         B: [{"role": "user", "text": "build the shareable repository", "at": LEFT - 900},
-            {"role": "assistant", "blocks": [{"kind": "text", "text": "Extracting the console now."}], "at": LEFT - 880},
+            {"role": "assistant", "blocks": [{"kind": "text", "text": "Extracting the console now. It goes to /srv/git/" + "a-very-long-folder-name/" * 12 + "README.md\n\n```\n" + "x" * 300 + "\n```"}], "at": LEFT - 880},
             {"role": "assistant", "blocks": [{"kind": "tool", "label": "Wrote README.md"}], "at": LEFT - 870}]}
 TAIL[A]["at"], TAIL[B]["at"] = LEFT + 300, LEFT - 870
 # A chat as the service sends it since ADR 0025: each step said in a line, with the id the page
@@ -75,11 +79,48 @@ STEPS = {
                      {"t": "md", "label": "Came back", "text": "None of them has it.\n\n```\ngrep -rn exclude\n```", "cut": 0}]},
     "s7": {"tool": "cmd", "state": "open", "at": LEFT + 890, "took": None, "facts": [], "parts": [{"t": "code", "label": "Command", "text": "ship openmic", "cut": 0}]},
 }
+# A long chat: forty turns, of which the service sends the newest and keeps the rest to be asked for.
+MSGS[C] = []
+for n in range(40):
+    MSGS[C] += [{"role": "user", "text": "failover question %d" % n, "at": LEFT - 90000 + n * 100},
+                {"role": "assistant", "blocks": [{"kind": "tool", "label": "Read notes-%d.md" % n}], "at": LEFT - 90000 + n * 100 + 10},
+                {"role": "assistant", "blocks": [{"kind": "text", "text": "Failover answer %d." % n}], "at": LEFT - 90000 + n * 100 + 20, "end": True}]
+TAIL[C]["at"] = MSGS[C][-1]["at"]
+WINDOW = 12  # messages the stand-in sends of a chat when asked for it whole
+# What the agent said between its steps: not in the record, sent beside the messages (ADR 0026, amendment).
+SAID = {C: [{"at": MSGS[C][-3]["at"] + 5, "text": "Reading the notes first, then **answering**.", "k": "readingthenotesfirst"}]}
 
 
-def status():
-    other = B if state["live"] == A else A
-    s = {"site": "ok", "build": "", "admin": "zac", "live_id": state["live"], "title": NAMES[state["live"]], "keeper": state.get("keeper") or {"state": "", "tries": 0, "in": 0}, "push": False, "activity": "needs-you" if state["perm"] else "working" if state.get("work") else "idle",
+def chat(conv, q):
+    """Answer /messages the way the service does: numbered, in parts."""
+    msgs, st = MSGS.setdefault(conv, []), stamp(conv)
+    tail = TAIL.setdefault(conv, {"open": False, "stopped": False, "at": 0, "age": 0})
+    head = {"id": conv, "stamp": st, "tail": tail, "total": len(msgs), "gen": "g%d" % state["gen"], "notes": SAID.get(conv, [])}
+    before = q.get("before", [""])[0]
+    if before:
+        end = int(before)
+        lo = max(0, end - WINDOW)
+        while lo > 0 and not (msgs[lo]["role"] == "user" and not msgs[lo].get("midturn")):
+            lo -= 1
+        return dict(head, messages=msgs[lo:end], first=lo, before=end)
+    if q.get("have", [""])[0] == st:
+        state["same"] += 1
+        return dict(head, same=True)
+    g, _, n = q.get("after", [""])[0].partition(":")
+    if g == head["gen"] and n.isdigit() and int(n) <= len(msgs):
+        state["more"] += 1
+        return dict(head, messages=msgs[int(n):], first=int(n), more=True)
+    state["full"] += 1
+    lo = max(0, len(msgs) - WINDOW) if conv == C else 0
+    while lo > 0 and not (msgs[lo]["role"] == "user" and not msgs[lo].get("midturn")):
+        lo -= 1
+    return dict(head, messages=msgs[lo:], first=lo)
+
+
+def status(conv=None):
+    conv = conv or state["live"]
+    other = B if conv != B else A
+    s = {"site": "ok", "build": "", "admin": "zac", "live_id": conv, "screen": state["live"], "title": NAMES.get(conv, ""), "keeper": state.get("keeper") or {"state": "", "tries": 0, "in": 0}, "push": False, "activity": "needs-you" if state["perm"] else "working" if state.get("work") else "idle",
          "doing": "", "phrase": "", "elapsed": None, "step": "", "session_up": True, "notice": "", "quiet": 0, "queue": [],
          "background": {"working": 1 if other == B else 0, "needs_you": 0, "running": 1}, "features": state.get("features", [])}
     if state["perm"]:
@@ -104,8 +145,8 @@ def convs():
 def all_convs():
     return [
         {"id": A, "title": "Open mic list", "preview": "fix the open mic list", "activity": "idle", "live": state["live"] == A, "running": True, "updated": 1797386000},
-        {"id": B, "title": "Shareable console", "preview": "Write · README.md", "activity": "working", "live": state["live"] == B, "running": True, "updated": 1797386100},
-        {"id": C, "title": "Homelab failover", "preview": "set up failover", "activity": "idle", "live": False, "running": False, "unfinished": True, "updated": 1797000000}]
+        {"id": B, "title": "Shareable console", "preview": "Write · README.md", "activity": "working", "live": state["live"] == B, "running": True, "updated": 1797386100, "queued": 2},
+        {"id": C, "title": "Homelab failover", "preview": "set up failover", "activity": "idle", "live": state["live"] == C, "running": False, "unfinished": True, "updated": 1797000000}]
 
 
 def handle(route):
@@ -130,6 +171,7 @@ def handle(route):
             headers["Content-Security-Policy-Report-Only"] = csp
         return route.fulfill(status=200, headers=headers, path="/page/console.html")
     if path.startswith("static/"):
+        state.setdefault("static", []).append(path)
         f = os.path.join("/page/static", path[len("static/"):])
         if not os.path.isfile(f):
             state.setdefault("missing", []).append(path)
@@ -144,49 +186,71 @@ def handle(route):
         body = json.loads(req.post_data or "{}") if req.method == "POST" else None
         if body is not None:
             state["posts"].append((p, body))
+        else:
+            state["gets"].append((p, q))
+        if state["fail"].get(p):
+            state["fail"][p] -= 1
+            return route.fulfill(status=502, content_type="text/html", body="<h1>502 Bad Gateway</h1>")
+        conv = q.get("conv", [""])[0] or (body or {}).get("conv") or state["live"]
+        if conv in state["refused"]:
+            conv = state["live"]  # a name the service does not take (another admin's chat): it answers for its own screen
+        if p == "/messages" and q.get("before") and state["fail_before"]:
+            state["fail_before"] -= 1
+            return route.fulfill(status=502, content_type="text/html", body="<h1>502 Bad Gateway</h1>")
         out = {}
         if p == "/status":
-            out = status()
+            out = status(conv)
+            out["queue"] = list(state["queues"].get(conv, []))
+            if conv in state["deleted"]:
+                out["gone"] = True
         elif p == "/conversations":
             out = convs()
         elif p == "/messages":
-            if q.get("have", [""])[0] == stamp():
-                state["same"] += 1
-                out = {"id": state["live"], "stamp": stamp(), "same": True, "tail": TAIL[state["live"]]}
-            else:
-                state["full"] += 1
-                out = {"id": state["live"], "stamp": stamp(), "messages": MSGS[state["live"]], "tail": TAIL[state["live"]]}
+            out = chat(conv, q)
         elif p == "/step":
             sid = q.get("id", [""])[0]
             state.setdefault("steps", []).append((q.get("conv", [""])[0], sid))
-            block = next((b for m in MSGS[state["live"]] for b in m.get("blocks", []) if b.get("id") == sid), None)
+            block = next((b for m in MSGS.get(conv, []) for b in m.get("blocks", []) if b.get("id") == sid), None)
             out = dict(STEPS[sid], ok=True, id=sid, label=block["label"]) if block and sid in STEPS else {"ok": False, "error": "no such step"}
         elif p == "/wait":
             state["waits"].append(q.get("since", [""])[0])
-            out = {"stamp": stamp() + "|idle"}
+            out = {"stamp": stamp(conv) + "|idle"}
         elif p == "/submit" and state.get("midwork"):
             state["midwork"].append(body)
             out = {"ok": True, "state": "sent", "queue": []}
+        elif p == "/submit" and state.get("refuse"):
+            out = {"ok": False, "error": state["refuse"]}
         elif p == "/submit" and state["perm"]:
             if body["text"].strip().lower() == "ok":
                 state["perm"] = None; out = {"ok": True, "state": "answered", "queue": []}
             else:
                 out = {"ok": True, "state": "queued", "held": "question", "id": "q9", "queue": []}
         elif p == "/submit":
-            MSGS[state["live"]].append({"role": "user", "text": body["text"], "at": int(time.time())})
-            TAIL[state["live"]].update(age=0)
+            MSGS.setdefault(conv, []).append({"role": "user", "text": body["text"], "at": int(time.time())})
+            TAIL.setdefault(conv, {"open": True, "stopped": False, "at": 0, "age": 0}).update(age=0)
             state["rev"] += 1
-            out = {"ok": True, "state": "sent", "queue": []}
+            out = {"ok": True, "state": "sent", "conv": conv, "queue": []}
         elif p == "/resume":
             if not state["hold_resume"]:
                 state["live"] = body["id"]
             out = {"ok": True, "id": body["id"]}
         elif p == "/new":
-            out = {"ok": True, "id": "cccccccc-0000-4000-8000-000000000003"}
+            state["live"] = body.get("id") or "cccccccc-0000-4000-8000-000000000003"
+            out = {"ok": True, "id": state["live"]}
+        elif p == "/warm":
+            out = {"ok": True}
+        elif p == "/interrupt":
+            out = {"ok": True}
+        elif p == "/respond" and state.get("respond_changed"):
+            state["perm"] = state.pop("respond_changed"); out = {"ok": False, "error": "changed"}
         elif p == "/respond":
             state["perm"] = None; out = {"ok": True}
         elif p == "/queue":
             out = {"queue": []}
+        elif p == "/queue/remove":
+            for k, items in state["queues"].items():
+                state["queues"][k] = [i for i in items if i["id"] != body["id"]]
+            out = {"ok": True, "queue": list(state["queues"].get(conv, []))}
         elif p == "/delete":
             was_live = body["id"] == state["live"]
             state["deleted"].add(body["id"])
@@ -227,6 +291,9 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=2)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    # What the page catches and writes down itself ("console: ...") is a fault all the same.
+    NOT_FAULTS = ("Failed to fetch", "signed out", "aborted", "server 5", "NetworkError")
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" and m.text.startswith("console:") and not any(q in m.text for q in NOT_FAULTS) else None)
     page.route("**/*", handle)
     page.add_init_script("""
       try { localStorage.setItem('con.seen.%s', '%d'); } catch (e) {}
@@ -277,8 +344,10 @@ with sync_playwright() as pw:
     # A new step shows without waiting for the timed poll, and an unchanged chat is not sent again.
     page.wait_for_timeout(3200)
     check("an unchanged chat is not downloaded again", state["same"] >= 1 and state["full"] <= 2, (state["same"], state["full"]))
+    # (A step put in before the last answer is not how a record grows: the stand-in says its
+    # numbering starts over, as the service does when a record is not the one it read before.)
     MSGS[A].insert(4, {"role": "assistant", "blocks": [{"kind": "tool", "label": "Read urls.py"}], "at": LEFT + 200})
-    state["rev"] += 1
+    state["rev"] += 1; state["gen"] += 1
     page.wait_for_function("document.getElementById('chat').innerText.indexOf('3 steps') >= 0", timeout=6000)
     page.wait_for_timeout(1300)
     check("the page waits on the server for changes and takes up each new state", state["waits"][-1] == stamp() + "|idle" and len(state["waits"]) < 40, state["waits"][-3:])
@@ -293,20 +362,99 @@ with sync_playwright() as pw:
     fin = page.inner_text(".report .fin")
     check("a finished answer says when it finished and how long it took", fin.startswith("Finished ") and fin.endswith("15 min") and page.query_selector(".cutcard") is None, fin)
     page.screenshot(path="/out/console-away-390.png")
-    page.evaluate("window.__socks[window.__socks.length - 1].close(); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online'));")
-    page.wait_for_timeout(2500)
-    socks = page.evaluate("window.__socks.map(function (s) { return s.readyState; })")
-    check("a dropped terminal connection is replaced by exactly one", len([r for r in socks if r <= 1]) == 1 and len(socks) == 2, socks)
     st = page.evaluate("(function(){var e=document.querySelector('.brand .st');return [e.scrollWidth, e.clientWidth];})()")
     check("the status line is not cut off", st[0] <= st[1], st)
     wide = page.evaluate("document.documentElement.scrollWidth")
     check("nothing is wider than the phone screen", wide <= 390, wide)
+
+    def posted(path):
+        return [b for p, b in state["posts"] if p == path]
+
+    # The terminal view is off: nothing of it is downloaded and no connection streams the screen.
+    check("with the terminal view off, the terminal is neither downloaded nor connected",
+          page.evaluate("window.__socks.length") == 0 and not [f for f in state.get("static", []) if "xterm.js" in f or "addon-fit" in f], state.get("static"))
+    # Each page stays on the chat it chose (ADR 0026). Another device opens the other chat: the
+    # service's screen turns to it, and this page neither follows nor sends its words there.
+    page.evaluate("document.querySelector('#chat section.entry').__mark = 1")
+    state["live"] = B
+    full, more = state["full"], state["more"]
+    page.wait_for_timeout(4500)
+    stayed = [page.inner_text("#brandname"), "Fixed and live" in page.inner_text("#chat"), "Extracting" in page.inner_text("#chat")]
+    asked = [q.get("conv", [""])[0] for p, q in state["gets"][-6:] if p in ("/status", "/messages", "/wait")]
+    page.fill("#msg", "for the open mic chat")
+    page.click("#send")
+    page.wait_for_function("document.querySelectorAll('#chat .ask-t').length === 2 && !document.querySelector('.entry.pending')", timeout=8000)
+    check("another device opening another chat does not move this page, and what is sent here goes to the chat it was written in",
+          stayed == ["Open mic list", True, False] and set(asked) == {A} and posted("/submit")[-1].get("conv") == A
+          and MSGS[A][-1]["text"] == "for the open mic chat" and MSGS[B][-1].get("text") != "for the open mic chat", (stayed, asked, posted("/submit")[-1]))
+    check("a new message is fetched by itself, not with the whole chat again", state["more"] > more and state["full"] == full, (state["full"] - full, state["more"] - more))
+    check("a turn that has not changed is left as it was on the page (its text stays selected, its place kept)",
+          page.evaluate("document.querySelector('#chat section.entry').__mark") == 1)
+    state["live"] = A
+    # A message the server could not take stays owed, says so on the phone, and goes again by itself.
+    state["fail"]["/submit"] = 1
+    n = len(posted("/submit"))
+    page.fill("#msg", "goes when the server is back")
+    page.click("#send")
+    page.wait_for_selector(".entry.pending .sentnote.owed", timeout=8000)
+    said = [page.inner_text(".entry.pending .sentnote"), page.is_visible(".entry.pending .sentnote"), page.input_value("#msg")]
+    page.wait_for_function("!document.querySelector('.entry.pending')", timeout=12000)
+    again = posted("/submit")[n:]
+    check("a message the server could not take says it is not sent yet, at phone width, and goes again by itself, once",
+          said[0].startswith("Not sent yet") and said[1] and said[2] == "" and len(again) == 2 and again[0]["cid"] == again[1]["cid"]
+          and [m.get("text") for m in MSGS[A]].count("goes when the server is back") == 1, (said, again))
+    # A message the server refuses comes back to the box above what has been typed since: before,
+    # it was thrown away if the box was no longer empty.
+    state["fail"]["/submit"] = 1
+    state["refuse"] = "queue full"
+    page.fill("#msg", "first thought")
+    page.click("#send")
+    page.wait_for_selector(".entry.pending", timeout=8000)
+    page.fill("#msg", "second thought")
+    page.wait_for_function("document.getElementById('toast').textContent.indexOf('queue is full') >= 0", timeout=12000)
+    box = page.input_value("#msg")
+    state["refuse"] = None
+    check("a refused message is put back in the box above what was typed since, and kept as the draft",
+          box == "first thought\n\nsecond thought" and page.query_selector(".entry.pending") is None
+          and page.evaluate("localStorage.getItem('con.typing.%s')" % A) == box, (box, page.inner_text("#toast")))
+    # On a phone Enter sends, so a new line has its own key: it adds a line where the cursor is and sends nothing.
+    n = len(posted("/submit"))
+    page.fill("#msg", "line one")
+    page.click("#nl")
+    page.keyboard.type("line two")
+    two = page.input_value("#msg")
+    check("the new-line key puts a new line in the box and sends nothing", two == "line one\nline two" and len(posted("/submit")) == n and page.is_visible("#nl")
+          and page.evaluate("localStorage.getItem('con.typing.%s')" % A) == two and page.is_hidden("#pushask"), (two, len(posted("/submit")) - n))
+    page.fill("#msg", "")
+    # A held message taken off the queue can be put back; put back after another chat has been
+    # opened, it goes to the chat it was held for, not the one now on the page.
+    state["queues"][A] = [{"id": "q1", "text": "held for the open mic chat", "at": int(time.time())}]
+    page.wait_for_selector("#queue [data-rm]", timeout=8000)
+    page.click("#queue [data-rm]")
+    page.wait_for_function("document.getElementById('toast').textContent.indexOf('Removed') >= 0 && !document.querySelector('#queue [data-rm]')", timeout=6000)
+    page.click("#menu")
+    page.wait_for_selector('.conv[data-id="%s"]' % B)
+    page.click('.conv[data-id="%s"]' % B)
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Extracting the console') >= 0", timeout=8000)
+    n = len(posted("/submit"))
+    page.click("#toast button")
+    page.wait_for_timeout(1200)
+    undo = posted("/submit")[n:]
+    check("Undo of a removed held message sends it to the chat it was held for, though another chat is now on the page",
+          len(undo) == 1 and undo[0].get("conv") == A and undo[0].get("text") == "held for the open mic chat" and "held for the open mic chat" not in page.inner_text("#chat"), undo)
+    del MSGS[A][-1]
+    state["rev"] += 1; state["gen"] += 1
+    page.click("#menu")
+    page.wait_for_selector('.conv[data-id="%s"]' % A)
+    page.click('.conv[data-id="%s"]' % A)
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0 && document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
     page.click("#menu")
     page.wait_for_selector(".conv")
     rows = page.eval_on_selector_all(".conv", "els => els.map(e => [e.dataset.id, e.className, e.innerText, e.dataset.running || ''])")
     check("the chat list shows the chats by name, the other one working, a cut off one as unfinished",
           len(rows) == 3 and "live" in rows[0][1] and "working" in rows[1][2] and rows[1][3] == "1"
           and "Homelab failover" in rows[2][2] and "unfinished" in rows[2][2], rows)
+    check("a chat with messages waiting for it says how many, in the list", "2 queued" in rows[1][2] and "queued" not in rows[0][2], rows[1][2])
     foot = page.eval_on_selector_all(".dfoot .drow", "els => els.map(e => e.id)")
     rows = [x for x in os.environ.get("CONSOLE_MENU_ROWS", "").split(",") if x]
     check("the menu has this console's own rows (%s), and preview and versions are out of sight until the service has them" % (", ".join(rows) or "none"),
@@ -391,6 +539,19 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelectorAll('.mid .got').length === 2 && !document.querySelector('.entry.pending')", timeout=8000)
     check("a message sent now into a chat's work says at once that it was sent and the chat keeps working, then that it was read",
           note.startswith("Sent") and "keeps working" in note and state["midwork"][-1].get("now") is True and page.is_visible("#chatact"), (note, state["midwork"]))
+    # A double tap on Send: sending empties the box, which makes the same button Stop. The second
+    # tap must not stop the chat the message just went to. A tap on Stop itself stops this chat.
+    page.fill("#msg", "a double tap")
+    page.dblclick("#send")
+    page.wait_for_timeout(900)
+    after_double = [len([b for b in state["midwork"] if b and b.get("text") == "a double tap"]), len(posted("/interrupt"))]
+    MSGS[A].append({"role": "user", "text": "a double tap", "midturn": True, "at": now})
+    state["rev"] += 1
+    page.wait_for_function("!document.querySelector('.entry.pending')", timeout=8000)
+    page.click("#send")
+    page.wait_for_function("document.getElementById('toast').textContent.indexOf('Stopped') >= 0", timeout=8000)
+    check("a double tap on Send sends once and stops nothing; Stop stops the chat on this page",
+          after_double == [1, 0] and posted("/interrupt") == [{"conv": A}], (after_double, posted("/interrupt")))
     state["midwork"] = None
     state["work"] = None
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('helpers working') >= 0", timeout=8000)
@@ -402,7 +563,7 @@ with sync_playwright() as pw:
     del MSGS[A][had:]
     TAIL[A].clear(); TAIL[A].update(was)
     state["helpers"] = {"agents": 0, "shells": 2}
-    state["rev"] += 1
+    state["rev"] += 1; state["gen"] += 1
     page.wait_for_function("(document.getElementById('chatactx') || {}).textContent.indexOf('2 commands it started are still running') >= 0", timeout=8000)
     state["helpers"] = None
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
@@ -432,12 +593,16 @@ with sync_playwright() as pw:
     page.wait_for_selector("#asking", state="hidden", timeout=8000)
     check("a chat that has stopped to ask is named on the page while another chat is on screen, and the line goes when it is answered",
           quiet and said.startswith("Shareable console is waiting for your OK") and wide <= 390, (quiet, said, wide))
+    page.fill("#msg", "a draft for the open mic chat")
     page.click("#menu")
     page.wait_for_selector(".conv")
     page.click('.conv[data-id="%s"]' % B)
     page.wait_for_function("document.getElementById('chat').innerText.indexOf('Extracting the console') >= 0", timeout=12000)
     check("opening the other chat asks the service for it and shows its messages",
           ("/resume", {"id": B}) in state["posts"] and "Fixed and live" not in page.inner_text("#chat"), state["posts"])
+    check("each chat keeps its own unsent words: the other chat's box is empty", page.input_value("#msg") == "", page.input_value("#msg"))
+    pan = page.evaluate("(function(){var w=document.getElementById('chatwrap');return [w.scrollWidth, w.clientWidth];})()")
+    check("a long path or a long line of code in a working turn does not make the chat pan sideways", pan[0] <= pan[1] + 1, pan)
     check("a chat this phone has not left shows no away line", page.query_selector(".awayline") is None)
     page.wait_for_selector(".cutcard", timeout=15000)
     cut = page.inner_text(".cutcard")
@@ -462,8 +627,7 @@ with sync_playwright() as pw:
     page.wait_for_selector(".cutcard", timeout=15000)
     page.click("#cutgo")
     page.wait_for_function("!document.querySelector('.cutcard')", timeout=8000)
-    check("Continue sends the request to carry on", any(p == "/submit" and b.get("text", "").startswith("Continue from where") for p, b in state["posts"]), state["posts"][-2:])
-    check("the page says the chat left behind keeps running", "keeps running" in page.inner_text("#toast"), page.inner_text("#toast"))
+    check("Continue sends the request to carry on, to this chat", any(p == "/submit" and b.get("text", "").startswith("Continue from where") and b.get("conv") == B for p, b in state["posts"]), state["posts"][-2:])
     HELPER = {"command": "H=$(mktemp -d)\nrm -f $H/live/login-override", "approve": True, "who": "general-purpose", "what": "Run the probe script",
               "why": "This shell -c script runs rm and could not be checked", "reason": "This shell -c script runs rm and could not be checked", "limit": None, "wait": 95}
     state["perm"] = dict(HELPER, until=time.time() + 95)
@@ -480,7 +644,23 @@ with sync_playwright() as pw:
     check("a message typed under a question is held, and the page says what it waits for", page.query_selector("#permyes") is not None, page.inner_text("#toast"))
     page.click("#permyes")
     page.wait_for_function("!document.getElementById('permyes')", timeout=8000)
-    check("Allow sends the answer and the card goes", ("/respond", {"decision": "approve"}) in state["posts"] and "Allowed. Its helper carries on" in page.inner_text("#toast"), state["posts"][-2:])
+    check("Allow sends the answer for this chat and this question, and the card goes",
+          posted("/respond")[-1] == {"decision": "approve", "conv": B, "command": HELPER["command"], "what": HELPER["what"]}
+          and "Allowed. Its helper carries on" in page.inner_text("#toast"), state["posts"][-2:])
+    # Another question straight after: it shows at once (it used to be held off the page for eight
+    # seconds), and an answer that arrives after the question has changed answers nothing.
+    Q2 = dict(HELPER, command="rm -f /tmp/work-1234/x", what="Remove a scratch file")
+    Q3 = dict(HELPER, command="rm -rf /var/lib/app-data/storage/demo", what="Remove a folder")
+    state["perm"] = dict(Q2)
+    page.wait_for_function("(document.querySelector('.permcard') || {innerText: ''}).innerText.indexOf('work-1234') >= 0", timeout=5000)
+    state["respond_changed"] = dict(Q3)
+    page.click("#permyes")
+    page.wait_for_function("(document.querySelector('.permcard') || {innerText: ''}).innerText.indexOf('storage/demo') >= 0", timeout=6000)
+    check("an Allow that arrives after the question changed answers nothing, says so, and the new question is shown",
+          posted("/respond")[-1].get("command") == Q2["command"] and "Nothing was answered" in page.inner_text("#toast") and state["perm"] and state["perm"]["command"] == Q3["command"],
+          (posted("/respond")[-1], page.inner_text("#toast")))
+    page.click("#permno")
+    page.wait_for_function("!document.getElementById('permno')", timeout=8000)
     page.wait_for_timeout(9000)
     state["perm"] = {"command": "touch probe.txt", "approve": True, "who": "", "what": "", "why": "", "reason": "needs your ok", "limit": None, "wait": None}
     page.wait_for_selector("#permyes", timeout=12000)
@@ -498,18 +678,73 @@ with sync_playwright() as pw:
     # Choosing a chat this phone has shown before paints it at once, before the server has answered.
     page.click("#menu")
     page.wait_for_selector('.conv[data-id="%s"]' % A)
-    state["hold_resume"] = True
+    state["down"] = True
     page.click('.conv[data-id="%s"]' % A)
     page.wait_for_timeout(250)
-    now = [page.inner_text("#chat"), page.inner_text("#brandname"), page.inner_text("#statetext")]
+    now = [page.inner_text("#chat"), page.inner_text("#brandname"), page.inner_text("#statetext"), page.input_value("#msg")]
     page.wait_for_timeout(3200)
     held = page.inner_text("#chat")
-    check("a chat chosen from the list shows at once from the view kept on the phone",
+    check("a chat chosen from the list shows at once from the view kept on the phone, with the words left unsent in it",
           "Fixed and live" in now[0] and "Extracting the console" not in now[0] and now[1] == "Open mic list" and now[2] == "opening…"
-          and "Fixed and live" in held and "Extracting the console" not in held, now[1:])
+          and now[3] == "a draft for the open mic chat" and "Fixed and live" in held and "Extracting the console" not in held, now[1:])
+    state["down"] = False
+    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=15000)
+    page.fill("#msg", "")
+    # A chat this phone has never shown, with the service not turning to it: it opens from its
+    # record all the same. It is long: the newest turns come first and the rest when asked for.
+    state["hold_resume"] = True
+    page.click("#menu")
+    page.wait_for_selector('.conv[data-id="%s"]' % C)
+    page.click('.conv[data-id="%s"]' % C)
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Failover answer 39') >= 0", timeout=6000)
+    asks = page.eval_on_selector_all("#chat .ask-t", "els => els.map(e => e.textContent)")
+    said = page.evaluate("""(function(){var s=document.querySelector('[data-k^="t117|"]'); if(!s) return null;
+      var n=s.querySelector('.trail .note'), st=s.querySelector('.trail .step, .trail .acts'), r=s.querySelector('.report .doc');
+      return [n ? n.textContent : '', n && st ? !!(n.compareDocumentPosition(st) & 4) : false, r ? r.textContent : '', !!(n && n.querySelector('strong'))];})()""")
+    check("what the agent said between its steps is on the page where it was said: before the step that followed, and never in place of the answer",
+          said and said[0].startswith("Reading the notes first") and said[1] and said[2].startswith("Failover answer 39") and said[3], said)
+    check("a chat opens from its record without waiting for the service to turn to it, from the start of a turn",
+          state["live"] != C and asks[0] == "failover question 36" and page.is_visible("#earlier") and page.inner_text("#brandname") == "Homelab failover", (state["live"], asks[:2]))
+    page.evaluate("document.getElementById('chatwrap').scrollTop = 0")
+    top = page.evaluate("document.querySelector('[data-k^=\"t108|\"] .ask-t').getBoundingClientRect().top")
+    page.evaluate("document.getElementById('earlier').click()")
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('failover question 32') >= 0", timeout=6000)
+    asks = page.eval_on_selector_all("#chat .ask-t", "els => els.map(e => e.textContent)")
+    top2 = page.evaluate("document.querySelector('[data-k^=\"t108|\"] .ask-t').getBoundingClientRect().top")
+    check("Show earlier brings the turns before, above what was there, without moving what is being read",
+          asks[0] == "failover question 32" and asks[4] == "failover question 36" and abs(top - top2) < 3 and page.inner_text("#earlier") == "Show earlier messages", (asks[:5], top, top2))
+    page.evaluate("document.getElementById('chatwrap').scrollTop = 0")
+    page.wait_for_timeout(450)  # the drawer has finished sliding away
+    page.screenshot(path="/out/console-earlier-390.png")
+    # A load of earlier messages that fails says so and can be asked for again.
+    state["fail_before"] = 1
+    page.evaluate("document.getElementById('earlier').click()")
+    page.wait_for_function("document.getElementById('toast').textContent.indexOf('Could not load earlier') >= 0", timeout=6000)
+    label = page.inner_text("#earlier")
+    page.evaluate("document.getElementById('earlier').click()")
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('failover question 28') >= 0", timeout=6000)
+    check("a load of earlier messages that fails says so, and the button asks again", label == "Show earlier messages" and page.inner_text("#earlier") == "Show earlier messages", label)
+    # The earlier turns he asked for stay when the chat goes on, and when the page comes back to
+    # it from the view kept on the phone: they used to be thrown away by the next change.
+    page.wait_for_function("(localStorage.getItem('con.chat.%s') || '').indexOf('failover question 28') > 0" % C, timeout=8000)
+    page.reload()
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Failover answer 39') >= 0 && document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=10000)
+    page.evaluate("document.getElementById('earlier').click()")
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('failover question 24') >= 0", timeout=6000)
+    MSGS[C].append({"role": "user", "text": "one more failover question", "at": int(time.time())})
+    state["rev"] += 1
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('one more failover question') >= 0", timeout=8000)
+    page.wait_for_timeout(600)
+    asks = page.eval_on_selector_all("#chat .ask-t", "els => els.map(e => e.textContent)")
+    check("earlier turns that were asked for stay on the page when the chat goes on, also after the page was reopened",
+          asks[0] == "failover question 24" and len(asks) == 17 and asks[-1] == "one more failover question", (asks[0], len(asks)))
+    del MSGS[C][-1]
+    state["rev"] += 1; state["gen"] += 1
     state["hold_resume"] = False
-    state["live"] = A
-    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=12000)
+    page.click("#menu")
+    page.wait_for_selector('.conv[data-id="%s"]' % A)
+    page.click('.conv[data-id="%s"]' % A)
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0 && document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=12000)
     page.click("#menu")
     page.wait_for_selector('.conv[data-id="%s"]' % B)
     page.click('.conv[data-id="%s"]' % B)
@@ -535,9 +770,6 @@ with sync_playwright() as pw:
     state["signed_out"] = False
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=15000)
     # A long press on a chat offers to delete it; a tap still opens it (ADR 0013).
-    def posted(path):
-        return [b for p, b in state["posts"] if p == path]
-
     def middle(conv):
         return page.eval_on_selector('.conv[data-id="%s"]' % conv, "e => { var r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
 
@@ -607,9 +839,59 @@ with sync_playwright() as pw:
           (note, posted("/delete"), page.inner_text("#brandname")))
     page.click("#dclose")
     page.wait_for_timeout(400)
+    # A new chat is on the page at once, under an id the page gives it, and takes a first message
+    # before the service has answered: here the service's answer to "new chat" is lost altogether.
+    state["fail"]["/new"] = 1
+    page.fill("#msg", "words typed before choosing a new chat")
     page.click("#newbtn")
-    page.wait_for_function("document.getElementById('toast').textContent.indexOf('New chat') >= 0", timeout=8000)
-    check("New chat asks the service for one and says the last keeps running", any(p == "/new" for p, _ in state["posts"]) and "keeps running" in page.inner_text("#toast"), page.inner_text("#toast"))
+    page.wait_for_selector(".chatempty", timeout=3000)
+    carried = page.input_value("#msg")
+    page.click("#send")
+    page.wait_for_function("document.querySelectorAll('#chat .ask-t').length === 1 && !document.querySelector('.entry.pending')", timeout=8000)
+    new_id = (posted("/new") or [{}])[-1].get("id", "")
+    check("a new chat is on the page at once with the words already typed, and its first message goes to it without waiting for the service",
+          len(new_id) == 36 and carried == "words typed before choosing a new chat" and posted("/submit")[-1].get("conv") == new_id
+          and [m.get("text") for m in MSGS.get(new_id, [])] == [carried], (new_id, posted("/submit")[-1]))
+    # Words typed in a new chat that is left before anything is sent go along to the chat that is
+    # opened: the service closes a new chat nobody wrote in, and its draft would be in no list.
+    page.click("#newbtn")
+    page.wait_for_selector(".chatempty", timeout=3000)
+    page.fill("#msg", "half a thought in a new chat")
+    page.click("#menu")
+    page.wait_for_selector('.conv[data-id="%s"]' % A)
+    page.click('.conv[data-id="%s"]' % A)
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=8000)
+    check("words typed in a new chat that is left unsent go along to the chat opened next", page.input_value("#msg") == "half a thought in a new chat", page.input_value("#msg"))
+    page.fill("#msg", "")
+    # The terminal view, turned on: now it is downloaded and connected, once, and a dropped
+    # connection is replaced by exactly one. Turned off, the connection is let go.
+    state["live"] = B
+    page.wait_for_timeout(300)
+    page.click("#menu")
+    page.wait_for_selector("#raw")
+    page.wait_for_timeout(400)
+    page.click("#raw")
+    page.wait_for_function("window.__socks.length === 1 && window.__socks[0].readyState === 1", timeout=8000)
+    page.evaluate("window.__socks[window.__socks.length - 1].close(); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online'));")
+    page.wait_for_timeout(2500)
+    socks = page.evaluate("window.__socks.map(function (s) { return s.readyState; })")
+    page.click("#raw")
+    page.wait_for_timeout(2500)
+    off = page.evaluate("window.__socks.map(function (s) { return s.readyState; })")
+    check("the terminal is downloaded and connected when its view is turned on, a dropped connection is replaced by exactly one, and turning it off lets go",
+          len([r for r in socks if r <= 1]) == 1 and len(socks) == 2 and not [r for r in off if r <= 1] and len(off) == 2
+          and [f for f in state.get("static", []) if "xterm.js" in f], (socks, off))
+    check("turning the terminal on asks the service to put this page's chat on its screen, so the terminal shows the chat the page names",
+          posted("/resume")[-1] == {"id": A} and state["live"] == A, (posted("/resume")[-1], state["live"]))
+    page.click("#dclose")
+    # A chat's name the service does not take (another admin's, left in this browser): the page
+    # turns to the chat the service answered for, and is not left blank and aimed elsewhere.
+    state["refused"].add("eeeeeeee-0000-4000-8000-00000000000e")
+    page.evaluate("localStorage.setItem('con.view', 'eeeeeeee-0000-4000-8000-00000000000e')")
+    page.reload()
+    page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0 && document.getElementById('brandname').textContent === 'Open mic list'", timeout=10000)
+    check("a chat's name the service does not take turns the page to the chat it answered for",
+          page.evaluate("localStorage.getItem('con.view')") == A and page.query_selector(".opening") is None, page.evaluate("localStorage.getItem('con.view')"))
     check("no script errors", not errors, errors)
     own = [w for w in would if "unsafe-eval" not in w and "eval" not in w.lower().split("because")[0]]
     has_policy = os.path.isfile("/page/console.csp") and bool(open("/page/console.csp").read().strip())
@@ -623,6 +905,7 @@ with sync_playwright() as pw:
     phone = ctx.new_page()
     terr = []
     phone.on("pageerror", lambda e: terr.append(str(e)))
+    phone.on("console", lambda m: terr.append(m.text) if m.type == "error" and m.text.startswith("console:") and not any(q in m.text for q in NOT_FAULTS) else None)
     phone.route("**/*", handle)
     phone.add_init_script("window.WebSocket = function () { this.readyState = 0; }; window.WebSocket.prototype.send = function () {}; window.WebSocket.prototype.close = function () {};")
     phone.goto("http://console.test/studio/console/")
@@ -652,9 +935,12 @@ with sync_playwright() as pw:
     old = phone.evaluate("""(function(){var r=document.querySelectorAll('#chat .step');
       return [r.length, document.querySelectorAll('#chat button.step').length, r.length ? r[0].tagName : ''];})()""")
     check("a chat from a service that sends no step ids still shows its steps, as rows that open nothing", old[0] >= 1 and old[1] == 0 and old[2] == "DIV", old)
+    # (The page stays on the chat it chose, so this one is opened by its own address, the way a
+    # notification opens a chat.)
     state.update(live=D, posts=[], steps=[])
     state["rev"] += 1
-    phone.reload()
+    phone.goto("about:blank")
+    phone.goto("http://console.test/studio/console/#chat=%s" % D)
     phone.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=15000)
     rows = phone.evaluate("""(function(){var q=function(s){return Array.prototype.map.call(document.querySelectorAll(s),function(e){return e.innerText.replace(/\\s+/g,' ').trim();});};
       var mono=Array.prototype.some.call(document.querySelectorAll('#chat .step .tl'),function(e){return /mono/i.test(getComputedStyle(e).fontFamily);});
@@ -714,9 +1000,24 @@ with sync_playwright() as pw:
     # The open sheet follows the chat: the step gets its result and another step follows it.
     STEPS["s7"] = dict(STEPS["s7"], state="done", took=40, parts=STEPS["s7"]["parts"] + [{"t": "out", "label": "Output", "text": "live: build-abc1234", "cut": 0}])
     MSGS[D].insert(-1, tool("s8", "cmd", "Check the live page"))
-    state["rev"] += 1
+    state["rev"] += 1; state["gen"] += 1  # put in before the last answer, which is not how a record grows: the numbering starts over
     phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('build-abc1234') >= 0 && !document.getElementById('ssNext').disabled", timeout=9000)
     check("an open sheet takes up the step's result when it arrives, and the step that follows", phone.inner_text("#ssPos") == "Step 7 of 8" and "TOOK 40S" in phone.inner_text("#ssKind").upper(), phone.inner_text("#ssPos"))
+    # A step that is on the page with no result yet takes its result when it comes, as a record
+    # grows: the step itself changes, and nothing new follows it. (Fetching only what was added
+    # after the last entry held would never bring it.)
+    MSGS[D].append(dict(tool("s9", "cmd", "Run the venue tests again"), at=LEFT + 950))
+    MSGS[D][-1]["blocks"][0]["done"] = False
+    state["rev"] += 1
+    phone.wait_for_function("document.getElementById('chat').textContent.indexOf('Run the venue tests again') >= 0", timeout=9000)
+    full = state["full"]
+    MSGS[D][-1]["blocks"][0].update(done=True, err=True)
+    state["rev"] += 1
+    phone.wait_for_function("(function(){var r=document.querySelectorAll('#chat .step');return r.length && /failed/.test(r[r.length-1].textContent);})()", timeout=9000)
+    check("a step already on the page shows its result when it comes, without the whole chat being sent again", state["full"] == full, state["full"] - full)
+    del MSGS[D][-1]
+    state["rev"] += 1; state["gen"] += 1
+    phone.wait_for_function("document.getElementById('chat').textContent.indexOf('Run the venue tests again') < 0", timeout=9000)
     state["perm"] = {"reason": "run this command", "command": "rm -rf build", "what": "Bash"}
     phone.wait_for_selector("#permslot .permcard", timeout=9000)
     phone.wait_for_function("!document.getElementById('stepSheet').classList.contains('open')", timeout=4000)

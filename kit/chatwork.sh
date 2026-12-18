@@ -27,9 +27,20 @@ if [ "$cmd" = list ]; then
   done | column -t -s $'\t'
   exit 0
 fi
+# `cd "$(chatwork <repo>)"` with nothing printed is `cd ""`, which succeeds and leaves the agent in
+# the folder it was in, where its next `git add -A && git commit` then runs. When no copy can be
+# given, a path that cannot exist is printed, so the `cd` fails and what follows it does not run.
+[ "$cmd" != path ] || trap 'code=$?; [ $code = 0 ] || echo /nonexistent/chatwork-could-not-make-a-copy; exit $code' EXIT
 repo="${1:?which repository?}"
 [ -n "$short" ] || { echo "chatwork: cannot tell which chat this is (CONSOLE_CHAT is not set)" >&2; exit 1; }
 main="$WORK/$repo"; mine="$WORK/.chats/$short/$repo"; branch="chat-$short"
+# A copy that is already there is named at once, without waiting for another chat's turn.
+if [ "$cmd" = path ] && [ -d "$mine" ]; then echo "$mine"; exit 0; fi
+# Chats making or landing copies of one repository at the same moment take turns: git's own locks
+# made about half of six such chats fail with "could not lock config file" or "cannot lock ref".
+mkdir -p "$WORK/.chats"
+exec 8>"$WORK/.chats/.$repo.lock"
+flock -w 300 8 || { echo "chatwork: gave up waiting for another chat's turn on $repo" >&2; exit 1; }
 if [ ! -d "$main/.git" ]; then
   [ -d "/srv/git/$repo.git" ] || { echo "chatwork: no ~/work/$repo and no mirror /srv/git/$repo.git" >&2; exit 1; }
   git clone -q "/srv/git/$repo.git" "$main"
@@ -41,6 +52,7 @@ case "$cmd" in
   path)
     if [ ! -d "$mine" ]; then
       git -C "$main" fetch -q origin
+      git -C "$main" worktree prune  # a copy whose folder is gone is forgotten, so it can be made again
       mkdir -p "$(dirname "$mine")"
       if git -C "$main" rev-parse -q --verify "$branch" >/dev/null; then git -C "$main" worktree add -q "$mine" "$branch"
       else git -C "$main" worktree add -q -b "$branch" "$mine" "$base"; fi
@@ -51,6 +63,13 @@ case "$cmd" in
     echo "$mine" ;;
   land)
     [ -d "$mine" ] || { echo "chatwork: this chat has no copy of $repo" >&2; exit 1; }
+    # A rebase this chat is in the middle of settling is its to finish. Landing used to abort it
+    # (a settled commit can leave the tree clean), throw the settlements away and say nothing was lost.
+    gd=$(git -C "$mine" rev-parse --absolute-git-dir)
+    if [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; then
+      echo "chatwork: a rebase is stopped in $mine. Finish it there (git rebase --continue, or --skip for a commit that is no longer needed), then land again. Nothing was changed." >&2
+      exit 1
+    fi
     [ -z "$(git -C "$mine" status --porcelain)" ] || { echo "chatwork: commit first, the copy has changes that are not committed" >&2; exit 1; }
     git -C "$mine" fetch -q origin
     if ! git -C "$mine" rebase -q "$base" >/dev/null 2>&1; then
@@ -87,6 +106,17 @@ case "$cmd" in
             gone=$n
           fi
           if [ "$gone" -ge 3 ] && [ $((gone * 2)) -ge "$n" ]; then undone="$undone$f "; fi
+        done < <(git -C "$mine" diff --name-only "$seen" "$base")
+        # And a file they changed, however little (one line, or lines taken out), that this copy
+        # holds exactly as it was before their change: it did not work on that file, it put the
+        # old one back.
+        while IFS= read -r f; do
+          [ -n "$f" ] || continue
+          case " $undone " in *" $f "*) continue ;; esac
+          was=$(git -C "$mine" rev-parse -q --verify "$seen:$f" 2>/dev/null || echo none)
+          now=$(git -C "$mine" rev-parse -q --verify "HEAD:$f" 2>/dev/null || echo none)
+          theirs=$(git -C "$mine" rev-parse -q --verify "$base:$f" 2>/dev/null || echo none)
+          if [ "$now" = "$was" ] && [ "$now" != "$theirs" ]; then undone="$undone$f "; fi
         done < <(git -C "$mine" diff --name-only "$seen" "$base")
       fi
       if [ -n "$undone" ]; then

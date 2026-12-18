@@ -193,11 +193,23 @@ async def handler(ws):
             except Exception:
                 return
 
+    async def put(data):
+        # The pty does not block, and takes a few kilobytes at a time: a long paste used to be cut
+        # off where the first write ended, without a word. Write until it is all in.
+        view, tries = memoryview(data), 0
+        while view and tries < 400:
+            try:
+                n = os.write(fd, view)
+                view, tries = view[n:], 0
+            except (BlockingIOError, InterruptedError):
+                tries += 1
+                await asyncio.sleep(0.01)
+
     async def pump_in():
         try:
             async for msg in ws:
                 if isinstance(msg, (bytes, bytearray)):
-                    os.write(fd, bytes(msg))
+                    await put(bytes(msg))
                     continue
                 try:
                     d = json.loads(msg)
@@ -205,7 +217,7 @@ async def handler(ws):
                     continue
                 t = d.get("t")
                 if t == "i":
-                    os.write(fd, d.get("d", "").encode("utf-8", "replace"))
+                    await put(d.get("d", "").encode("utf-8", "replace"))
                 elif t == "r":
                     _set_winsize(fd, int(d.get("rows", rows)), int(d.get("cols", cols)))
         except Exception:

@@ -1,12 +1,12 @@
-const CACHE = 'ops-console-v3';
-const SHELL = [
+const CACHE = 'ops-console-v4';
+// The terminal's files are kept once they have been asked for (its view turned on), not fetched
+// when this worker is installed: a phone that never opens the terminal never downloads it.
+const KEEP = [
   '/static/studio/xterm/xterm.js',
   '/static/studio/xterm/addon-fit.js',
   '/static/studio/xterm/xterm.css'
 ];
-self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
-});
+self.addEventListener('install', function (e) { e.waitUntil(self.skipWaiting()); });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
     return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
@@ -17,8 +17,13 @@ self.addEventListener('fetch', function (e) {
   var u = new URL(e.request.url);
   // Never cache the live console, its API, or the websocket — only the static shell.
   if (u.pathname.indexOf('/console-') === 0 || u.pathname.indexOf('/studio/console') === 0) return;
-  if (SHELL.indexOf(u.pathname) !== -1) {
-    e.respondWith(caches.match(e.request).then(function (r) { return r || fetch(e.request); }));
+  if (KEEP.indexOf(u.pathname) !== -1) {
+    e.respondWith(caches.match(e.request).then(function (r) {
+      return r || fetch(e.request).then(function (got) {
+        if (got && got.ok) { var copy = got.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copy); }); }
+        return got;
+      });
+    }));
   }
 });
 
@@ -45,8 +50,8 @@ function sendOutbox() {
       return fetch('/console-api/submit', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': e.csrf || 'sw' },
-        body: JSON.stringify({ text: e.text, cid: e.cid, now: !!e.now })
-      }).then(function (r) { if (r.status >= 500) throw new Error('server'); drop(); });
+        body: JSON.stringify({ text: e.text, cid: e.cid, now: !!e.now, conv: e.conv || undefined })
+      }).then(function (r) { if (r.status >= 500 || r.status === 401 || r.status === 403) throw new Error('not taken'); drop(); });
     }));
   });
 }

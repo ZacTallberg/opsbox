@@ -142,6 +142,9 @@ while true; do
   "${menv[@]}" "$CLAUDE" --model "$model" "${effort[@]}" ${CC_CLAUDE_FLAGS:---permission-mode auto} "${noask[@]}" "${note[@]}" "$@"
   code=$?
   dur=$(( $(date +%s) - start ))
+  # How an agent ended is written down: the screen that said why is cleared when the next one starts.
+  printf '%s\t%s\t%s\texit %s after %ss\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$S" "${id:-?}" "$code" "$dur" >> "$LIVE/agent-exits.log" 2>/dev/null
+  [ "$(wc -l < "$LIVE/agent-exits.log" 2>/dev/null || echo 0)" -lt 2000 ] || { tail -n 1000 "$LIVE/agent-exits.log" > "$LIVE/agent-exits.log.tmp" && mv "$LIVE/agent-exits.log.tmp" "$LIVE/agent-exits.log"; } 2>/dev/null
 
   if [ "$dur" -lt 5 ]; then fast=$((fast+1)); else fast=0; fi
   if [ "$fast" -ge 3 ]; then

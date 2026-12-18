@@ -2,7 +2,7 @@
 <html lang="en"{% if embed %} class="embed"{% endif %}>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, interactive-widget=resizes-content">
 <title>{{ console_title|default:"Console" }}</title>
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#161012" media="(prefers-color-scheme: dark)">
@@ -66,6 +66,12 @@
   .asking { flex:0 0 auto; display:block; width:100%; padding:9px 14px; border:0; border-bottom:1px solid var(--line); background:var(--accent-soft);
     color:var(--ink); font:inherit; font-size:.84rem; line-height:1.35; text-align:left; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .asking[hidden] { display:none; } .asking b { font-weight:640; }
+  .pushask { flex:0 0 auto; display:flex; align-items:stretch; border-bottom:1px solid var(--line); background:var(--panel); }
+  .pushask[hidden] { display:none; }
+  .pushask button { border:0; background:transparent; color:var(--ink2); font:inherit; font-size:.82rem; line-height:1.35; min-height:44px; cursor:pointer; }
+  .pushask #pushyes { flex:1 1 auto; min-width:0; text-align:left; padding:8px 0 8px 14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pushask #pushyes b { font-weight:640; color:var(--ink); }
+  .pushask #pushno { flex:0 0 44px; font-size:1.2rem; color:var(--muted); }
   .mbadge:empty { display:none; } .mbadge.needs { background:var(--accent); }
   .menu:active { background:var(--panel2); }
   .menu svg { width:23px; height:23px; stroke:var(--ink2); }
@@ -126,10 +132,15 @@
   .entry .sentnote { font-size:.74rem; color:var(--muted); margin-top:3px; }
 
   .trail { display:flex; flex-direction:column; gap:6px; padding-left:12px; border-left:2px solid var(--line); min-width:0; }
-  .trail .note { font-size:.83rem; line-height:1.5; color:var(--ink2); opacity:.82; }
+  .trail .note { font-size:.83rem; line-height:1.5; color:var(--ink2); opacity:.82; min-width:0; overflow-wrap:anywhere; }
+  .trail .note pre { overflow-x:auto; max-width:100%; } .trail .note .tablewrap { overflow-x:auto; }
+  .trail .note code { overflow-wrap:anywhere; }
   .trail .note p { margin:0 0 4px; } .trail .note > :last-child { margin-bottom:0; }
   .trail .note ul, .trail .note ol { margin:2px 0 4px; padding-left:18px; }
   .trail .mid { font-size:.84rem; line-height:1.5; color:var(--ink2); white-space:pre-wrap; word-wrap:break-word; }
+  .earlier { align-self:stretch; display:flex; justify-content:center; }
+  .earlier button { min-height:38px; padding:0 16px; border:1px solid var(--line2); border-radius:99px; background:transparent; color:var(--ink2); font-size:.8rem; font-weight:600; }
+  .earlier button:active { transform:scale(.97); }
   .awayline { align-self:stretch; font-size:.76rem; line-height:1.4; color:var(--accent); padding:5px 0; border-top:1px dashed var(--line); border-bottom:1px dashed var(--line); text-align:center; text-wrap:balance; }
   .trail .mid b { font-weight:600; color:var(--muted); margin-right:4px; }
   .trail .mid .got { display:block; font-size:.72rem; color:var(--muted); white-space:normal; }
@@ -331,6 +342,8 @@
   .iconbtn.rec svg { stroke:var(--bad); }
   @keyframes recpulse { 50% { box-shadow:0 0 0 5px color-mix(in srgb,var(--bad) 18%,transparent); } }
   .iconbtn.active { background:var(--accent-soft); } .iconbtn.active svg { stroke:var(--accent); }
+  /* On a phone Enter sends, so a new line has a key of its own; with a real keyboard it is Shift+Enter. */
+  #nl { display:none; } @media (hover:none), (max-width:520px) { #nl { display:flex; } }
   .hint { font-size:.7rem; color:var(--muted); margin-right:8px; opacity:.8; }
   @media (max-width:520px), (hover:none) { .hint { display:none; } }
   .send { flex:0 0 auto; width:34px; height:34px; border-radius:11px; border:0; background:var(--accent);
@@ -360,6 +373,14 @@
   .qx:hover { background:var(--chip); color:var(--ink); }
   .send.stop svg { display:none; }
   .send.stop::after { content:''; width:11px; height:11px; border-radius:3px; background:var(--bg); }
+
+  /* A finger needs more room than these buttons show: each takes taps a little beyond its edge. */
+  .iconbtn, .send, .iconhbtn, .dclose, .qx, .qbtn { position:relative; }
+  .iconbtn::before, .send::before { content:''; position:absolute; inset:-5px -1px; }
+  .send::before { inset:-5px; }
+  .iconhbtn::before, .dclose::before, .menu::before { content:''; position:absolute; inset:-4px; }
+  .qx::before { content:''; position:absolute; inset:-8px -4px; } .qbtn::before { content:''; position:absolute; inset:-8px 0; }
+  .entry .sentnote.owed { color:var(--work); }
 
   /* ============ drawer ============ */
   .scrim { position:fixed; inset:0; background:rgba(10,6,8,.45); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
@@ -395,6 +416,7 @@
   .conv .t { font-weight:600; font-size:.88rem; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .conv .when { margin-left:auto; flex:0 0 auto; font-size:.7rem; color:var(--muted); }
   .conv .p { color:var(--muted); font-size:.78rem; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .conv .p .qd { font-weight:600; color:var(--ink2); }
   .badge { flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; font-size:.68rem; font-weight:650; margin-left:auto; }
   .badge::before { content:''; width:6px; height:6px; border-radius:99px; background:currentColor; animation:ring 1.5s ease-out infinite; }
   .badge.working { color:var(--work); } .badge.needs-you { color:var(--accent); }
@@ -576,6 +598,10 @@
   </button>
 </header>
 <button type="button" class="asking" id="asking" hidden></button>
+<div class="pushask" id="pushask" hidden>
+  <button type="button" id="pushyes"><b>Get told</b> when a chat finishes or needs you · Turn on</button>
+  <button type="button" id="pushno" aria-label="Not now">&times;</button>
+</div>
 
 <div id="stage">
   <div id="chatwrap"><div id="chat"></div></div>
@@ -604,6 +630,9 @@
         <div class="tools-row">
           <button class="iconbtn" id="photo" title="Add a photo or file" aria-label="Add a photo or file">
             <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>
+          </button>
+          <button class="iconbtn" id="nl" type="button" title="New line" aria-label="New line">
+            <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v7a3 3 0 0 1-3 3H5"/><path d="M9 11l-4 4 4 4"/></svg>
           </button>
           <button class="iconbtn" id="mic" title="Speak" aria-label="Speak">
             <svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -697,19 +726,21 @@
 
 <script src="{% static 'studio/vendor/marked.min.js' %}"></script>
 <script src="{% static 'studio/vendor/purify.min.js' %}"></script>
-<script src="{% static 'studio/xterm/xterm.js' %}"></script>
-<script src="{% static 'studio/xterm/addon-fit.js' %}"></script>
 <script nonce="{{ csp_nonce }}">
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var API = '/console-api';
   var EMBED = document.documentElement.classList.contains('embed');
   var csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
-  function api(path, body, ms) {
+  // The token is read when it is used: signing in again in another tab changes it.
+  function freshCsrf() { var m = document.cookie.match(/csrftoken=([^;]+)/); if (m) csrf = m[1]; return csrf; }
+  function api(path, body, ms, hold) {
     // A phone coming back from the background can leave a request hanging for minutes; give up on
     // it so the next one can go. A refusal means the sign-in ended.
+    freshCsrf();
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms || (body ? 30000 : 10000)) : 0;
+    if (hold) hold.abort = function () { if (ctl) ctl.abort(); };
     return fetch(API + path, {
       method: body ? 'POST' : 'GET', credentials: 'same-origin',
       headers: body ? { 'Content-Type': 'application/json', 'X-CSRFToken': csrf } : {},
@@ -719,15 +750,34 @@
     }).then(function (r) {
       clearTimeout(timer);
       if (r.status === 401 || r.status === 403) { var e = new Error('signed out'); e.auth = true; throw e; }
+      // A server that could not answer (restarting, or a fault) has not taken what was sent. That
+      // is a failure like a dropped connection, so a message stays owed and goes again.
+      if (r.status >= 500) throw new Error('server ' + r.status);
       return r.json();
     }, function (e) { clearTimeout(timer); throw e; });
   }
-  function toast(m, label, fn) {
+  function toast(m, label, fn, ms) {
     var t = $('toast'); t.textContent = m; t.classList.toggle('act', !!label);
     if (label) { var b = document.createElement('button'); b.textContent = label;
       b.onclick = function () { clearTimeout(t._h); t.classList.remove('show'); fn(); }; t.appendChild(b); }
     t.classList.add('show');
-    clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('show'); }, label ? 7000 : 2600); }
+    clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('show'); }, ms || (label ? 7000 : 2600)); }
+  // The chat this page is showing. The page names it in everything it asks for and sends, so what
+  // is typed, stopped or allowed here reaches this chat and no other, whatever another device or
+  // tab has opened since, and each device stays on the chat it chose (ADR 0026).
+  var lastLiveId = '', freshId = '', hintTitle = '';
+  try { lastLiveId = localStorage.getItem('con.view') || ''; freshId = localStorage.getItem('con.fresh') || ''; } catch (e) {}
+  if (freshId !== lastLiveId) freshId = '';
+  // A chat this page made and nobody has written in yet. It is remembered across a reload: the
+  // service does not list it, and without this the page would take it for a chat that is gone.
+  function setFresh(id) { freshId = id || ''; try { if (freshId) localStorage.setItem('con.fresh', freshId); else localStorage.removeItem('con.fresh'); } catch (e) {} }
+  function withChat(path) {
+    return lastLiveId ? path + (path.indexOf('?') < 0 ? '?' : '&') + 'conv=' + encodeURIComponent(lastLiveId) : path; }
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    var b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128;
+    var h = Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20); }
   function haptic() { try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} }
 
   // ---- theme ----
@@ -739,19 +789,38 @@
     localStorage.setItem('con.theme', theme); applyTheme(); haptic(); };
 
   // ---- terminal (advanced live view) ----
+  // Loaded and connected only while the terminal view is on. A page that never shows it neither
+  // downloads it nor has the agent's whole screen streamed to it.
   var FS = parseInt(localStorage.getItem('con.fs') || '0', 10) || (innerWidth < 640 ? 12 : 13);
-  var term = new Terminal({ cursorBlink: true, fontSize: FS,
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    theme: { background:'#0d1114', foreground:'#eef3f4', cursor:'#7fd6cf', selectionBackground:'#28333a' },
-    scrollback: 10000, macOptionIsMeta: true });
-  var fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term'));
+  var showTerm = localStorage.getItem('con.term') === 'on';
+  var term = null, fit = null, termLoad = null;
+  function loadTerm() {
+    if (termLoad) return termLoad;
+    termLoad = new Promise(function (done, fail) {
+      function add(src, next) { var el = document.createElement('script'); el.src = src; el.onload = next;
+        el.onerror = function () { termLoad = null; fail(new Error('terminal')); }; document.head.appendChild(el); }
+      if (window.Terminal && window.FitAddon) return done();
+      add("{% static 'studio/xterm/xterm.js' %}", function () { add("{% static 'studio/xterm/addon-fit.js' %}", done); });
+    }).then(function () {
+      if (term) return;
+      term = new Terminal({ cursorBlink: true, fontSize: FS,
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        theme: { background:'#0d1114', foreground:'#eef3f4', cursor:'#7fd6cf', selectionBackground:'#28333a' },
+        scrollback: 10000, macOptionIsMeta: true });
+      fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term'));
+      term.onData(function (d) { wsSend({ t: 'i', d: d }); });
+    });
+    return termLoad;
+  }
   var ws = null, retry = 0, manualClose = false;
-  function tsize() { try { fit.fit(); } catch (e) {} return { cols: term.cols || 100, rows: term.rows || 30 }; }
+  function tsize() { try { fit.fit(); } catch (e) {} return { cols: (term && term.cols) || 100, rows: (term && term.rows) || 30 }; }
   function wsSend(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
-  function sendResize() { var s = tsize(); wsSend({ t: 'r', rows: s.rows, cols: s.cols }); }
+  function sendResize() { if (!term) return; var s = tsize(); wsSend({ t: 'r', rows: s.rows, cols: s.cols }); }
   // One terminal connection at a time. A connection that was replaced neither draws nor reconnects:
   // coming back to the page used to leave the old ones open, each drawing the same output again.
   function connect() {
+    if (!showTerm) return;
+    if (!term) { loadTerm().then(connect, function () { toast('Could not load the terminal view'); }); return; }
     if (ws && ws.readyState <= 1) return;
     manualClose = false; var s = tsize();
     var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -762,13 +831,13 @@
     sock.onclose = function () { if (manualClose || ws !== sock) return;
       retry = Math.min(retry + 1, 6); setTimeout(connect, Math.min(1000 * Math.pow(2, retry - 1), 15000)); };
   }
-  term.onData(function (d) { wsSend({ t: 'i', d: d }); });
+  function disconnect() { manualClose = true; var old = ws; ws = null; if (old) { try { old.close(); } catch (e) {} } }
 
   // ---- sizing that survives the mobile keyboard ----
   var rt = null;
   function relayout() {
     if (window.visualViewport) {
-      var used = document.querySelector('header').offsetHeight + $('asking').offsetHeight
+      var used = document.querySelector('header').offsetHeight + $('asking').offsetHeight + $('pushask').offsetHeight
                + document.querySelector('.composer').offsetHeight;
       var h = Math.max(90, window.visualViewport.height - used - 4);
       $('termwrap').style.height = h + 'px'; $('previewwrap').style.height = h + 'px'; $('chatwrap').style.height = h + 'px';
@@ -788,7 +857,7 @@
   // control plane sends once the studio is done; "Send now" delivers it immediately instead, and
   // the studio reads it at its next step. With an empty box the button is Stop.
   var msg = $('msg'), sendBtn = $('send'), sendNowBtn = $('sendnow'), working = false;
-  var queueItems = [], hasQueue = false;
+  var queueItems = [], hasQueue = false, sentAt = 0, stopping = false;
   function hasText() { return !!msg.value.trim(); }
   function updateComposer() {
     var t = hasText(), stop = working && !t;
@@ -805,15 +874,42 @@
   msg.addEventListener('input', autosize);
   msg.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(false); } });
-  function addPending(text) { pendingUsers.push(text); lastChatKey = ''; pollMessages(); }
-  function restore(text) { if (!msg.value.trim()) { msg.value = text; autosize(); } }
+  // A message shows the moment it is sent, before any answer from the server.
+  // It is looked for in the record only after the point where it was sent: the same words sent
+  // before ("continue", "ok") are not it.
+  var pendFrom = {}, stick = false;
+  // The key acts when it is pressed, not when it is let go: by then the phone would have taken the
+  // keyboard away, and the box with it.
+  function newLine(e) {
+    if (e) e.preventDefault();
+    var a = msg.selectionStart, b = msg.selectionEnd, v = msg.value;
+    if (typeof a !== 'number') { a = b = v.length; }
+    msg.value = v.slice(0, a) + '\n' + v.slice(b); msg.selectionStart = msg.selectionEnd = a + 1;
+    autosize(); keepDraft(); typedAt = Date.now(); msg.focus();
+  }
+  $('nl').addEventListener('pointerdown', newLine);
+  $('nl').addEventListener('click', function (e) { if (!e.detail) newLine(e); });
+  function addPending(text, from) { pendingUsers.push(text); pendFrom[text] = typeof from === 'number' ? from : Math.max(0, msgFirst) + lastMsgs.length; stick = true; lastChatKey = ''; renderChat(lastMsgs); pollMessages(); }
+  function unpend(text) { pendingUsers = pendingUsers.filter(function (p) { return p !== text; }); delete pendFrom[text]; lastChatKey = ''; renderChat(lastMsgs); }
+  function owed(text) { return outbox.some(function (e) { return e.text === text && (e.conv || '') === lastLiveId && (e.failed || Date.now() - e.at > 5000); }); }
+  // Words that could not be sent go back where they were typed, above anything typed since: into
+  // the box when their chat is on screen, into that chat's kept draft when it is not. Never dropped.
+  function restore(text, conv) {
+    if (conv && conv !== lastLiveId) {
+      try { var was = localStorage.getItem(draftKey(conv)) || '';
+        if (was.indexOf(text) < 0) localStorage.setItem(draftKey(conv), was.trim() ? text + '\n\n' + was : text); } catch (e) {}
+      return false;
+    }
+    if (msg.value.indexOf(text) < 0) msg.value = msg.value.trim() ? text + '\n\n' + msg.value : text;
+    autosize(); keepDraft(); return true;
+  }
   // A message is written down on this device before it is sent and crossed off only when the
   // server answers. If the page is left, frozen or offline in between, it goes out by itself the
   // next time the server can be reached. Each resolves true when settled, false when still owed.
   var outbox = [];
   try { outbox = JSON.parse(localStorage.getItem('con.outbox') || '[]').filter(function (e) { return e && e.cid && e.text; }); } catch (e) {}
   function saveOutbox() {
-    try { localStorage.setItem('con.outbox', JSON.stringify(outbox.map(function (e) { return { cid: e.cid, text: e.text, now: e.now, at: e.at }; }))); } catch (e) {}
+    try { localStorage.setItem('con.outbox', JSON.stringify(outbox.map(function (e) { return { cid: e.cid, text: e.text, now: e.now, at: e.at, conv: e.conv || '', from: e.from }; }))); } catch (e) {}
     var n = outbox.length, o = $('owed');
     if (o) { o.hidden = !n; o.textContent = n ? (n === 1 ? 'One message has' : n + ' messages have') + ' not reached the server yet. Sending again by itself.' : ''; }
   }
@@ -832,63 +928,89 @@
   function deliver(entry) {
     if (entry.busy) return;
     entry.busy = true;
-    if (!entry.shown) { entry.shown = true; addPending(entry.text); }
-    api('/submit', { text: entry.text, cid: entry.cid, now: entry.now }).then(function (r) {
+    if (!entry.conv && lastLiveId) entry.conv = lastLiveId;
+    if (!entry.shown && (entry.conv || '') === lastLiveId) { entry.shown = true; addPending(entry.text, entry.from); }
+    api('/submit', { text: entry.text, cid: entry.cid, now: entry.now, conv: entry.conv || undefined }, 12000).then(function (r) {
       entry.busy = false; settle(entry);
+      if (r.ok && r.again && entry.shown && !r.state) pollMessages();
+      var here = (r.conv || entry.conv || lastLiveId) === lastLiveId;
       if (r.ok && r.state === 'queued') {
-        pendingUsers = pendingUsers.filter(function (p) { return p !== entry.text; }); lastChatKey = ''; pollMessages();
-        renderQueue(r.queue || []); toast(r.held === 'question' ? 'Held until the question above is answered' : 'Queued: it sends when the current work is done');
+        if (entry.shown) unpend(entry.text);
+        if (here) renderQueue(r.queue || []);
+        toast(!here ? 'Queued in the chat it was written in' : r.held === 'question' ? 'Held until the question above is answered' : 'Queued: it sends when the current work is done');
       } else if (r.ok && r.state === 'answered') {
-        pendingUsers = pendingUsers.filter(function (p) { return p !== entry.text; }); lastChatKey = ''; pollMessages();
-        permAnswered = Date.now(); showPermission(null); toast(allowedWords(lastAsk));
+        if (entry.shown) unpend(entry.text);
+        if (here) { permAnswered = Date.now(); answeredKey = ($('permslot') || { dataset: {} }).dataset.key || ''; showPermission(null); toast(allowedWords(lastAsk)); }
       } else if (!r.ok) {
-        pendingUsers = pendingUsers.filter(function (p) { return p !== entry.text; }); lastChatKey = ''; pollMessages();
-        restore(entry.text); toast(r.error === 'queue full' ? 'The queue is full' : 'Could not send');
+        if (entry.shown) unpend(entry.text);
+        var back = restore(entry.text, entry.conv);
+        toast((r.error === 'queue full' ? 'The queue is full' : r.error === 'no such conversation' ? 'That chat is no longer there' : 'Could not send')
+          + (back ? '. Your message is back in the box' : '. Your message is kept in that chat’s box'));
       }
-      poll();
-    }).catch(function () { entry.busy = false; saveOutbox(); });
+      if (entry.shown) { lastChatKey = ''; renderChat(lastMsgs); }
+      poll(); pollMessages();
+    }).catch(function () { entry.busy = false; entry.failed = true; saveOutbox(); if (entry.shown) { lastChatKey = ''; renderChat(lastMsgs); } });
   }
   function flushOutbox() {
     outbox.slice().forEach(function (e) {
-      if (Date.now() - e.at > 12 * 3600 * 1000) { settle(e); restore(e.text); return; }
+      if (Date.now() - e.at > 12 * 3600 * 1000) { settle(e); if (e.shown) unpend(e.text); restore(e.text, e.conv); return; }
       deliver(e);
     });
   }
-  function doSend(now, preset) {
+  function doSend(now, preset, conv) {
     var text = preset || msg.value.trim(); if (!text) return;
-    haptic();
+    haptic(); sentAt = Date.now();
     if (!preset) { msg.value = ''; autosize(); keepDraft(); }
     if (welcomeOn) setWelcome(false);
     var bytes = new Uint8Array(9); crypto.getRandomValues(bytes);
-    var entry = { cid: Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''), text: text, now: !!now, at: Date.now() };
+    var entry = { cid: Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''), text: text, now: !!now, at: Date.now(), conv: conv || lastLiveId,
+      from: (conv || lastLiveId) === lastLiveId ? Math.max(0, msgFirst) + lastMsgs.length : 0 };
     outbox.push(entry); saveOutbox();
-    idbDo(function (st) { st.put({ cid: entry.cid, text: entry.text, now: entry.now, at: entry.at, csrf: csrf }); });
+    idbDo(function (st) { st.put({ cid: entry.cid, text: entry.text, now: entry.now, at: entry.at, csrf: csrf, conv: entry.conv }); });
     try { navigator.serviceWorker.ready.then(function (reg) { if (reg.sync) reg.sync.register('outbox').catch(function () {}); }); } catch (e) {}
     deliver(entry);
   }
-  // Words typed but not sent survive the page being closed or reloaded.
-  function keepDraft() { try { localStorage.setItem('con.typing', msg.value); } catch (e) {} }
+  // Words typed but not sent survive the page being closed or reloaded, and each chat keeps its own:
+  // what was being written in one chat is there when it is opened again, not in the one opened next.
+  function draftKey(id) { return 'con.typing.' + (id || ''); }
+  function keepDraft() { try { if (msg.value) localStorage.setItem(draftKey(lastLiveId), msg.value); else localStorage.removeItem(draftKey(lastLiveId)); } catch (e) {} }
+  function loadDraft() {
+    var t = '';
+    try { t = localStorage.getItem(draftKey(lastLiveId)) || '';
+      var old = localStorage.getItem('con.typing'); if (old) { localStorage.removeItem('con.typing'); if (!t) t = old; } } catch (e) {}
+    msg.value = t; setTimeout(autosize, 0);
+  }
   msg.addEventListener('input', keepDraft);
-  try { var typed = localStorage.getItem('con.typing'); if (typed && !msg.value) { msg.value = typed; setTimeout(autosize, 0); } } catch (e) {}
+  loadDraft();
   setTimeout(flushOutbox, 300);
   window.addEventListener('online', function () { comeBack(); });
   window.addEventListener('pageshow', function (e) { if (e.persisted) comeBack(); });
   function setSendMode(w) { if (w === working) return; working = w; updateComposer(); }
   sendBtn.onclick = function () { haptic();
-    if (working && !hasText()) { api('/interrupt', {}).then(function (r) { toast(r && r.restarted ? 'Stopped. It was not responding, so it was started afresh' : 'Stopped'); poll(); pollMessages(); }); return; }
+    if (working && !hasText()) {
+      // Sending empties the box, which makes this same button Stop: the second tap of a double tap
+      // on Send must not stop the chat the message has just gone to.
+      if (stopping || Date.now() - sentAt < 700) return;
+      stopping = true;
+      api('/interrupt', { conv: lastLiveId || undefined }).then(function (r) {
+        stopping = false;
+        toast(r && r.restarted ? 'Stopped. It was not responding, so it was started afresh' : r && r.idle ? 'It had already stopped' : r && r.ok ? 'Stopped' : 'Nothing to stop: it is not running'); poll(); pollMessages();
+      }).catch(function () { stopping = false; toast('Could not stop it: no answer from the server. Try again'); });
+      return;
+    }
     doSend(false);
   };
   sendNowBtn.onclick = function () { doSend(true); };
 
-  var queueEl = $('queue'), lastQueueKey = '';
+  var queueEl = $('queue'), lastQueueKey = '', boxUp = true;
   function renderQueue(items) {
     queueItems = items || [];
-    var key = JSON.stringify(queueItems.map(function (q) { return q.id; })) + working;
+    var key = JSON.stringify(queueItems.map(function (q) { return q.id; })) + working + boxUp;
     if (key === lastQueueKey) return; lastQueueKey = key;
     if (!queueItems.length) { queueEl.hidden = true; queueEl.innerHTML = ''; relayout(); return; }
     queueEl.hidden = false;
     queueEl.innerHTML = '<div class="qhead"><span class="qdot"></span><span><b>' + queueItems.length + ' queued</b> · '
-      + (working ? 'sends when the work is done' : 'sending shortly') + '</span></div>'
+      + (working ? 'sends when the work is done' : boxUp ? 'sending shortly' : 'waiting for the chat to be ready') + '</span></div>'
       + queueItems.map(function (q, i) {
           return '<div class="qitem"><span class="qn">' + (i + 1) + '</span><span class="qt">' + esc2(q.text) + '</span>'
             + '<button class="qbtn" type="button" data-now="' + esc2(q.id) + '">Send now</button>'
@@ -897,15 +1019,18 @@
     Array.prototype.forEach.call(queueEl.querySelectorAll('[data-now]'), function (b) {
       b.onclick = function () { haptic(); var q = queueItems.filter(function (x) { return x.id === b.dataset.now; })[0];
         if (q) addPending(q.text);
-        api('/queue/send-now', { id: b.dataset.now }).then(function (r) {
+        api('/queue/send-now', { id: b.dataset.now, conv: lastLiveId || undefined }).then(function (r) {
           renderQueue(r.queue || []);
           if (!r.ok) { if (q) { pendingUsers = pendingUsers.filter(function (p) { return p !== q.text; }); lastChatKey = ''; pollMessages(); }
             toast(r.error === 'waiting-on-approval' ? 'Answer the Allow / Don’t question first' : r.error === 'not responding' ? 'It is not responding: this goes in when it is started again' : 'Could not send'); }
           else poll();
-        }).catch(function () { toast('Could not send'); }); };
+        }).catch(function () { if (q) unpend(q.text); toast('Could not send: no answer from the server. It is still queued'); }); };
     });
     Array.prototype.forEach.call(queueEl.querySelectorAll('[data-rm]'), function (b) {
-      b.onclick = function () { haptic(); api('/queue/remove', { id: b.dataset.rm }).then(function (r) { renderQueue(r.queue || []); toast('Removed'); }); };
+      b.onclick = function () { haptic(); var q = queueItems.filter(function (x) { return x.id === b.dataset.rm; })[0], from = lastLiveId;
+        api('/queue/remove', { id: b.dataset.rm, conv: from || undefined }).then(function (r) { if (from === lastLiveId) renderQueue(r.queue || []);
+          if (q) toast('Removed', 'Undo', function () { doSend(false, q.text, from); }); else toast('Removed'); })
+        .catch(function () { toast('Could not remove it: no answer from the server'); }); };
     });
     relayout();
   }
@@ -940,7 +1065,16 @@
   }
   // The last view of the chat is kept on this device and shown at once when the page is opened
   // again, then brought up to date; without it every return starts from a blank page.
-  var CHATKEY = 'con.chat.', msgStamp = '', lastMsgs = [], brandName = '', switching = null, keepT = 0, keepNext = null;
+  // The messages held are numbered as the server numbers them: lastMsgs[0] is message msgFirst of
+  // the chat's record. Only what is new is fetched, and earlier ones when asked for.
+  var CHATKEY = 'con.chat.', msgStamp = '', lastMsgs = [], msgFirst = 0, msgGen = '', brandName = '', keepT = 0, keepNext = null;
+  // What the agent said between its steps. Claude Code does not put these words in the chat's
+  // record, so the service reads them from the agent's screen and sends them beside the messages;
+  // the page puts each where it was said, by its time.
+  var chatNotes = {};
+  function takeNotes(list, afresh) { if (afresh) chatNotes = {}; (list || []).forEach(function (n) { if (n && n.k && n.text) chatNotes[n.k] = n; }); }
+  function notesFrom(at) { return Object.keys(chatNotes).map(function (k) { return chatNotes[k]; }).filter(function (n) { return n.at >= (at || 0); })
+    .sort(function (a, b) { return a.at - b.at; }); }
   function keptIds() { try { var a = JSON.parse(localStorage.getItem('con.chats') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function forgetChats() { try { keptIds().forEach(function (i) { localStorage.removeItem(CHATKEY + i); });
     localStorage.removeItem('con.chats'); localStorage.removeItem('con.chat'); } catch (e) {} keepNext = null; }
@@ -959,9 +1093,14 @@
     } catch (e) { forgetChats(); }
   }
   // Written a moment after the view settles, and at once when the page is hidden.
+  function isAsk(m) { return m.role === 'user' && !m.midturn; }
   function keepChat(msgs) {
-    if (!chatId || !msgs.length) return;
-    keepNext = { id: chatId, messages: msgs, tail: tail, stamp: msgStamp, title: brandName };
+    if (!chatId || chatId !== lastLiveId || !msgs.length) return;
+    // The newest turns only, from the start of a turn: the phone's store is small.
+    var from = Math.max(0, msgs.length - 160);
+    while (from > 0 && from > msgs.length - 400 && !isAsk(msgs[from])) from--;
+    keepNext = { id: chatId, messages: msgs.slice(from), first: msgFirst + from, tail: tail, stamp: msgStamp, title: brandName,
+      notes: notesFrom(msgs[from].at).slice(-80) };
     if (!keepT) keepT = setTimeout(keepNow, 1500);
   }
   function keptChat(id) {
@@ -972,6 +1111,7 @@
     tail = k.tail || null; tailGot = Date.now(); chatId = k.id; msgStamp = k.stamp || ''; lastMsgs = k.messages; idleStreak = 0;
     // A view kept from before steps were said in plain words (ADR 0025) is asked for afresh, changed or not.
     if (lastMsgs.some(function (m) { return (m.blocks || []).some(function (b) { return b.kind === 'tool' && !b.tool; }); })) msgStamp = '';
+    msgFirst = typeof k.first === 'number' ? k.first : -1; msgGen = ''; takeNotes(k.notes, true);
     setBrand(k.title || ''); lastChatKey = ''; renderChat(k.messages); chatWrap.scrollTop = chatWrap.scrollHeight;
   }
   function setBrand(name) {
@@ -980,7 +1120,7 @@
     if (b.textContent !== t) { b.textContent = t; b.classList.toggle('named', !!brandName); }
   }
   function esc2(s) { return (s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
-  var MD_READY = !!(window.marked && window.DOMPurify), MD_CACHE = {};
+  var MD_READY = !!(window.marked && window.DOMPurify), MD_CACHE = {}, mdCount = 0;
   if (MD_READY) marked.setOptions({ gfm: true, breaks: false });
     function md(src) {
     src = String(src || '');
@@ -1009,6 +1149,7 @@
     Array.prototype.forEach.call(box.querySelectorAll('table'), function (t) {
       var w = document.createElement('div'); w.className = 'tablewrap'; t.parentNode.insertBefore(w, t); w.appendChild(t);
     });
+    if (++mdCount > 600) { MD_CACHE = {}; mdCount = 0; }
     return (MD_CACHE[src] = box.innerHTML);
   }
   var TICO = {
@@ -1068,31 +1209,90 @@
     welcomeOn = sessionStorage.getItem('con.welcome') === '1';
   } catch (e) {}
   function setWelcome(on) {
-    welcomeOn = on;
+    welcomeOn = on; stick = on;
     try { if (on) sessionStorage.setItem('con.welcome', '1'); else sessionStorage.removeItem('con.welcome'); } catch (e) {}
-    lastChatKey = ''; pollMessages();
+    lastChatKey = ''; renderChat(lastMsgs); pollMessages();
+  }
+  // The chat is drawn in parts: a part for each turn, then the working line and the question. A part
+  // that reads the same as it did is left exactly as it is, so text in it stays selected and where
+  // it was scrolled to while the turn below it grows, and a long chat costs only what is new.
+  // Nothing is redrawn under a finger that is down on the chat: the tap it began would be lost.
+  // (A press whose release never comes, as after a right click in some browsers, holds nothing up
+  // for longer than two and a half seconds.)
+  var reports = {}, chatDown = false, chatDownAt = 0, renderOwed = false, owedT = 0;
+  $('chat').addEventListener('pointerdown', function () { chatDown = true; chatDownAt = Date.now(); }, true);
+  ['pointerup', 'pointercancel', 'contextmenu', 'blur'].forEach(function (n) {
+    window.addEventListener(n, function () {
+      if (!chatDown) return;
+      chatDown = false; clearTimeout(owedT);
+      if (renderOwed) { renderOwed = false; setTimeout(function () { lastChatKey = ''; renderChat(lastMsgs); }, 0); }
+    }, true);
+  });
+  function copyText(t, ok) {
+    var p; try { p = navigator.clipboard.writeText(t); } catch (e) { p = Promise.reject(e); }
+    p.then(ok, function () { toast('Could not copy: the browser refused'); });
+  }
+  function putParts(parts) {
+    var old = {}, n, next;
+    for (n = chatEl.firstChild; n; n = next) { next = n.nextSibling; if (n._k) old[n._k] = n; else chatEl.removeChild(n); }
+    var want = parts.map(function (p) {
+      var was = old[p.k];
+      if (was && was._h === p.h) { delete old[p.k]; return was; }
+      var box = document.createElement('div'); box.innerHTML = p.h;
+      var el = box.firstElementChild; el._k = p.k; el._h = p.h;
+      return el;
+    });
+    Object.keys(old).forEach(function (k) { chatEl.removeChild(old[k]); });
+    var at = chatEl.firstChild;
+    want.forEach(function (el) { if (el === at) at = at.nextSibling; else chatEl.insertBefore(el, at); });
+  }
+  var earlierBusy = false, earlierHeld = false;
+  function loadEarlier() {
+    if (earlierBusy || msgFirst <= 0) return;
+    earlierBusy = true;
+    var asked = lastLiveId, from = msgFirst, b = $('earlier'); if (b) b.textContent = 'Loading…';
+    api(withChat('/messages?before=' + from)).then(function (r) {
+      earlierBusy = false;
+      if ($('earlier')) $('earlier').textContent = 'Show earlier messages';
+      if (asked !== lastLiveId || from !== msgFirst) return;
+      if (!r || !r.messages || typeof r.first !== 'number') { toast('Could not load earlier messages'); return; }
+      // What is being read stays where it is: the first turn on the page is found again after
+      // the earlier ones are put above it, and the view is moved by as much as it moved.
+      var mark = chatEl.querySelector('section.entry'), k = mark && mark._k, y0 = mark ? mark.firstElementChild.getBoundingClientRect().top : 0;
+      lastMsgs = r.messages.concat(lastMsgs); msgFirst = r.first; earlierHeld = true; takeNotes(r.notes); lastChatKey = ''; chatDown = false; renderChat(lastMsgs);
+      for (var n = chatEl.firstElementChild; n && k; n = n.nextElementSibling)
+        if (n._k === k) { chatWrap.scrollTop += n.firstElementChild.getBoundingClientRect().top - y0; break; }
+      if ($('earlier')) $('earlier').textContent = 'Show earlier messages';
+    }, function () { earlierBusy = false; if ($('earlier')) $('earlier').textContent = 'Show earlier messages'; if (asked === lastLiveId) toast('Could not load earlier messages'); });
   }
   function renderChat(msgs) {
     var key = JSON.stringify(msgs.map(function (m) { return m.role + (m.text || '') + (m.blocks ? m.blocks.map(function (b) { return b.kind + (b.label || b.text || '') + (b.err ? '!' : '') + (b.add || '') + '/' + (b.del || ''); }).join('|') : ''); })) + '::' + pendingUsers.join('\u0001') + '::' + permOpen + '::' + working + '::' + welcomeOn + '::' + (away ? away.from : '')
-      + '::' + (tail ? tail.open + '' + tail.stopped : '') + isCut() + keeper.state + (act.job && act.job.helpers || 0);
-    if (key === lastChatKey) return; lastChatKey = key;
+      + '::' + (tail ? tail.open + '' + tail.stopped : '') + isCut() + keeper.state + (act.job && act.job.helpers || 0) + '::' + msgFirst
+      + '::' + Object.keys(chatNotes).join(',');
+    if (key === lastChatKey) return;
+    if (chatDown && Date.now() - chatDownAt < 2500) { renderOwed = true; clearTimeout(owedT); owedT = setTimeout(function () { chatDown = false; renderOwed = false; lastChatKey = ''; renderChat(lastMsgs); }, 2600); return; }
+    lastChatKey = key;
     if (tail) keepChat(msgs);
     var nearBottom = chatWrap.scrollTop + chatWrap.clientHeight > chatWrap.scrollHeight - 90;
-    var h = '', texts = [];
+    // Drawn part by part (see putParts): `h` is the part being written, `parts` the ones done.
+    var h = '', parts = [];
+    function part(k) { if (h) parts.push({ k: k, h: h }); h = ''; }
     if (!msgs.length && !pendingUsers.length && !welcomeOn) {
       h = '<div class="chatempty"><div class="hello">'
         + '<h2>What do you need?</h2><p>Any app on this box, or the box itself. Say it and I’ll carry it through and check it live.</p></div>'
         + '<div class="starters">' + STARTERS.map(function (s, i) {
             return '<button type="button" data-i="' + i + '">' + esc2(s[0]) + '<small>' + esc2(s[1]) + '</small></button>'; }).join('')
         + '</div></div>';
+      part('empty');
     }
-    var turns = [], cur = null;
-    msgs.forEach(function (m) {
+    if (msgFirst > 0 && msgs.length) { h = '<div class="earlier"><button type="button" id="earlier">Show earlier messages</button></div>'; part('earlier'); }
+    var turns = [], cur = null, base = Math.max(0, msgFirst);
+    msgs.forEach(function (m, mi) {
       if (m.role === 'user') {
         if (m.midturn && cur) { cur.items.push({ t: 'mid', text: m.text, at: m.at || 0 }); return; }
-        cur = { ask: m.text, at: m.at || 0, items: [] }; turns.push(cur); return;
+        cur = { ask: m.text, at: m.at || 0, items: [], n: base + mi }; turns.push(cur); return;
       }
-      if (!cur) { cur = { ask: '', items: [] }; turns.push(cur); }
+      if (!cur) { cur = { ask: '', items: [], n: base + mi }; turns.push(cur); }
       (m.blocks || []).forEach(function (b) { cur.items.push(b.kind === 'text' ? { t: 'text', text: b.text, at: m.at || 0, end: !!m.end } : { t: 'tool', b: b, at: m.at || 0 }); });
     });
     var awayFrom = away && away.id === lastLiveId ? away.from : 0, awaySteps = 0, awayLast = 0, awayAny = false, awayPut = false, awayLater = false;
@@ -1107,26 +1307,40 @@
         + (awaySteps ? awaySteps + (awaySteps === 1 ? ' step' : ' steps') : 'a reply')
         + (working ? ' · still working' : (awayLater ? '' : ' · finished ' + clock(awayLast))) + '</div>';
     }
-    pendingUsers.forEach(function (p) { turns.push({ ask: p, items: [], pending: true }); });
+    // The notes go into the turn they were said in, before the first step that came after them.
+    var said = notesFrom(0);
+    if (said.length) turns.forEach(function (turn, ti) {
+      var from = turn.at || 0, to = ti + 1 < turns.length ? (turns[ti + 1].at || Infinity) : Infinity;
+      said.forEach(function (n) {
+        if (n.at < from || n.at >= to) return;
+        var at = 0;
+        while (at < turn.items.length && !(turn.items[at].at >= Math.floor(n.at)) ) at++;
+        turn.items.splice(at, 0, { t: 'text', text: n.text, at: n.at, scr: true });
+      });
+    });
+    pendingUsers.forEach(function (p, pi) { turns.push({ ask: p, items: [], pending: true, n: 'p' + pi }); });
 
+    // A turn is known by the number of the message that began it, so it keeps its name (and what
+    // was opened in it) when earlier messages are loaded above it.
     turns.forEach(function (turn, ti) {
-      var isLast = ti === turns.length - 1, running = isLast && working, k = 't' + ti;
+      var isLast = ti === turns.length - 1, running = isLast && working, k = 't' + turn.n;
       var finalIdx = -1;
-      if (!running) for (var i = turn.items.length - 1; i >= 0; i--) { if (turn.items[i].t === 'text') { finalIdx = i; break; } }
+      if (!running) for (var i = turn.items.length - 1; i >= 0; i--) { if (turn.items[i].t === 'text' && !turn.items[i].scr) { finalIdx = i; break; } }
       h += '<section class="entry' + (turn.pending ? ' pending' : '') + '" data-k="' + k + '|' + esc2((turn.ask || '').slice(0, 40)) + '">';
       if (turn.ask) {
         var clamp = turn.ask.length > 420 && !openAsks[k];
         h += '<div class="ask"><div class="ask-t' + (clamp ? ' clamp' : '')
           + '" data-ask="' + k + '">' + esc2(turn.ask) + '</div>'
           + (clamp ? '<button type="button" class="ask-more" data-ask="' + k + '">Show all</button>' : '')
-          + (turn.pending && working ? '<div class="sentnote">Sent · it reads this at its next step and keeps working</div>' : '') + '</div>';
+          + (turn.pending && owed(turn.ask) ? '<div class="sentnote owed">Not sent yet: no answer from the server. It goes by itself when there is one</div>'
+            : turn.pending && working ? '<div class="sentnote">Sent · it reads this at its next step and keeps working</div>' : '') + '</div>';
       }
       var trail = '', group = [], gn = 0;
       // A few steps are shown as they are; a longer run folds under one line that counts them.
       // The run being worked on keeps its newest three in view, so the work reads as it happens.
       function flushGroup(endIdx) {
         if (!group.length) return;
-        var id = 'g' + ti + '-' + gn++, live = running && endIdx === turn.items.length;
+        var id = 'g' + turn.n + '-' + gn++, live = running && endIdx === turn.items.length;
         var fold = group.length > 3 ? group.length - (live ? 3 : 0) : 0;
         function rows(from, to) { return '<div class="steps">' + group.slice(from, to).map(function (b, gi) {
           return stepRow(b, id + '-' + (from + gi), live && (b.tool ? !b.done : from + gi === group.length - 1)); }).join('') + '</div>'; }
@@ -1152,10 +1366,10 @@
       flushGroup(turn.items.length);
       if (trail) h += '<div class="trail">' + trail + '</div>';
       if (finalIdx > -1) {
-        texts.push(turn.items[finalIdx].text);
+        reports[k] = turn.items[finalIdx].text;
         h += '<div class="report" data-k="' + k + '-r">'
           + '<article class="doc">' + md(turn.items[finalIdx].text) + '</article>'
-          + '<div class="docfoot"><button type="button" class="cpy" data-t="' + (texts.length - 1) + '"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy</button>'
+          + '<div class="docfoot"><button type="button" class="cpy" data-t="' + k + '"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy</button>'
           + (turn.items[finalIdx].end && turn.items[finalIdx].at
               ? '<span class="fin">Finished ' + clock(turn.items[finalIdx].at) + took(turn.items[finalIdx].at - turn.at, turn.at) + '</span>' : '')
           + '</div></div>';
@@ -1169,21 +1383,30 @@
             + '<button type="button" id="cutgo">' + (keeper.state === 'will' ? 'Now' : 'Continue') + '</button>') + '</div>';
       }
       h += '</section>';
+      part(k);
     });
     if (welcomeOn) {
       h += '<section class="entry welcome" data-k="welcome"><div class="report"><article class="doc">' + md(WELCOME) + '</article>'
         + '<div class="docfoot"><button type="button" class="cpy" id="welcomeok">Got it</button></div></div></section>';
+      part('welcome');
     }
     document.body.classList.toggle('has-msgs', !!(msgs.length || pendingUsers.length || welcomeOn));
     h += '<div class="chatact" id="chatact"><span class="orb"></span><span class="cbody"><span class="line1"><span class="txt" id="chatactx">Working…</span>'
       + '<span class="tm" id="chatacttm"></span><span class="cnt" id="chatactcnt"></span></span><span class="note" id="chatactnote"></span>'
       + '<span class="slow" id="chatactslow"></span><span class="stp" id="chatactstep"></span></span></div>';
+    part('act');
     h += '<div id="permslot"></div>';
-    var seen = {};
+    part('perm');
+    var seen = {}, wasPending = {};
     Array.prototype.forEach.call(chatEl.querySelectorAll('[data-k]'), function (n) { seen[n.getAttribute('data-k')] = 1; });
+    Array.prototype.forEach.call(chatEl.querySelectorAll('.entry.pending .ask-t'), function (n) { wasPending[n.textContent] = 1; });
     var first = !chatEl.querySelector('[data-k]');
-    chatEl.innerHTML = h;
+    putParts(parts);
     if (!first) Array.prototype.forEach.call(chatEl.querySelectorAll('[data-k]'), function (n) {
+      // A message that was on the page as sent, and is now in the record, has already come in.
+      if (n.classList.contains('entry') && !seen[n.getAttribute('data-k')]) {
+        var q = n.querySelector('.ask-t'); if (q && wasPending[q.textContent]) { seen[n.getAttribute('data-k')] = 1; Array.prototype.forEach.call(n.querySelectorAll('[data-k]'), function (c) { seen[c.getAttribute('data-k')] = 1; }); }
+      }
       if (seen[n.getAttribute('data-k')]) return;
       var up = n.parentNode && n.parentNode.closest ? n.parentNode.closest('[data-k]') : null;
       if (up && !seen[up.getAttribute('data-k')]) return;
@@ -1195,13 +1418,14 @@
         var mb = chatEl.querySelector('.ask-more[data-ask="' + kk + '"]'); if (mb) mb.remove(); };
     });
     paintAct();
-    if (permOpen && lastPerm) { permOpen = false; showPermission(lastPerm); }
+    if (permOpen && lastPerm && !$('permslot').firstChild) { permOpen = false; showPermission(lastPerm); }
+    if ($('earlier')) $('earlier').onclick = loadEarlier;
     stepRefresh();
     Array.prototype.forEach.call(chatEl.querySelectorAll('.starters button'), function (btn) {
-      btn.onclick = function () { var st = STARTERS[+btn.dataset.i]; msg.value = st[0] + ': '; autosize(); msg.focus(); };
+      btn.onclick = function () { var st = STARTERS[+btn.dataset.i]; msg.value = st[0] + ': '; autosize(); keepDraft(); msg.focus(); };
     });
     Array.prototype.forEach.call(chatEl.querySelectorAll('.cpy'), function (btn) {
-      btn.onclick = function () { try { navigator.clipboard.writeText(texts[+btn.dataset.t] || ''); toast('Copied'); } catch (e) {} };
+      btn.onclick = function () { copyText(reports[btn.dataset.t] || '', function () { toast('Copied'); }); };
     });
     if ($('cutgo')) $('cutgo').onclick = function () { doSend(false, 'Continue from where you stopped.'); };
     if ($('cutno')) $('cutno').onclick = function () { haptic();
@@ -1214,9 +1438,11 @@
     });
     Array.prototype.forEach.call(chatEl.querySelectorAll('.copy'), function (btn) {
       btn.onclick = function () { var code = btn.parentNode.querySelector('code');
-        try { navigator.clipboard.writeText(code.textContent); btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1400); } catch (e) {} };
+        copyText(code.textContent, function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1400); }); };
     });
-    if (nearBottom || pendingUsers.length || welcomeOn) chatWrap.scrollTop = chatWrap.scrollHeight;
+    // The view follows a message when it is sent, once; after that it stays where it was put.
+    if (nearBottom || stick) chatWrap.scrollTop = chatWrap.scrollHeight;
+    stick = false;
   }
   // ---- one whole step (ADR 0025): the line in the chat says what was done; this shows all of it ----
   var KIND_NAME = { cmd: 'Command', edit: 'Change', read: 'Read', find: 'Search', web: 'Web', agent: 'Helper', dot: 'Step' };
@@ -1382,41 +1608,86 @@
     function lift(e) { if (y0 === null) return; y0 = null; box.style.transition = ''; box.style.transform = ''; if (dy > 80 && e.type === 'touchend') closeStep(); }
     top.addEventListener('touchend', lift); top.addEventListener('touchcancel', lift);
   })();
-  var lastLiveId = '', freshOld = '', freshHold = 0;
-  function pollMessages() {
-    api('/messages' + (msgStamp ? '?have=' + encodeURIComponent(msgStamp) : '')).then(function (r) {
-      if (Date.now() < freshHold && lastLiveId === freshOld) { renderChat([]); return; }
-      if (!r || !(r.same || r.messages)) return;
-      // A chat was just chosen: answers still on their way for the one left behind are not shown.
-      if (switching) { if (r.id !== switching.id && Date.now() < switching.until) return; switching = null; }
+  // One request for the chat's messages at a time; what is asked for meanwhile is asked once more
+  // after it. An answer for a chat the page has since left is not shown.
+  var msgBusy = 0, msgAgain = false, msgSeq = 0, msgAt = 0;
+  function pollMessages(force) {
+    if (msgBusy && !force && Date.now() - msgAt < 6000) { msgAgain = true; return; }
+    var asked = lastLiveId, mine = msgBusy = ++msgSeq, q = [];
+    msgAt = Date.now();
+    if (msgStamp) q.push('have=' + encodeURIComponent(msgStamp));
+    // A step already on the page changes once more, when its result comes in. So what is asked for
+    // is everything from the first step that has no result yet (among the newest sixty entries).
+    var settled = lastMsgs.length;
+    for (var mi = Math.max(0, lastMsgs.length - 60); mi < lastMsgs.length && settled === lastMsgs.length; mi++)
+      if ((lastMsgs[mi].blocks || []).some(function (b) { return b.kind === 'tool' && b.tool && !b.done; })) settled = mi;
+    if (msgGen && msgFirst >= 0 && lastMsgs.length) q.push('after=' + encodeURIComponent(msgGen + ':' + (msgFirst + settled)));
+    // What was asked for meanwhile is asked once more, after this answer has been taken in: asked
+    // before, it went out not knowing what the page now holds and brought the whole view again.
+    function done() { if (msgBusy === mine) { msgBusy = 0; if (msgAgain) { msgAgain = false; pollMessages(); } } }
+    function take(r) {
+      if (asked !== lastLiveId || !r || !(r.same || r.messages)) return;
+      // A service from before pages named their chat answers for the chat on its own screen.
+      if (r.id && lastLiveId && r.id !== lastLiveId && r.total !== undefined) return;
       if (r.same && r.stamp !== msgStamp) return;
+      var numbered = typeof r.total === 'number';
+      if (r.same && numbered && msgFirst + lastMsgs.length !== r.total) { msgStamp = ''; msgGen = ''; pollMessages(true); return; }
       tail = r.tail || null; tailGot = Date.now();
-      if (!r.same) { chatId = r.id || ''; msgStamp = r.stamp || ''; lastMsgs = r.messages; }
-      if (ss.id && ss.conv !== chatId) closeStep();
-      if (pendingUsers.length) {
-        var seenU = lastMsgs.filter(function (m) { return m.role === 'user'; }).map(function (m) { return m.text; });
-        pendingUsers = pendingUsers.filter(function (p) { return seenU.indexOf(p.trim()) < 0; });
+      if (r.same && numbered) msgGen = r.gen || '';
+      if (!r.same) {
+        var have = msgFirst + lastMsgs.length;
+        if (r.more && r.gen === msgGen && r.first <= have && r.first >= msgFirst) lastMsgs = lastMsgs.slice(0, r.first - msgFirst).concat(r.messages);
+        else if (r.more) { msgStamp = ''; msgGen = ''; pollMessages(true); return; }
+        // The view sent whole, for a chat the page already holds more of (earlier turns he asked
+        // for): what is held before it stays, and the view stays where it is.
+        else if (numbered && msgFirst >= 0 && r.first > msgFirst && r.first <= have && r.total >= have && r.id === chatId) lastMsgs = lastMsgs.slice(0, r.first - msgFirst).concat(r.messages);
+        else { lastMsgs = r.messages; msgFirst = numbered ? r.first : 0; earlierHeld = false; chatNotes = {}; }
+        takeNotes(r.notes);
+        chatId = r.id || ''; msgStamp = r.stamp || ''; msgGen = r.gen || '';
+        // A page left open through a very long chat lets go of its oldest turns (they load again
+        // from "Show earlier"), so what it redraws stays small. Never while he is reading back
+        // through them, and never the ones he asked for.
+        var atEnd = chatWrap.scrollTop + chatWrap.clientHeight > chatWrap.scrollHeight - 90;
+        if (numbered && lastMsgs.length > 700 && atEnd && !earlierHeld) {
+          var cut = lastMsgs.length - 400; while (cut < lastMsgs.length && !isAsk(lastMsgs[cut])) cut++;
+          if (cut < lastMsgs.length) { lastMsgs = lastMsgs.slice(cut); msgFirst += cut; }
+        }
+        if (lastMsgs.length && lastLiveId === freshId) setFresh('');
       }
+      if (ss.id && ss.conv !== chatId) closeStep();
+      pendingUsers = pendingUsers.filter(function (p) {
+        var t = p.trim();
+        for (var i = Math.max(0, (pendFrom[p] || 0) - Math.max(0, msgFirst)); i < lastMsgs.length; i++)
+          if (lastMsgs[i].role === 'user' && lastMsgs[i].text === t) { delete pendFrom[p]; return false; }
+        return true;
+      });
       renderChat(lastMsgs);
-    }).catch(function (e) { if (window.console) console.error('console: messages', e); });
+    }
+    api(withChat('/messages' + (q.length ? '?' + q.join('&') : ''))).then(function (r) {
+      try { take(r); } finally { done(); }
+    }).catch(function (e) { done(); if (window.console) console.error('console: messages', e); });
   }
   // The server answers this the moment the chat on screen changes, so a new step shows at once;
   // the timed polls below remain as the fallback. An answer that comes straight back unchanged
   // (a server that does not hold the request) is not asked again faster than once a second.
-  var waitStamp = '', waitBusy = false;
+  var waitStamp = '', waitBusy = false, waitSeq = 0;
   function waitLoop() {
     if (waitBusy || document.hidden) return;
-    waitBusy = true; var t0 = Date.now();
-    api('/wait?since=' + encodeURIComponent(waitStamp), null, 25000).then(function (r) {
+    waitBusy = true; var t0 = Date.now(), seq = waitSeq;
+    api(withChat('/wait?since=' + encodeURIComponent(waitStamp)), null, 25000, waitHold).then(function (r) {
+      if (seq !== waitSeq) return;
       waitBusy = false;
       if (!r || !r.stamp) { setTimeout(waitLoop, 5000); return; }
       var moved = r.stamp !== waitStamp, first = !waitStamp; waitStamp = r.stamp;
       if (moved && !first) { poll(); pollMessages(); }
       setTimeout(waitLoop, moved || Date.now() - t0 > 1000 ? 120 : 1000);
-    }, function () { waitBusy = false; setTimeout(waitLoop, 5000); });
+    }, function () { if (seq !== waitSeq) return; waitBusy = false; setTimeout(waitLoop, 5000); });
   }
+  // A wait asked for another chat, or one a sleeping phone left hanging, is let go of.
+  var waitHold = {};
+  function waitAfresh() { waitSeq++; if (waitHold.abort) { try { waitHold.abort(); } catch (e) {} } waitHold = {}; waitBusy = false; waitStamp = ''; waitLoop(); }
   setInterval(pollMessages, 2500);
-  var lastPerm = null, lastAsk = null, permAnswered = 0, permTick = 0;
+  var lastPerm = null, lastAsk = null, permAnswered = 0, answeredKey = '', permTick = 0;
   function allowedWords(p) { return p && p.who ? 'Allowed. Its helper carries on' : 'Allowed'; }
   function waitWords(p) {
     if (p.wait == null) return '';
@@ -1428,9 +1699,10 @@
     lastPerm = p || null;
     var slot = $('permslot'); if (!slot) return;
     if (!p) { permShown = ''; if (permOpen) { permOpen = false; slot.innerHTML = ''; } clearInterval(permTick); permTick = 0; return; }
-    if (permAnswered && Date.now() - permAnswered < 8000) return;
-    p.at = Date.now(); lastAsk = p;
     var key = [p.who, p.what, p.command, p.reason, p.approve].join('|');
+    // The question just answered stays off the page while its dialog closes; a new one shows at once.
+    if (permAnswered && Date.now() - permAnswered < 8000 && key === answeredKey) return;
+    p.at = Date.now(); lastAsk = p;
     if (permOpen && slot.dataset.key === key) { if ($('permwait')) $('permwait').textContent = waitWords(p); return; }
     permOpen = true; slot.dataset.key = key;
     // A new question is under the chat: an open step sheet would cover it.
@@ -1446,10 +1718,11 @@
     clearInterval(permTick);
     permTick = setInterval(function () { if (lastPerm && $('permwait')) $('permwait').textContent = waitWords(lastPerm); }, 1000);
     function answer(decision) {
-      haptic(); permAnswered = Date.now(); permOpen = false; slot.innerHTML = ''; clearInterval(permTick);
-      api('/respond', { decision: decision }).then(function (r) {
+      haptic(); permAnswered = Date.now(); answeredKey = key; permOpen = false; slot.innerHTML = ''; clearInterval(permTick);
+      api('/respond', { decision: decision, conv: lastLiveId || undefined, command: p.command || '', what: p.what || '' }).then(function (r) {
         if (r && r.ok) toast(decision === 'approve' ? allowedWords(p) : 'Declined. It carries on without that');
         else if (r && r.error === 'no-prompt') toast('Nothing is waiting for an answer');
+        else if (r && r.error === 'changed') { permAnswered = 0; toast('That question had gone and another is up. Nothing was answered: read the new one'); }
         else { permAnswered = 0; toast(r && r.error === 'still-asking' ? 'It is still asking. Answer it in the terminal view' : 'Could not answer'); }
         setTimeout(poll, 700);
       }).catch(function () { permAnswered = 0; toast('Could not answer'); poll(); });
@@ -1474,7 +1747,7 @@
     var rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = 'en-US';
     var base = '', listening = false;
     rec.onresult = function (e) { var t = ''; for (var i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript;
-      msg.value = (base + ' ' + t).trim(); autosize(); };
+      msg.value = (base + ' ' + t).trim(); autosize(); keepDraft(); };
     rec.onend = function () { if (listening) { try { rec.start(); } catch (e) {} } };
     mic.onclick = function () { haptic();
       if (listening) { listening = false; mic.classList.remove('rec'); rec.stop(); msg.focus(); }
@@ -1489,7 +1762,7 @@
   function applySpeak() { $('speak').classList.toggle('active', speakOn); if (!speakOn && canSpeak) speechSynthesis.cancel(); }
   function speakReply() {
     if (!speakOn || !canSpeak) return;
-    api('/reply').then(function (r) {
+    api(withChat('/reply')).then(function (r) {
       if (!r || !r.text || !r.id || r.id === lastSpokenId) return;
       lastSpokenId = r.id;
       var u = new SpeechSynthesisUtterance(r.text); u.rate = 1.03; u.lang = 'en-US';
@@ -1504,12 +1777,16 @@
   var fileInput = $('file');
   $('photo').onclick = function () { fileInput.click(); };
   fileInput.onchange = function () { upload(fileInput.files); fileInput.value = ''; };
-  var MAX_FILE = 25 * 1024 * 1024, uploading = false;
+  var MAX_FILE = 25 * 1024 * 1024, uploading = false, upNext = [];
   function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
   function upload(files) {
     if (!files || !files.length) return;
-    if (uploading) { toast('Still sending the last file — one moment'); return; }
     files = Array.prototype.slice.call(files);
+    if (uploading) { upNext.push(files); toast('It goes after the file being sent'); return; }
+    var takes = (fileInput.getAttribute('accept') || '').toLowerCase().split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    var odd = takes.length ? files.filter(function (f) { var n = (f.name || '').toLowerCase(), t = (f.type || '').toLowerCase();
+      return !takes.some(function (a) { return a.charAt(0) === '.' ? n.slice(-a.length) === a : a.slice(-2) === '/*' ? t.indexOf(a.slice(0, -1)) === 0 : t === a; }); }) : [];
+    if (odd.length) { toast((odd[0].name || 'That file') + ' is not a kind of file this takes'); return; }
     var big = files.filter(function (f) { return f.size > MAX_FILE; });
     if (big.length) { toast(big[0].name + ' is ' + mb(big[0].size) + ' — the limit is 25 MB per file'); return; }
     var total = files.reduce(function (a, f) { return a + f.size; }, 0);
@@ -1518,24 +1795,26 @@
     var label = files.length > 1 ? files.length + ' files' : (files[0].name || 'file');
     var t = $('toast'), xhr = new XMLHttpRequest();
     function show(m) { t.textContent = m; t.classList.add('show'); clearTimeout(t._h); }
-    function done(m) { uploading = false; toast(m); }
+    function next() { uploading = false; if (upNext.length) upload(upNext.shift()); }
+    function done(m) { toast(m); next(); }
+    // A file that did not get through is offered again as it was: nothing has to be chosen twice.
+    function again(m) { toast(m, 'Try again', function () { upload(files); }, 30000); next(); }
     uploading = true; show('Sending ' + label + '…');
     xhr.open('POST', '{% url "studio-console-upload" %}');
-    xhr.setRequestHeader('X-CSRFToken', csrf);
+    xhr.setRequestHeader('X-CSRFToken', freshCsrf());
     xhr.withCredentials = true;
     xhr.upload.onprogress = function (e) { if (e.lengthComputable) show('Sending ' + label + ' — ' + Math.round(e.loaded / e.total * 100) + '%'); };
-    xhr.onerror = function () { done('Upload failed: the connection dropped. Try again.'); };
-    xhr.ontimeout = function () { done('Upload timed out. Try a smaller file or a better connection.'); };
+    xhr.onerror = function () { again('Upload failed: the connection dropped'); };
+    xhr.ontimeout = function () { again('Upload timed out'); };
     xhr.timeout = 300000;
     xhr.onload = function () {
       var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
       if (xhr.status === 413) return done('Too large for the server (limit 25 MB per file).');
       if (xhr.status === 403 || xhr.status === 401) return done('Your sign-in expired. Reload the page and try again.');
-      if (!j) return done('Upload failed (server answered ' + xhr.status + ').');
+      if (!j) return again('Upload failed (server answered ' + xhr.status + ')');
       if (!j.ok) return done(j.error || 'Upload failed');
-      uploading = false;
       msg.value = (msg.value ? msg.value.replace(/\s*$/, ' ') : '') + 'I added ' + j.names.join(', ') + ' (in ' + j.host_dir + '). ';
-      autosize(); msg.focus(); toast('Added ' + label + ' — say what to do with it');
+      autosize(); keepDraft(); msg.focus(); toast('Added ' + label + ' — say what to do with it'); next();
     };
     xhr.send(fd);
   }
@@ -1596,7 +1875,7 @@
   document.addEventListener('click', function (e) {
     if (!e.target || e.target.id !== 'bnAccept') return;
     var b = e.target; b.disabled = true; b.textContent = 'Starting…';
-    api('/notice/accept', {}).then(function (r) {
+    api('/notice/accept', { conv: lastLiveId || undefined }).then(function (r) {
       b.disabled = false; b.textContent = 'I accept: start the session';
       if (r && r.ok) { showNotice(false); toast('Session started'); } else { toast('The notice is no longer on screen'); }
     }, function () { b.disabled = false; b.textContent = 'I accept: start the session'; toast('Could not reach the session'); });
@@ -1623,16 +1902,30 @@
   document.querySelector('.brand .st').onclick = function () { if (link.auth) location.reload(); };
   function comeBack() {
     if (Date.now() - link.ok > 8000 && !link.auth) { $('dot').className = 'dot catching'; $('statetext').textContent = 'catching up…'; }
-    poll(); pollMessages(); waitLoop();
+    poll(); pollMessages(true); waitAfresh();
   }
   function poll() {
-    api('/status' + (document.hidden ? '' : '?v=1')).then(function (s) {
+    var asked = lastLiveId;
+    api(withChat('/status' + (document.hidden ? '' : '?v=1'))).then(function (s) {
       link.ok = Date.now(); link.fails = 0;
       if (link.auth) { link.auth = false; document.querySelector('.brand .st').classList.remove('tap'); }
-      // A chat was just chosen and the server has not turned to it yet: this is still the old one.
-      if (switching && s.live_id !== switching.id && Date.now() < switching.until) return;
+      // The page has turned to another chat since this was asked: it is about the one left.
+      if (asked !== lastLiveId) return;
+      // A chat that is no longer there (deleted on another device): turn to the one the server has up.
+      if (s.gone && lastLiveId !== freshId && s.screen && s.screen !== lastLiveId) { toast('That chat is no longer there'); show(s.screen, ''); return; }
+      // No chat chosen on this device yet, or a service from before pages named their chat: the
+      // chat the server has on screen is the one.
+      // It also answers for its own chat when it does not take the name it was given (another
+      // admin's chat, left in this browser): the page then turns to the chat it answered for.
+      if (s.live_id && s.live_id !== lastLiveId) {
+        var had = !!lastLiveId, typed = msg.value;
+        if (had) { show(s.live_id, s.title || ''); return; }
+        lastLiveId = s.live_id; try { localStorage.setItem('con.view', lastLiveId); localStorage.removeItem(draftKey('')); } catch (e) {}
+        if (typed) keepDraft(); else loadDraft();
+        pollMessages(true); waitAfresh();
+      }
       idleStreak = s.activity === 'idle' || s.activity === 'error' ? idleStreak + 1 : 0;
-      if (!switching) setBrand(s.title || '');
+      setBrand(s.title || hintTitle || '');
       document.title = (s.activity === 'working' ? '● ' : s.activity === 'needs-you' ? '◆ ' : '') + (brandName || SITE.title);
       var kp = s.keeper || { state: '', tries: 0 };
       if (kp.state !== keeper.state || kp.tries !== keeper.tries) { keeper = kp; if (tail && tail.open) pollMessages(); }
@@ -1644,10 +1937,7 @@
       $('statetext').textContent = LABEL[s.activity] || (s.site === 'ok' ? 'ready for you' : 'checking…');
       if (s.activity === 'working' && s.stuck) $('statetext').textContent = 'not responding…';
       setSendMode(s.activity === 'working');
-      if (s.live_id && s.live_id !== lastLiveId) {
-        var changed = !!lastLiveId; if (changed) { touchSeen(); idleStreak = 0; tail = null; bgSince = 0; } lastLiveId = s.live_id; arrive();
-        if (changed) { freshHold = 0; lastChatKey = ''; prevAct = ''; pollMessages(); }
-      } else arrive();
+      arrive();
       var bg = s.background || {};
       var bb = $('bgbadge'), bn = (bg.working || 0) + (bg.needs_you || 0);
       bb.textContent = bn ? String(bn) : ''; bb.classList.toggle('needs', !!bg.needs_you);
@@ -1662,8 +1952,10 @@
         relayout();
       }
       if (drawer.classList.contains('open')) refreshChats();
+      boxUp = s.box !== false;
       if (Array.isArray(s.queue)) { if (!hasQueue) { hasQueue = true; updateComposer(); } renderQueue(s.queue); }
-      act.on = s.activity === 'working';
+      act.on = s.activity === 'working'; closedChat = s.closed ? lastLiveId : '';
+      if (showTerm && s.screen !== undefined && s.screen !== lastLiveId) turnScreen();
       // Helper agents at work and commands left running, as the agent's own screen lists them.
       helpers = { agents: (s.helpers || {}).agents || 0, shells: (s.helpers || {}).shells || 0 };
       act.helpers = act.on ? helpers.agents : 0;
@@ -1690,7 +1982,7 @@
       paintAct();
       if (s.activity !== 'needs-you') permAnswered = 0;
       showPermission(s.activity === 'needs-you' ? (s.permission || { reason: 'confirm this action' }) : null);
-      if (s.build && lastBuild && s.build !== lastBuild) onNewBuild(s.build);
+      if (s.build && lastBuild && s.build !== lastBuild) onNewBuild(s.build); else if (versionOwed) onNewBuild(versionOwed);
       applyFeatures(s.features);
       if (s.build && lastBuild && s.build !== lastBuild && previewOn) loadPreview();
       if (s.build) { lastBuild = s.build; $('pvdot').classList.toggle('live', s.site === 'ok'); }
@@ -1748,34 +2040,89 @@
     if (s<86400) return Math.round(s/3600)+'h ago'; return Math.round(s/86400)+'d ago'; }
   function refreshDrawer() { refreshChats(); if (has('versions')) renderVersions(); }
   var lastConvHtml = '';
-  // The chat shows at once from the view kept on this device, then is brought up to date.
-  function openChat(id, title, running) {
-    if (!id || id === lastLiveId && !switching) { openDrawer(false); return; }
-    pendingUsers = []; lastChatKey = ''; openGroups = {}; keepNow();
+  // Turn this page to a chat. It shows at once from the view kept on this device, or failing
+  // that as soon as its record arrives; nothing waits for the server to turn to it.
+  function show(id, title, first) {
+    if (!id) return;
+    // A new chat left before anything was sent in it is closed by the service and is in no list:
+    // the words typed in it go with him to the chat he opens, not into a draft nothing shows.
+    var carry = !first && lastLiveId && lastLiveId === freshId && id !== lastLiveId && !lastMsgs.length && !pendingUsers.length ? msg.value : '';
+    if (carry) { msg.value = ''; }
+    if (!first) { keepNow(); touchSeen(); keepDraft(); }
+    if (lastLiveId === freshId && id !== lastLiveId) setFresh('');
+    stopping = false;
+    lastLiveId = id; try { localStorage.setItem('con.view', id); } catch (e) {}
+    pendingUsers = []; pendFrom = {}; lastChatKey = ''; openGroups = {}; openAsks = {}; hintTitle = title || '';
+    tail = null; idleStreak = 0; bgSince = 0; prevAct = ''; keeper = { state: '', tries: 0 }; helpers = { agents: 0, shells: 0 };
+    msgStamp = ''; msgGen = ''; msgFirst = 0; lastMsgs = []; chatId = ''; closedChat = ''; chatNotes = {};
+    act.on = false; act.job = null; act.stuck = 0; act.at = 0; setSendMode(false);
+    renderQueue([]); permAnswered = 0; showPermission(null);
+    if (ss.id) closeStep();
+    outbox.forEach(function (e) { if ((e.conv || '') === id) { e.shown = true; pendingUsers.push(e.text); if (typeof e.from === 'number') pendFrom[e.text] = e.from; } else e.shown = false; });
     var k = keptChat(id);
-    function back() { switching = null; msgStamp = ''; lastChatKey = ''; poll(); pollMessages(); }
-    switching = { id: id, until: Date.now() + 8000 };
-    if (k) showKept(k); else { msgStamp = ''; lastMsgs = []; chatEl.innerHTML = '<div class="opening">Opening…</div>'; }
-    setBrand(k && k.title || title || '');
-    $('dot').className = 'dot catching'; $('statetext').textContent = 'opening…';
-    openDrawer(false);
-    api('/resume', { id: id }).then(function (r) {
-      if (r && r.ok) { toast(running ? 'Opened. The chat you left keeps running' : 'Bringing that chat back…'); poll(); pollMessages(); }
-      else { toast((r && r.error) || 'Could not open that chat'); back(); }
-    }).catch(function () { toast('Could not open that chat'); back(); });
+    if (k) showKept(k);
+    else if (id === freshId || pendingUsers.length) renderChat([]);
+    else chatEl.innerHTML = '<div class="opening">Opening…</div>';
+    if (!k || !k.title) setBrand(title || '');
+    $('dot').className = 'dot catching'; $('statetext').textContent = first ? 'catching up…' : id === freshId ? 'new chat' : 'opening…';
+    if (!first) loadDraft();
+    if (carry) restore(carry);
+    if (showTerm) turnScreen();
+    arrive(); poll(); pollMessages(true); waitAfresh();
   }
+  // The terminal view shows the chat the service has on its screen. With that view on, the service
+  // is asked to put this page's chat there (at most once in a few seconds), so the terminal shows,
+  // and takes keys for, the chat the page names.
+  var turnedAt = 0;
+  function turnScreen() {
+    if (!lastLiveId || lastLiveId === freshId || Date.now() - turnedAt < 8000) return;
+    turnedAt = Date.now();
+    api('/resume', { id: lastLiveId }).catch(function () {});
+  }
+  function openChat(id, title, running) {
+    openDrawer(false);
+    if (!id || id === lastLiveId) return;
+    var left = working;
+    show(id, title);
+    // The server is asked to bring the chat's agent up (and its terminal view round); the page does
+    // not wait for it.
+    api('/resume', { id: id }).then(function (r) {
+      if (r && r.ok) { if (left) toast('Opened. The chat you left keeps working'); poll(); }
+      else toast((r && r.error) || 'Could not open that chat');
+    }).catch(function () {});
+  }
+  // A chat that sat finished long enough was closed on the box to save memory; its record is all
+  // there. Its agent is started again as soon as something is typed for it, so it is up by the
+  // time the message is sent.
+  var closedChat = '', warmed = '';
+  msg.addEventListener('input', function () {
+    if (!closedChat || closedChat !== lastLiveId || warmed === lastLiveId || !msg.value.trim()) return;
+    warmed = lastLiveId; api('/warm', { conv: lastLiveId }).catch(function () { warmed = ''; });
+  });
   // ---- notifications on this device (Web Push; the menu's "Notify me") ----
   // A tap on a notification opens the chat it is about: here if the console is already open,
   // else through the #chat= part of the address the service worker opens.
   var pushOK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window, pushOn = false, pushBusy = false;
   function keyBytes(k) { var b = atob(k.replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
-  function paintPush() { $('pushrow').hidden = !pushOK; $('pushrow').setAttribute('aria-checked', String(pushOn)); }
+  function paintPush() { $('pushrow').hidden = !pushOK; $('pushrow').setAttribute('aria-checked', String(pushOn)); askPush(); }
+  // Notifications are off until they are turned on, on each device, and the switch is in the menu:
+  // a chat that finished or stopped to ask then reaches nobody. So it is offered once, on the page,
+  // where one tap turns it on. "Not now" is kept for good; the menu's switch stays.
+  var pushKnown = false;
+  function askPush() {
+    var ok = pushOK && pushKnown && !pushOn && !EMBED && Notification.permission !== 'denied', said = '';
+    try { said = localStorage.getItem('con.pushask') || ''; } catch (e) {}
+    var was = $('pushask').hidden; $('pushask').hidden = !(ok && !said);
+    if (was !== $('pushask').hidden) relayout();
+  }
+  $('pushyes').onclick = function () { $('pushrow').onclick && $('pushrow').onclick(); };
+  $('pushno').onclick = function () { try { localStorage.setItem('con.pushask', 'no'); } catch (e) {} askPush(); };
   function mySub() { return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription().then(function (sub) { return { reg: reg, sub: sub }; }); }); }
   // This browser is subscribed but the server has no record of it (its state was reset): hand it over again.
   var pushSynced = false;
   function syncPush(serverHas) {
     if (!pushOK || pushSynced) return; pushSynced = true;
-    mySub().then(function (m) { pushOn = !!m.sub; paintPush();
+    mySub().then(function (m) { pushOn = !!m.sub; pushKnown = true; paintPush();
       if (m.sub && !serverHas) api('/push/subscribe', { subscription: m.sub.toJSON(), quiet: true }); }).catch(function () {});
   }
   if (pushOK) $('pushrow').onclick = function () {
@@ -1800,11 +2147,12 @@
         if (!badge && c.helpers) badge = '<span class="badge working">helpers working</span>';
         if (!badge && c.unfinished) badge = '<span class="badge cut">unfinished</span>';
         if (!badge && c.updated) badge = '<span class="when">' + ago(c.updated) + '</span>';
-        return '<button class="conv' + (c.live ? ' live' : '') + '" data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '"' + (c.running ? ' data-running="1"' : '') + ' data-act="' + esc(c.activity) + '">'
+        var mine = lastLiveId ? c.id === lastLiveId : c.live;
+        return '<button class="conv' + (mine ? ' live' : '') + '" data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '"' + (c.running ? ' data-running="1"' : '') + ' data-act="' + esc(c.activity) + '">'
           + '<div class="row1"><span class="t">' + esc(c.title) + '</span>' + badge + '</div>'
-          + '<div class="p">' + esc(c.preview || (c.live ? 'current chat' : '')) + '</div></button>';
+          + '<div class="p">' + (c.queued ? '<b class="qd">' + c.queued + ' queued</b> · ' : '') + esc(c.preview || (mine ? 'current chat' : '')) + '</div></button>';
       }).join('') || '<div class="deploy">No conversations yet.</div>';
-      if (html === lastConvHtml) return;
+      if (html === lastConvHtml || pointerDown) return;
       lastConvHtml = html; $('convlist').innerHTML = html;
       Array.prototype.forEach.call(document.querySelectorAll('.conv'), function (el) {
         el.onclick = function () {
@@ -1813,7 +2161,7 @@
           haptic(); openChat(el.dataset.id, el.dataset.title, !!el.dataset.running);
         };
       });
-    });
+    }).catch(function () { if (!$('convlist').firstChild) $('convlist').innerHTML = '<div class="deploy">Could not load the chats. Trying again…</div>'; });
   }
 
   // A long press on a chat (a right click with a mouse) offers to delete it (ADR 0013). The finger
@@ -1856,12 +2204,8 @@
     api('/delete', { id: c.id }).then(function (r) {
       if (!r || !r.ok) { toast((r && r.error) || 'Could not delete that chat'); return; }
       forgetChat(c.id); lastConvHtml = ''; refreshChats();
-      if (r.was_live) {
-        pendingUsers = []; openGroups = {}; lastChatKey = '';
-        var k = keptChat(r.live_id);
-        if (k) showKept(k); else { msgStamp = ''; lastMsgs = []; setBrand(''); renderChat([]); }
-        poll(); pollMessages();
-      }
+      try { localStorage.removeItem(draftKey(c.id)); } catch (e) {}
+      if (c.id === lastLiveId || (!lastLiveId && r.was_live)) { msg.value = ''; show(r.live_id, '', true); loadDraft(); }
       toast('Chat deleted', 'Undo', function () {
         api('/restore', { id: c.id }).then(function (u) {
           toast(u && u.ok ? 'Back in Chats' : (u && u.error) || 'Could not bring it back'); lastConvHtml = ''; refreshChats();
@@ -1909,7 +2253,7 @@
     api('/undo', { n: n }).then(function (r) {
       if (!r || !r.ok) { undoing = false; toast((r && r.error) || 'Could not start the rollback'); renderVersions(); return; }
       pollUndo();
-    });
+    }).catch(function () { undoing = false; toast('Could not start the rollback: no answer from the server'); renderVersions(); });
   }
   function pollUndo() {
     api('/undo-status').then(function (s) {
@@ -1917,29 +2261,36 @@
       setTimeout(pollUndo, 4000);
     }, function () { setTimeout(pollUndo, 4000); });
   }
-  // A new chat starts at once, with no confirmation: the current one stays saved in Chats. The view
-  // empties immediately and ignores the old conversation until the server reports the new one's id.
+  // A new chat starts at once, with no confirmation: the one left stays in Chats and keeps working.
+  // The page gives the new chat its id itself, so it is on screen, and takes a first message,
+  // without waiting for the server. Words already typed in the box go with it.
   function freshChat() {
-    if (Date.now() < freshHold) return;
-    haptic(); freshOld = lastLiveId; freshHold = Date.now() + 15000;
-    pendingUsers = []; lastChatKey = ''; openGroups = {}; renderChat([]); openDrawer(false);
-    api('/new', {}).then(function () { toast('New chat. The last one keeps running in Chats'); poll(); })
-      .catch(function () { freshHold = 0; toast('Could not start a new chat'); });
+    haptic(); openDrawer(false);
+    if (lastLiveId && lastLiveId === freshId && !lastMsgs.length && !pendingUsers.length) { msg.focus(); return; }
+    var carry = msg.value, left = working;
+    if (carry) { msg.value = ''; keepDraft(); }
+    var id = uuid();
+    setFresh(id); show(id, '');
+    if (carry) { msg.value = carry; autosize(); keepDraft(); }
+    api('/new', { id: id }).then(function (r) {
+      if (!(r && r.ok)) { toast('Could not start a new chat'); return; }
+      if (r.id && r.id !== id && lastLiveId === id) { var words = msg.value; msg.value = ''; keepDraft(); setFresh(r.id); show(r.id, ''); if (words) restore(words); }
+      toast(left ? 'New chat. The last one keeps working' : 'New chat'); poll();
+    }).catch(function () { toast('No answer from the server yet. The chat starts when your message arrives'); });
   }
   $('newconv').onclick = freshChat;
   $('newbtn').onclick = freshChat;
 
   // ---- view toggle + drawer footer ----
-  var showTerm = localStorage.getItem('con.term') === 'on';
   function applyView() { $('stage').classList.toggle('showterm', showTerm); $('raw').setAttribute('aria-checked', String(showTerm));
     document.body.classList.toggle('termon', showTerm); relayout(); }
   applyView();
   $('raw').onclick = function () { showTerm = !showTerm; localStorage.setItem('con.term', showTerm ? 'on' : ''); applyView();
-    if (showTerm) { try { fit.fit(); sendResize(); } catch (e) {} } };
-  function setFS(n) { FS = Math.max(9, Math.min(22, n)); term.options.fontSize = FS; localStorage.setItem('con.fs', FS); relayout(); }
+    if (showTerm) { turnedAt = 0; turnScreen(); retry = 0; connect(); } else disconnect(); };
+  function setFS(n) { FS = Math.max(9, Math.min(22, n)); if (term) term.options.fontSize = FS; localStorage.setItem('con.fs', FS); relayout(); }
   $('bigger').onclick = function () { setFS(FS + 1); };
   $('smaller').onclick = function () { setFS(FS - 1); };
-  $('reconnect').onclick = function () { manualClose = true; if (ws) ws.close(); retry = 0; connect(); openDrawer(false); };
+  $('reconnect').onclick = function () { disconnect(); retry = 0; connect(); comeBack(); openDrawer(false); };
   if (SITE.live) { $('viewsite').hidden = false; $('viewsite').onclick = function () { window.open(SITE.live, '_blank', 'noopener'); }; }
   $('whatcan').onclick = function () { openDrawer(false); setWelcome(true); };
   // ---- staying current after a publish ----
@@ -1948,12 +2299,13 @@
   // keeping the draft, and never while someone is typing, pasting or dictating.
   var CONSOLE_VERSION = '{{ console_version }}', typedAt = 0;
   msg.addEventListener('input', function () { typedAt = Date.now(); });
+  var versionOwed = '';
   function onNewBuild(build) {
     if (EMBED) { try { parent.postMessage({ studio: 'build', build: build }, location.origin); } catch (e) {} }
     fetch('/studio/console/version', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { if (j && j.version && CONSOLE_VERSION && j.version !== CONSOLE_VERSION) reloadConsole(); })
-      .catch(function () {});
+      .then(function (j) { if (!j) throw new Error('no answer'); versionOwed = ''; if (j.version && CONSOLE_VERSION && j.version !== CONSOLE_VERSION) reloadConsole(); })
+      .catch(function () { versionOwed = build; });
   }
   // The studio's own update waits until it is out of sight: the panel closed (the page tells it) or
   // the tab in the background. Nobody watches it reload, and the draft is kept either way.
@@ -1967,7 +2319,7 @@
   function reloadConsole() {
     updatePending = true;
     var seen = !document.hidden && (!EMBED || panelOpen);
-    var busy = Date.now() - typedAt < 5000 || $('pasteSheet').classList.contains('open')
+    var busy = Date.now() - typedAt < 5000 || uploading || $('pasteSheet').classList.contains('open')
       || (typeof listening !== 'undefined' && listening);
     if (seen || busy) return;
     try {
@@ -1990,16 +2342,18 @@
   if (document.documentElement.classList.contains('embed')) {
     document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; if (drawer.classList.contains('open')) openDrawer(false); else closeDock(); });
   }
-  $('pasteSend').onclick = function () { var v = $('pasteBox').value; if (v) { msg.value += v; autosize(); } $('pasteBox').value = ''; $('pasteSheet').classList.remove('open'); msg.focus(); };
+  $('pasteSend').onclick = function () { var v = $('pasteBox').value; if (v) { msg.value += v; autosize(); keepDraft(); } $('pasteBox').value = ''; $('pasteSheet').classList.remove('open'); msg.focus(); };
   $('pasteCancel').onclick = function () { $('pasteSheet').classList.remove('open'); };
 
   {% block script %}{% endblock %}
   // go
-  var kept = keptChat();
-  if (kept) { showKept(kept); $('dot').className = 'dot catching'; $('statetext').textContent = 'catching up…'; }
-  connect(); poll(); pollMessages(); waitLoop(); autosize(); paintPush();
   var want = /[#&]chat=([0-9a-fA-F-]{6,40})/.exec(location.hash || '');
-  if (want) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} setTimeout(function () { openChat(want[1], '', true); }, 600); }
+  if (want) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+  if (!lastLiveId && keptChat()) lastLiveId = keptChat().id;
+  connect(); autosize(); paintPush();
+  if (lastLiveId) show(lastLiveId, '', true); else { poll(); pollMessages(); waitLoop(); }
+  if (msg.value) keepDraft();
+  if (want) openChat(want[1], '', true);
   setTimeout(function () { if (innerWidth > 640) msg.focus(); }, 300);
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('{% url "studio-console-sw" %}').catch(function () {}); }
 })();

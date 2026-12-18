@@ -4,6 +4,11 @@ import os
 import sys
 import tempfile
 
+# Nothing here reaches a real tmux server. A chat's own shell names the live one (TERM_TMUX_SOCKET),
+# and this file used to inherit that: any call it had not stood in for went to the live chats.
+os.environ["TERM_TMUX_SOCKET"] = "offline-%d" % os.getpid()
+for name in ("TERM_TMUX_SESSION", "TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT", "CONSOLE_STATE_DIR"):
+    os.environ.pop(name, None)
 os.environ["HOME"] = tempfile.mkdtemp()
 os.makedirs(os.path.join(os.environ["HOME"], "claude-control", "live"))
 spec = importlib.util.spec_from_file_location("console_api", sys.argv[1])
@@ -124,6 +129,8 @@ OTHER = {"wid": "@2", "conv": "bbbb-2222", "active": False}
 c._windows = lambda s: [W, OTHER]
 sent = []
 c.send_text = lambda t, text: (sent.append((t, text)), {"ok": True})[1]
+# A held message is typed only when its chat's input box is on screen: these chats have one.
+real_pane, c._pane = c._pane, lambda t, lines=0: PROMPT + BOX
 for state in ("idle", "error"):
     sent.clear()
     c._live_activity = lambda s, st=state: {"activity": st}
@@ -154,6 +161,20 @@ for _ in range(3):
 ok = ok and sent == [("@1", "held while working")] and not c.queue_list("u-test", W["conv"])
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"a held message goes to its own chat after another chat is opened: sent={sent}")
+# And one whose agent has no input box up (it is starting, or was just restarted in its window) keeps
+# its message, with no mark left on it, until the box is there.
+c._pane = lambda t, lines=0: PROMPT + "\n[claude exited (code 1) — restarting; your conversation resumes]\n"
+sent.clear(); c.queue_add("u-test", "held with no box", W["conv"])
+st = {"idle_streak": 0, "waiting_since": 0.0}
+for _ in range(4):
+    c.dispatch_step("u-test", W, st)
+none_yet = (list(sent), [i.get("sending") for i in c._q_load("u-test")])
+c._pane = lambda t, lines=0: PROMPT + BOX
+c.dispatch_step("u-test", W, st)
+ok = none_yet == ([], [None]) and sent == [("@1", "held with no box")] and not c.queue_list("u-test", W["conv"])
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a held message waits, unmarked, for its chat's input box, and goes the moment it is there: {none_yet} {sent}")
+c._pane = real_pane
 # What the chat view shows as the admin's words: only what the admin typed. The record also holds,
 # as `user` rows, the summary Claude Code writes when it condenses a long chat, and its own notes.
 import json
@@ -455,6 +476,7 @@ print(("ok  " if ok else "FAIL"), "a held message that was removed a moment ago 
 STRANGE = PROMPT + "\n  a status line drawn some new way\n" + BOX.replace("bypass permissions on (shift+tab to cycle)", "a mode line drawn some new way") + "\n"
 facts = {"span": 30.0, "quiet": 1.0}
 c._writing = lambda target: (facts["span"], facts["quiet"], "cccc-3333")
+c._agent_quiet = lambda wid: facts["quiet"]
 def reads(rs, span=30.0, quiet=1.0):
     facts.update(span=span, quiet=quiet)
     record(rs)
@@ -716,10 +738,10 @@ c._pane = lambda t, lines=0: HELPER_ASKS
 c.send_text = lambda t, text: typed.append(text) or {"ok": True}
 c.queue_add = lambda s, text, conv=None: held.append(text) or {"ok": True, "id": "q", "queue": []}
 c.queue_list = lambda s, conv=None: []
-c._ASKING["@7"] = __import__("time").time() - 30
+c._ASKING["@7"] = (c._ask_key(HELPER_ASKS), __import__("time").time() - 30)
 yes = c.submit("u-test", "Okay.")
 other = c.submit("u-test", "ok but use the other folder")
-c._ASKING["@7"] = __import__("time").time()
+c._ASKING["@7"] = (c._ask_key(HELPER_ASKS), __import__("time").time())
 fresh = c.submit("u-test", "ok")
 ok = yes.get("state") == "answered" and answered == [("@7", "approve")] and other.get("state") == "queued" and other.get("held") == "question" \
     and fresh.get("state") == "queued" and held == ["ok but use the other folder", "ok"] and not typed
