@@ -50,7 +50,7 @@ check "it is written in the ledger with the chat that ran it" 'tail -1 "$T/ships
 : > "$T/events"; touch "$T/refuse"
 out=$(ship demo "$T/work/demo" 2>&1); code=$?
 check "the build that is live already is not shipped again (dokku would refuse it, and the way back)" \
-  '[ $code = 0 ] && grep -q "already live" <<<"$out" && ! grep -q deploy "$T/events"' "$code: $out"
+  '[ $code = 0 ] && grep -q "already live" <<<"$out" && ! grep -q "build\|deploy" "$T/events" && tail -1 "$T/ships.tsv" | grep -q "demo.$s1.live"' "$code: $out"
 rm "$T/refuse"
 
 echo two > app/page.txt && git commit -q -am two && git push -q origin main; s2=$(git rev-parse --short=7 HEAD)

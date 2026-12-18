@@ -38,8 +38,7 @@ printf '%s' "$APP" | grep -Eq '^[a-z][a-z0-9-]{1,30}$' || { echo "'$APP' is not 
 HOST="$APP.$OPSBOX_DOMAIN"
 [ -z "$(git status --porcelain)" ] || echo "NOTE: uncommitted changes are not shipped; this builds HEAD"
 echo "==> provision $APP (https://$HOST)"
-born=0
-$S dokku apps:exists "$APP" >/dev/null 2>&1 || { $S dokku apps:create "$APP" >/dev/null; born=1; echo "   created the app"; }
+$S dokku apps:exists "$APP" >/dev/null 2>&1 || { $S dokku apps:create "$APP" >/dev/null; echo "   created the app"; }
 $S dokku domains:report "$APP" 2>/dev/null | grep -q "vhosts:.*\b$HOST\b" || $S dokku domains:set "$APP" "$HOST" >/dev/null 2>&1
 $S dokku ports:report "$APP" 2>/dev/null | grep -q "Ports map:.*http:80:$PORT\b" || $S dokku ports:set "$APP" "http:80:$PORT" >/dev/null 2>&1
 if ! $S dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
@@ -49,13 +48,15 @@ if ! $S dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
 fi
 $S dokku config:get "$APP" SECRET_KEY >/dev/null 2>&1 || $S dokku config:set --no-restart "$APP" "SECRET_KEY=$(openssl rand -hex 32)" >/dev/null
 [ "$($S dokku config:get "$APP" APP_HOST 2>/dev/null || true)" = "$HOST" ] || $S dokku config:set --no-restart "$APP" "APP_HOST=$HOST" "PORT=$PORT" >/dev/null
-if [ $born = 1 ]; then
+# Until its first deploy, the ship below starts the app with whatever is set now, so nothing set here
+# needs a restart of its own. Once it has run, a choice made since (NOINDEX taken off) is kept.
+fresh=0; [ "$($S dokku ps:report "$APP" --deployed 2>/dev/null)" = true ] || fresh=1
+if [ $fresh = 1 ]; then
   $S dokku nginx:set "$APP" client-max-body-size 30m >/dev/null
   [ $PUBLIC = 1 ] || { $S dokku config:set --no-restart "$APP" NOINDEX=1 >/dev/null; echo "   NOINDEX=1: search engines are kept out (--public to leave them in)"; }
 fi
-# The ship below starts the app with whatever is set now, so nothing here needs a restart of its own.
 if grep -q "def sso" app/views.py 2>/dev/null && [ "$($S dokku config:get "$APP" SSO_KEY 2>/dev/null | wc -c)" -lt 32 ]; then
-  opsbox-sso --no-restart "$APP" | sed 's/^/   /'
+  if [ $fresh = 1 ]; then opsbox-sso --no-restart "$APP"; else opsbox-sso "$APP"; fi | sed 's/^/   /'
 fi
 plugin() { $S dokku plugin:list 2>/dev/null | grep -q "^ *$1 " || { echo "   installing the dokku $1 plugin"; $S dokku plugin:install "https://github.com/dokku/dokku-$1.git" "$1" >/dev/null; }; }
 if [ "$PG" = 1 ]; then

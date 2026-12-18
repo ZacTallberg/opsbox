@@ -10,6 +10,9 @@ set -euo pipefail
 case "${1:-}" in ""|-h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 later=(); [ "$1" != --no-restart ] || { later=(--no-restart); shift; }
+[ -n "${1:-}" ] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+# One at a time: the console's list is read, added to and written back.
+exec 9>/run/lock/opsbox-sso.lock; flock -w 300 9
 # shellcheck disable=SC1091
 . /etc/opsbox/opsbox.env
 app=$1; ops="${OPSBOX_OPS_APP:-ops}"
@@ -20,10 +23,14 @@ key=$(dokku config:get "$app" SSO_KEY 2>/dev/null || true)
 targets=$(dokku config:get "$ops" SSO_TARGETS 2>/dev/null || true)
 entry="$app=https://$app.$OPSBOX_DOMAIN/sso/"
 case ",$targets," in *",$entry,"*) ;; *) targets="${targets:+$targets,}$entry" ;; esac
+# A console restart already under way may have read its settings before these: let it finish first.
+if [ ${#later[@]} = 1 ]; then
+  for _ in $(seq 150); do systemctl is-active -q opsbox-console-restart 2>/dev/null || break; sleep 2; done
+fi
 dokku config:set "${later[@]}" "$ops" "$var=$key" "SSO_TARGETS=$targets" >/dev/null
 unset key
 if [ ${#later[@]} = 1 ]; then
-  while systemctl is-active -q opsbox-console-restart 2>/dev/null; do sleep 2; done
-  systemd-run -q --collect --unit=opsbox-console-restart dokku ps:restart "$ops" >/dev/null
+  systemd-run -q --collect --unit=opsbox-console-restart dokku ps:restart "$ops" >/dev/null 2>&1 \
+    || echo "the console could not be restarted in the background: sudo dokku ps:restart $ops"
 fi
 echo "single sign-on is set for $app: https://${OPSBOX_OPS_HOST:-$ops.$OPSBOX_DOMAIN}/studio/console/sso/$app"

@@ -90,6 +90,15 @@ answers() { case "$($FETCH -o /dev/null -w '%{http_code}' "$1")" in 200|301|302)
 git -C "$repo" merge-base --is-ancestor "$full" "$(git -C "$repo" rev-parse -q --verify origin/HEAD 2>/dev/null || git -C "$repo" rev-parse -q --verify origin/main 2>/dev/null || echo "$full")" 2>/dev/null \
   || echo "   note: $sha is not on the mirror's main branch yet. Push it so the laptop can pull it."
 
+# Dokku refuses an image it already runs ("No changes detected"), and would refuse the way back too.
+if [ $stamp = 1 ] && [ "$(live_stamp)" = "$sha" ]; then
+  note live "already live"; echo "==> build-$sha is already live; nothing to ship"
+  if [ -z "${SHIP_FETCH:-}" ] && [ -d /var/lib/opsbox/blessed ]; then
+    printf '%s %s\n' "$sha" "$url" | sudo tee "/var/lib/opsbox/blessed/$app" >/dev/null || true
+  fi
+  exit 0
+fi
+
 if [ -z "$image" ]; then
   image="$app:$sha"
   tmp=$(mktemp -d); trap 'rm -rf "${tmp:?}"' EXIT
@@ -103,8 +112,6 @@ fi
 before="$app:before-$sha"
 $DOCKER tag "dokku/$app:latest" "$before" 2>/dev/null || before=""
 was=$( [ $stamp = 1 ] && live_stamp || true )
-# Dokku refuses an image it already runs ("No changes detected"), and would refuse the way back too.
-if [ $stamp = 1 ] && [ "$was" = "$sha" ]; then echo "==> build-$sha is already live; nothing to ship"; exit 0; fi
 echo "==> live is ${was:-unstamped}; shipping $sha"
 ok=1; why=""
 $DOKKU git:from-image "$app" "$image" >/dev/null 2>&1 || { ok=0; why="dokku refused the image"; }
