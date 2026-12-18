@@ -36,3 +36,4 @@ The numbers are the upstream console's, so a comment in a file made there finds 
 Decisions of this kit's own carry a K:
 - [K001](K001-an-existing-site-is-rebuilt-and-proven-page-by-page.md) An existing site is rebuilt here, and proven page by page
 - [K002](K002-the-comparison-asks-this-box-by-name-links-included.md) The comparison asks this box for a rebuilt site by name, its links included (a whole rebuild failed on every page before the tunnel existed)
+- [K003](K003-an-app-is-made-from-a-sentence-and-used-before-it-is-called-done.md) An app is made from a sentence, used before it is called done, and can reach its owner's phone (six real apps on a fresh machine, and what a second agent's review found in the first answer)

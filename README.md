@@ -6,6 +6,11 @@ this:
 - **A console in your browser** (and on your phone) where you ask an agent for anything on that box:
   "start a notes app and put it live", "the contact form stopped sending mail, find out why". It runs
   Claude Code with root on the box, keeps working when you close the page, and tells you when it is done.
+- **An app from one sentence.** "Make me a habit tracker I can use on my phone, just for me." Twelve
+  minutes later it is live at `https://habits.<your domain>`: private to you, with its own tests, and
+  used in a phone-sized browser by the agent before it says so. "My partner wants to use it too" is
+  the next sentence, and what you had entered is still there after it
+  ([what one sentence makes](#what-one-sentence-makes)).
 - **Apps on your own domain in one command.** Every app is `https://<app>.<your domain>` through a
   Cloudflare tunnel: no ports opened, no address published, no DNS step per app. `ship <app>` builds a
   commit, puts it live, and passes only when the live page serves that exact build; otherwise it puts
@@ -19,6 +24,51 @@ this:
   `opsbox-doctor` says in plain words what is right, wrong, or waiting on you.
 
 It was extracted from a homelab that runs about twenty apps this way.
+
+## What one sentence makes
+
+Each of these was one sentence typed into the console of a freshly installed box, by a real chat,
+with nothing else said and no question asked back. The pictures are the live apps at phone size.
+
+<table>
+<tr>
+<td width="33%"><img src="docs/img/habits.png" alt="A habit tracker: three habits, two ticked today, each with its days in a row"></td>
+<td width="33%"><img src="docs/img/potluck.png" alt="A sign-up sheet for a street potluck, with three dishes on it and Remove buttons for the organiser"></td>
+<td width="33%"><img src="docs/img/prices.png" alt="The price of bitcoin with a chart of the last seven days"></td>
+</tr>
+<tr>
+<td valign="top">"Make me a habit tracker I can use on my phone. I want to tick off my habits each day and see my streaks. It is just for me."<br><b>11 min 33 s</b></td>
+<td valign="top">"Make a sign-up sheet for our street potluck on Saturday 9 January. Neighbours put their name and the dish they are bringing, no account needed. Only I should be able to remove an entry."<br><b>6 min 7 s</b></td>
+<td valign="top">"Make an app that checks the price of bitcoin every hour and shows me a chart of the last week."<br><b>9 min 44 s</b></td>
+</tr>
+</table>
+
+Nobody told the chats to, and each decided who may open its app (the tracker shows a stranger one
+line; the sheet lets anyone add and only the owner remove, with limits on floods), wrote tests, and
+kept search engines away from pages with people's names. Then each was asked for a change, with
+entries already in the app:
+
+| Then said | Took | |
+|---|---|---|
+| "My partner Sam wants to use it too, with their own habits and streaks. And let me add a short note to any day." | 14 min 22 s | Sam gets a link that works once and a password of their own; neither sees the other's |
+| "It is at 5pm in the front garden of number 14. Let people say how many are coming with them, and show the total at the top." | 2 min 18 s | The three sign-ups already there stayed |
+| "Also track ethereum, and tell me on my phone when bitcoin moves more than 5% in a day." | 9 min 14 s | A second chart, and an alert through the console's notifications |
+
+Every entry made before a change was there after it, and each chat had kept a copy of the data
+first. Three more were made the same way on the same box, 10 to 15 minutes each:
+
+<table>
+<tr>
+<td width="33%"><img src="docs/img/quotes.png" alt="The owner's list of quote requests, with one from a customer and a button to ring them"></td>
+<td width="33%"><img src="docs/img/rain.png" alt="Will it rain in Bristol today: yes, with the hours and a record of each morning's answer"></td>
+<td valign="top">"Make a page where my customers can ask for a quote for garden work: their name, phone number and what they need. Tell me on my phone when one comes in, and let me see them all."<br><br>"Every morning at 7, check whether it will rain today in Bristol and keep a record I can look at."<br><br>"Make me a private app for my reading list: books I want to read, am reading, and have finished, with a rating when I finish one."</td>
+</tr>
+</table>
+
+A made-up customer then filled in the quote page from a phone-sized browser, and within a minute
+the request was on the owner's notification channel under the app's name. What that run changed in
+the kit is in
+[docs/ADR/K003](docs/ADR/K003-an-app-is-made-from-a-sentence-and-used-before-it-is-called-done.md).
 
 ## Start here
 
@@ -42,7 +92,7 @@ of it the machine working.
 | Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
 | Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
 | The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
+| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-try`, `opsbox-notify`, `opsbox-sso`, `opsbox-doctor`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
 | App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
 | Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
 
@@ -82,9 +132,16 @@ On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
   run in both orders the guide allows: the Claude token before the console, and after it.
 - The console's own checks (`tools/check-console.sh`, run before every ship) passed on that machine:
   336 assertions, the page in a real browser at phone size among them.
-- Signed in through nginx like a browser, one sentence to a real Claude chat ("Start a small app called
-  hello from the template and put it live") had the app live with its build stamp checked 2 minutes 20
-  seconds later. The chat said plainly that the public address could not be checked without a tunnel.
+- Signed in through nginx like a browser, one sentence each to three real Claude chats at the same
+  time had a private habit tracker, a public sign-up sheet and an hourly price chart live in 6 to 12
+  minutes with no question asked, and a second sentence changed each with its entries kept
+  ([above](#what-one-sentence-makes)). The apps were then used from outside the chats, in a
+  phone-sized browser on their own https addresses, as a stranger and as the owner signing in to the
+  console and tapping through: what the chats had said held. Every chat said plainly that the public
+  address could not be checked without a tunnel.
+- Three more apps were made after the kit gained `opsbox-try` and `opsbox-notify`: each chat used its
+  live app in a browser as the signed-in owner and as a stranger, at the app's own address, and the
+  one asked to tell the owner's phone did it with one call and installed nothing on the box.
 - `opsbox-update` took the machine from the previous published version to this one: it ran the checks,
   shipped the app and the kit, and kept every open chat.
 - A real chat on a step 200 seconds long was left alone by the watch for frozen agents.

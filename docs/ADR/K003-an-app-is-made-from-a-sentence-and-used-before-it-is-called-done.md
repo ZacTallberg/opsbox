@@ -59,6 +59,41 @@ What the same run showed was missing, because each chat built it again from noth
 - **The brief** has a section for "make me an app": start, who may open it, finished means used,
   a change to an app that holds entries, what to hand over.
 
+**What the second run showed.** The test machine took the change with `opsbox-update`, and three
+new chats were given three new sentences: a private reading list (15 min 18 s), a page where
+customers ask for a quote and the owner's phone is told (14 min 20 s), a 7am rain check with a
+record (10 min 9 s). Not faster than the first three. What changed is what "tried" meant: each chat
+used its live app, at its own address, as the owner signed in and as a stranger (one ran 25 steps
+that way and fixed three things it saw); the quote page told the owner with `tell_owner()` and put
+nothing on the box outside its repository; and each said plainly that no phone had "Notify me" on.
+Two more faults came out of it and are fixed with this decision: the 15-minute watcher ran in the
+middle of a ship and recorded a good app as wrong (`opsbox-canary` now leaves an app alone while
+its ship holds the lock, `tools/test_canary.sh`), and every chat lost a step finding out why an
+app's own name does not answer from the box before the tunnel exists (the brief now says how to ask).
+
+Last, all six apps were used once more from outside their chats with `opsbox-try` itself, and a
+made-up customer asked for a quote: the owner's list had it at once, a stranger was sent to the
+console's sign-in, and the note left by `tell_owner()` was on a stand-in phone channel within a minute
+as "quotes: New quote request". One check of the console's page, made upstream, failed once
+in four runs on that machine and passed when run again; it is timing in the check, reported
+upstream, and an update that meets it has merged but not shipped: `tools/ship-console.sh app`, then
+`kit`, finishes it.
+
+**What a second agent found in the first answer.** The sweep as first written went by path after
+one look at the folder. An agent given only the code reproduced three faults in it: a folder
+swapped for a link while a note was being sent had root delete a `.json` file anywhere on the box;
+a note that vanished mid-sweep ended the sweep for every later app and left the hourly count
+unwritten, so the limit did not hold; and two sweeps could overlap and say a note twice. The sweep
+now opens each folder once and does everything through that handle, looks at a name before opening
+it, counts a note before sending it and removes it only once a road has taken it, keeps one app's
+trouble from the next, and steps aside while another sweep is at work. Its reproductions come out
+right and `tools/test_notify.sh` keeps the cases. In `opsbox-try` the same review had every bad
+certificate excused, where now only the front's own is.
+
+**Known and not fixed here.** On a phone a note from an app replaces the one before it in the tray
+(each still sounds): the console's notifications use one tag for everything that is not a chat.
+That is in the console's own files, which are made upstream.
+
 **Cost.** The sweep is one more thing running as root every minute, reading folders that apps
 write. `opsbox-try` hands an app's sign-in key to a container for the length of a trial (the agent
 that runs it already holds root). The pass format is a second copy of Django's signing, kept honest
