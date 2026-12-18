@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# The app template as opsbox-app-new fills it in: the image builds, the front page carries the build
-# stamp `ship` looks for, /health/ answers, and NOINDEX=1 keeps search engines out (docs/SITES.md).
-#   tools/test_template.sh <template/app>
+# The app template as opsbox-app-new fills it in: the image builds, its own tests pass in it, the front
+# page carries the build stamp `ship` looks for, /health/ answers, NOINDEX=1 keeps search engines out
+# (docs/SITES.md), and, when opsbox-try is named and a browser may be used, the operator arrives
+# signed in through a pass made the way the console makes one (docs/ADR/K003).
+#   tools/test_template.sh <template/app> [bin/opsbox-try]
 set -uo pipefail
 src="$1"; bad=0; t="$(mktemp -d)"; tag="opsbox-template-check:$$"; name="opsbox-template-check-$$"
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
 check() { if [ "$2" = ok ]; then echo "ok   $1"; else echo "FAIL $1 ${3:-}"; bad=1; fi; }
-trap 'D rm -f "$name" "$name-quiet" >/dev/null 2>&1; D rmi -f "$tag" >/dev/null 2>&1; find "$t" -depth -delete 2>/dev/null' EXIT
+trap 'D rm -f "$name" "$name-quiet" "$name-sso" >/dev/null 2>&1; D rmi -f "$tag" >/dev/null 2>&1; find "$t" -depth -delete 2>/dev/null' EXIT
 cp -r "$src" "$t/app"
 find "$t/app" -type f \( -name '*.py' -o -name '*.md' -o -name '*.html' -o -name 'Dockerfile' \) -print0 \
   | xargs -0 sed -i -e 's|__APP_UPPER__|DEMO|g' -e 's|__APP__|demo|g' -e 's|__DOMAIN__|check.test|g' -e 's|__ABOUT__|A demo.|g' \
       -e 's|__OPS_HOST__|ops.check.test|g' -e 's|__OPERATOR__|operator|g'
 echo abc1234 > "$t/app/app/build_sha.txt"
 out="$(D build -q -t "$tag" "$t/app" 2>&1)" || { echo "FAIL the template's image builds: $out"; exit 1; }
+check "the tests the template is born with pass in its image" "$(D run --rm -e DEBUG=1 "$tag" python manage.py test >"$t/tests.out" 2>&1 && echo ok)" "$(tail -5 "$t/tests.out" 2>/dev/null)"
 port=$((20000 + $$ % 20000))
 ask() { curl -s -m 5 -D - -H 'Host: demo.check.test' -H 'X-Forwarded-Proto: https' "http://127.0.0.1:$1$2"; }
 # Each setting gets a container and a port of its own: nothing is stopped and started again in between.
@@ -25,4 +28,33 @@ check "the front page carries the build stamp" "$(ask "$port" / | grep -q 'conte
 check "search engines are welcome unless told otherwise" "$(ask "$port" /robots.txt | grep -q '^Allow: /' && ! ask "$port" / | grep -qi '^x-robots-tag' && echo ok)" "$(ask "$port" /robots.txt | tail -3)"
 up "$name-quiet" "$((port + 1))" -e NOINDEX=1 || { echo "FAIL the template's app starts with NOINDEX=1: $(D logs "$name-quiet" 2>&1 | tail -5)"; exit 1; }
 check "with NOINDEX=1 every answer and robots.txt keep them out" "$(ask "$((port + 1))" /robots.txt | grep -q '^Disallow: /' && ask "$((port + 1))" / | grep -qi '^x-robots-tag: noindex' && echo ok)" "$(ask "$((port + 1))" / | head -12)"
+try="${2:-}"
+if [ -n "$try" ] && [ "${SKIP_BROWSER:-0}" != 1 ]; then
+  key=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  up "$name-sso" "$((port + 2))" -e SSO_KEY="$key" -e OPERATOR_USERNAME=operator || { echo "FAIL the template's app starts with a sign-in key: $(D logs "$name-sso" 2>&1 | tail -5)"; exit 1; }
+  mkdir -p "$t/try"
+  cat > "$t/try/arrive.py" <<'PY'
+from box import Box
+with Box() as box:
+    me = box.phone(owner="demo")
+    print("OWNER:", box.words(me, 300))
+    box.shot(me, "owner")
+    guest = box.phone()
+    guest.goto("https://demo.check.test/")
+    print("GUEST:", box.words(guest, 300))
+    print("ADDRESS:", me.url)
+PY
+  out="$(OPSBOX_TRY_DOMAIN=check.test OPSBOX_TRY_OPERATOR=operator OPSBOX_TRY_NGINX_PORT=$((port + 2)) OPSBOX_TRY_KEY_DEMO="$key" \
+        bash "$try" "$t/try/arrive.py" --out "$t/try/out" 2>&1)"; code=$?
+  check "opsbox-try: the operator arrives signed in at the app's own https address" "$([ "$code" = 0 ] && printf '%s' "$out" | grep -q 'OWNER:.*Signed in as operator' && printf '%s' "$out" | grep -q 'ADDRESS: https://demo.check.test/' && echo ok)" "$out"
+  check "opsbox-try: somebody else is not signed in, and a picture is left to look at" "$(printf '%s' "$out" | grep 'GUEST:' | grep -vq 'Signed in' && [ -s "$t/try/out/01-owner.png" ] && echo ok)" "$out"
+  cat > "$t/try/wrongkey.py" <<'PY'
+from box import Box
+with Box() as box:
+    box.phone(owner="demo")
+PY
+  out="$(OPSBOX_TRY_DOMAIN=check.test OPSBOX_TRY_OPERATOR=operator OPSBOX_TRY_NGINX_PORT=$((port + 2)) OPSBOX_TRY_KEY_DEMO="$(printf '%064d' 7)" \
+        bash "$try" "$t/try/wrongkey.py" --out "$t/try/out2" 2>&1)"; code=$?
+  check "opsbox-try: a pass signed with another key is refused by the app, and the trial fails" "$([ "$code" != 0 ] && printf '%s' "$out" | grep -q 'refused the operator' && echo ok)" "$out"
+fi
 exit $bad

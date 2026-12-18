@@ -82,8 +82,68 @@ browser a pass signed with a key only it and that app hold, good for two minutes
 template have the receiving view (`app/views.py`: `sso`, and `operator_required` for pages only you may
 see). An app with other users has its own sign-in; this is only for you.
 
-## Looking at what shipped
+## Using what shipped
 
-`opsbox-shot https://notes.<domain>/` takes a screenshot in a real browser at phone size (`--desktop`,
-`--full`) and prints the file's path; the agent opens it and looks. A page under the box's domain is
-asked of nginx on the box, so this works before the tunnel does.
+"It is live" is not "it works". Before an agent says an app works it uses the app the way its people
+will, in a real browser, on the app's own address:
+
+    opsbox-try trial.py
+
+`trial.py` is a Playwright script (Python) with one import that does the box's part:
+
+    from box import Box
+    with Box() as box:
+        me = box.phone(owner="notes")            # the operator's phone, arriving signed in at notes
+        me.get_by_label("New note").fill("milk"); me.get_by_role("button", name="Add").tap()
+        box.shot(me, "after-adding")             # a picture, to open and look at
+        guest = box.phone()                      # somebody who is not signed in
+        guest.goto("https://notes.example.com/")
+        print(box.words(guest))                  # what that person's page says
+
+- **The real address.** Every name under the box's domain is its own `https://` address, answered by
+  nginx on the box exactly as the tunnel hands it over. It works before the tunnel does, and sign-in
+  cookies, redirects and "secure only" rules behave as they will on a phone. (A scratch copy on
+  `http://127.0.0.1:5099` proves less: a cookie marked secure is never even stored there.)
+- **The operator, signed in.** `owner="notes"` arrives through the same one-time pass the console
+  hands the operator (the app needs `opsbox-sso notes` once). Each `box.phone()`, `box.tablet()` and
+  `box.desktop()` is a separate person with cookies of their own; `dark=True` and
+  `timezone="Europe/London"` set their device.
+- **What it reports.** A script error on a page, or an answer of 500 or more from the box, fails the
+  trial. Failed requests, console errors and a phone page that scrolls sideways are listed to look at.
+  Pictures land in `~/work/.shots/<script name>/`, numbered in the order taken.
+
+`opsbox-shot https://notes.<domain>/` is the one-picture version with no script (`--desktop`, `--full`).
+
+## On a schedule
+
+An app that does something every hour or every night carries the schedule in its repository: a
+command the app can run, and `app.json` at the top.
+
+    {"cron": [{"id": "hourly-check", "command": "python manage.py check_price", "schedule": "0 * * * *"}]}
+
+Dokku reads it at each ship and runs the command in a fresh container of the live image, with the
+app's settings and its `/app/data`. `sudo dokku cron:list <app>` shows what is scheduled, under an ID
+of dokku's own; `sudo dokku cron:run <app> <that ID>` runs it now. Nothing is installed on the box by
+hand, so a rebuilt box gets the schedule back with the app.
+
+## Telling the operator
+
+An app can put a line on the operator's phone: a new sign-up, a price that moved, a nightly job that
+failed. From a template app it is one call:
+
+    from .owner import tell_owner
+    tell_owner("New sign-up", "Maria is bringing lasagne")
+
+The app does not reach the console; no container can (its ports are closed to all of them). It leaves
+a small file in its own storage (`/app/data/tell-owner/<name>.json`: `title`, `message`, `urgent`),
+and `opsbox-notify --sweep`, run by cron every minute, passes it on once, under the app's name, by
+the notifications the console already uses for "a chat finished": Web Push to every phone or browser
+with **Notify me** turned on in the console's menu, and ntfy when that is set up
+([RUNBOOK.md](RUNBOOK.md), "Notifications"). An app in any language can write that file.
+
+- A file there that is not a small JSON note (a link to somewhere else, a pipe, something huge) is
+  never read as one.
+- An app says at most six things an hour; more wait their turn. A note waits up to a day while no
+  device would hear it, then is dropped as old news.
+- `opsbox-notify --status` says how many devices would hear and which apps have notes waiting.
+  `opsbox-notify "Backup finished" "12 apps" --from nightly` says something directly from the box.

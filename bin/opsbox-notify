@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# opsbox-notify "<title>" ["<message>"] [--urgent] [--from APP]: say something on the operator's phone.
+# It goes the way the console's own "a chat finished" does: by Web Push to every phone or browser the
+# operator turned "Notify me" on in (the console's menu), and to the ntfy channel when one is set up
+# (/etc/opsbox/ntfy.env). A tap opens the console.
+#
+#   opsbox-notify --status    who would hear it now, and what apps have waiting
+#   opsbox-notify --sweep     what cron runs every minute: pass on what apps have left for the operator
+#
+# An app says something by leaving a small file, never by reaching the console (its ports are closed
+# to every container): {"title": "...", "message": "...", "urgent": false} as
+# /app/data/tell-owner/<any name>.json, which is /var/lib/dokku/data/storage/<app>/tell-owner/ here.
+# Apps from the template have it as one call: app/owner.py, tell_owner("title", "message").
+# The sweep says each once, under the app's name; holds it while nobody would hear (no device signed
+# up yet) for up to a day; and lets an app say at most 6 things an hour, so a loop cannot fill a phone.
+set -euo pipefail
+case "${1:-}" in ""|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+# The sweep reads every app's storage, so it runs as root (a check hands it a made-up storage folder instead).
+case "$1" in --sweep) [ "$(id -u)" = 0 ] || [ -n "${OPSBOX_NOTIFY_STORAGE:-}" ] || exec sudo "$0" "$@" ;; esac
+# shellcheck disable=SC1091
+[ -f /etc/opsbox/opsbox.env ] && . /etc/opsbox/opsbox.env
+export NOTIFY_OPERATOR="${OPSBOX_NOTIFY_OPERATOR:-${OPSBOX_OPERATOR:-operator}}"
+export NOTIFY_CONSOLE="${OPSBOX_NOTIFY_CONSOLE:-http://127.0.0.1:${OPSBOX_API_PORT:-7796}}"
+export NOTIFY_STORAGE="${OPSBOX_NOTIFY_STORAGE:-/var/lib/dokku/data/storage}"
+export NOTIFY_STATE="${OPSBOX_NOTIFY_STATE:-/var/lib/opsbox/notify}"
+export NOTIFY_NTFY="${OPSBOX_NOTIFY_NTFY:-/etc/opsbox/ntfy.env}"
+agent_home=$(getent passwd "${OPSBOX_AGENT_USER:-opsagent}" | cut -d: -f6 || true)
+export NOTIFY_SUBS="${OPSBOX_NOTIFY_SUBS:-${agent_home:-/nonexistent}/claude-control/live/u-$NOTIFY_OPERATOR.push.json}"
+exec python3 - "$@" <<'PY'
+import json, os, stat, sys, time, urllib.request
+
+OPERATOR, CONSOLE, STORAGE = os.environ["NOTIFY_OPERATOR"], os.environ["NOTIFY_CONSOLE"], os.environ["NOTIFY_STORAGE"]
+STATE, NTFY, SUBS = os.environ["NOTIFY_STATE"], os.environ["NOTIFY_NTFY"], os.environ["NOTIFY_SUBS"]
+PER_HOUR, KEEP, PER_RUN, MAX_BYTES = 6, 24 * 3600, 40, 4096
+
+
+def clean(text, limit):
+    return "".join(c if c.isprintable() else " " for c in str(text or "")).strip()[:limit]
+
+
+def ntfy():
+    d = {}
+    try:
+        for line in open(NTFY, encoding="utf-8"):
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1); d[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return d if d.get("NTFY_URL") else {}
+
+
+def devices():
+    """How many phones or browsers the operator has turned "Notify me" on in; None if that cannot be read."""
+    try:
+        with open(SUBS, encoding="utf-8") as f:
+            return len([x for x in json.load(f) if isinstance(x, dict) and x.get("endpoint")])
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return None
+
+
+def heard():
+    return bool(devices()) or bool(ntfy())
+
+
+def send(title, message, urgent=False, tag=""):
+    """True when at least one road took it."""
+    ok = False
+    body = json.dumps({"title": title, "message": message, "priority": "high" if urgent else "default", "tags": tag}).encode()
+    try:
+        req = urllib.request.Request(CONSOLE + "/notify", data=body, headers={"Content-Type": "application/json", "X-Console-User": OPERATOR})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            ok = bool(json.load(r).get("ok"))
+    except Exception as e:  # noqa: BLE001
+        print("opsbox-notify: the console did not take it (%s)" % e, file=sys.stderr)
+    c = ntfy()
+    if c:
+        try:
+            req = urllib.request.Request(c["NTFY_URL"].rstrip("/") + ("/" + c["NTFY_TOPIC"] if c.get("NTFY_TOPIC") else ""), data=message.encode("utf-8"),
+                                         headers={"Title": title.encode("ascii", "replace").decode(), "Priority": "high" if urgent else "default", "Tags": tag})
+            if c.get("NTFY_TOKEN"):
+                req.add_header("Authorization", "Bearer " + c["NTFY_TOKEN"])
+            urllib.request.urlopen(req, timeout=10); ok = True
+        except Exception as e:  # noqa: BLE001
+            print("opsbox-notify: ntfy did not take it (%s)" % e, file=sys.stderr)
+    return ok
+
+
+def waiting(app):
+    """The notes an app has left, oldest first: plain small files only, whatever the app put there."""
+    d = os.path.join(STORAGE, app, "tell-owner")
+    try:
+        if not stat.S_ISDIR(os.lstat(d).st_mode):
+            return []
+        out = []
+        for e in os.scandir(d):
+            if e.name.endswith(".json") and e.is_file(follow_symlinks=False):
+                out.append((e.stat(follow_symlinks=False).st_mtime, e.path))
+        return sorted(out)
+    except OSError:
+        return []
+
+
+def read_note(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            d = json.loads(f.read(MAX_BYTES + 1)[:MAX_BYTES].decode("utf-8", "replace"))
+        return d if isinstance(d, dict) and clean(d.get("title"), 80) else None
+    except (OSError, ValueError):
+        return None
+
+
+def apps():
+    try:
+        return sorted(e.name for e in os.scandir(STORAGE) if e.is_dir(follow_symlinks=False))
+    except OSError:
+        return []
+
+
+def sweep():
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    now = time.time(); can_hear = heard()
+    for app in apps():
+        notes = waiting(app)
+        if not notes:
+            continue
+        sf = os.path.join(STATE, app + ".json")
+        try:
+            sent = [t for t in json.load(open(sf)) if now - t < 3600]
+        except (OSError, ValueError):
+            sent = []
+        for mtime, path in notes[:PER_RUN]:
+            if now - mtime > KEEP:
+                os.unlink(path); print("%s: dropped a note more than a day old" % app); continue
+            note = read_note(path)
+            if note is None:
+                os.unlink(path); print("%s: dropped a file that is not a note" % app); continue
+            if not can_hear or len(sent) >= PER_HOUR:
+                continue  # it waits: nobody would hear it yet, or the app has said enough this hour
+            if send("%s: %s" % (app, clean(note.get("title"), 80)), clean(note.get("message"), 300), bool(note.get("urgent")), app):
+                os.unlink(path); sent.append(now); print("%s: said \"%s\"" % (app, clean(note.get("title"), 80)))
+        for mtime, path in notes[200:]:  # an app writing without end: the first 200 wait their turn, the rest is noise
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        tmp = sf + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(sent, f)
+        os.replace(tmp, sf)
+
+
+def status():
+    n, c = devices(), ntfy()
+    print("the operator's devices with \"Notify me\" on: %s" % ("cannot be read from this account" if n is None else n))
+    print("ntfy channel: %s" % ("set" if c else "not set (optional: docs/RUNBOOK.md, Notifications)"))
+    if not n and not c:
+        print("nobody would hear a notification now: the operator turns on \"Notify me\" in the console's menu, on the phone that should get them")
+    for app in apps():
+        w = waiting(app)
+        if w:
+            print("%s has %d waiting" % (app, len(w)))
+    return 0 if (n or c) else 1
+
+
+a = sys.argv[1:]
+if a[0] == "--sweep":
+    sweep()
+elif a[0] == "--status":
+    sys.exit(status())
+else:
+    urgent = "--urgent" in a; a = [x for x in a if x != "--urgent"]
+    app = ""
+    if "--from" in a:
+        i = a.index("--from"); app = clean(a[i + 1] if i + 1 < len(a) else "", 40); a = a[:i] + a[i + 2:]
+    title = clean(a[0] if a else "", 100); message = clean(a[1] if len(a) > 1 else "", 300)
+    if not title:
+        sys.exit("opsbox-notify: a title is needed")
+    if not send((app + ": " if app else "") + title, message, urgent, app):
+        sys.exit(1)
+    if devices() == 0 and not ntfy():
+        print("sent to the console, but no device has \"Notify me\" on, so nobody heard it (opsbox-notify --status)")
+    else:
+        print("said")
+PY

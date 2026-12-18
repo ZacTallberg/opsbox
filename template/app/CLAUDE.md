@@ -6,15 +6,40 @@ __ABOUT__
   `/srv/git/__APP__.git`; work in your own copy (`cd "$(chatwork __APP__)"`), commit, `chatwork --land __APP__`.
 - **Ship with** `ship __APP__` from the copy that holds the commit. It builds from a clean export of the
   commit, and it is done only when the live front page serves `build-<that commit>`; otherwise it puts the
-  previous image back. Done means live and checked: after shipping, look at the page yourself
-  (`opsbox-shot https://__APP__.__DOMAIN__/`) before saying it works.
+  previous image back. Done means live and used: after shipping, use the app the way its people will
+  (`opsbox-try`, below) before saying it works.
 - **Data** is SQLite at `/app/data/db.sqlite3` inside the container, which is
   `/var/lib/dokku/data/storage/__APP__/` on the box and survives every ship. Schema changes are Django
-  migrations; they run when the container starts. Back up before changing real data.
+  migrations; they run when the container starts. Before a change to an app that holds real entries,
+  keep a copy of that folder and rehearse the migration on the copy.
 - **Settings** come from the environment: `sudo dokku config:set __APP__ KEY=value`. Secrets never go in
   the repository (the box's repositories refuse pushes that contain them).
 - **The contract with `ship`:** the image listens on `$PORT` (5000), and the front page carries
-  `<meta name="build" content="build-<sha>">` from `app/build_sha.txt`. Keep both when you change the
-  base template or the Dockerfile.
-- Keep pages short and plain on a phone first (390x844); check with `opsbox-shot`.
+  `<meta name="build" content="build-<sha>">` from `app/build_sha.txt`, signed in or not. Keep both when
+  you change the base template or the Dockerfile.
+- **Who may open it** is decided before the first ship and said in your answer. Something of the
+  operator's own is private: wrap its pages in `operator_required` (`app/views.py`), run
+  `opsbox-sso __APP__` once, and they arrive signed in from
+  https://__OPS_HOST__/studio/console/sso/__APP__. Other people who need to sign in get a sign-in of
+  this app's own (Django's `auth`: a link that works once, a password they choose), never a way into
+  the console, and every query starts from the person asking. A page anyone may post to needs limits on
+  how much and how fast.
+- **Tests** live in `app/tests.py` and run in the image, since the box has no Django of its own:
+  `docker build -q -t __APP__-test . && docker run --rm -e DEBUG=1 __APP__-test python manage.py test`
+- **Use it before saying it works.** `opsbox-try <script.py>` runs a Playwright script in a real browser
+  against https://__APP__.__DOMAIN__ itself, tunnel or no tunnel: `box.phone(owner="__APP__")` is the
+  operator's phone arriving signed in, `box.phone()` is anybody else, `box.shot(page, "name")` is a
+  picture to open and look at (`opsbox-try -h` has the rest). Add, change, delete, come back signed
+  out, in the browser, on the live address. `opsbox-shot <address>` is one picture with no script.
+- Keep pages short and plain on a phone first (390x844); `opsbox-try` reports a page that scrolls sideways.
+- **On a schedule:** a management command plus `app.json` at the top of the repository,
+  `{"cron": [{"id": "nightly", "command": "python manage.py <command>", "schedule": "0 3 * * *"}]}`.
+  Dokku runs it in a container of the live image with the same data; `sudo dokku cron:list __APP__`
+  shows it and `sudo dokku cron:run __APP__ <the ID it lists>` runs it now. Run it once that way and
+  say so, and say when you could not wait to see the schedule itself fire.
+- **Telling the operator on their phone:** `from .owner import tell_owner`, then
+  `tell_owner("New sign-up", "Maria is bringing lasagne")`. The box passes it on within a minute
+  (`opsbox-notify --status` says whether any device would hear it: they turn on "Notify me" in the
+  console's menu). Six an hour at most, so keep it to what they would want to be interrupted for.
 - `NOINDEX=1` in the app's settings keeps search engines out (every answer and `/robots.txt` say so).
+  Set it for anything with people's names in it.

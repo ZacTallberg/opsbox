@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# opsbox-try <script.py> [--out DIR] [--owner APP]... [--local HOST]...
+# Use an app the way a person will, in a real browser on this box, before saying it works.
+# The script is Playwright (Python) with one import that does the box's part:
+#
+#     from box import Box
+#     with Box() as box:
+#         me = box.phone(owner="notes")        # the operator's phone, arriving signed in at notes
+#         me.goto("https://notes.example.com/")
+#         me.get_by_label("New note").fill("milk"); me.get_by_role("button", name="Add").tap()
+#         box.shot(me, "after-adding")         # a picture to open and look at; box.words(me) is the page's text
+#         guest = box.phone()                  # somebody else: not signed in, cookies of their own
+#         wide = box.desktop(dark=True)        # also box.tablet(); dark=True, timezone="Europe/London"
+#
+# Every address under this box's domain is its real https address, answered by nginx here exactly as
+# the tunnel hands it over. So it works before the tunnel does, and sign-in cookies, redirects and
+# "secure only" rules behave as they will on the owner's phone. owner="app" arrives through the same
+# one-time pass the console gives the operator (the app needs `opsbox-sso <app>` once). Pictures go
+# to ~/work/.shots/<script name>/. A script error on a page or an answer of 500 or more fails the
+# trial; failed requests, console errors and a phone page that scrolls sideways are listed to look at.
+# --local HOST treats one more name as this box's (an app on a domain of its own).
+set -euo pipefail
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+script="" out="" owners=() locals=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) out=$2; shift ;; --owner) owners+=("$2"); shift ;; --local) locals+=("$2"); shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "opsbox-try: unknown option $1" >&2; exit 2 ;;
+    *) script=$1 ;;
+  esac
+  shift
+done
+[ -n "$script" ] || { usage; exit 2; }
+[ -f "$script" ] || { echo "opsbox-try: no such script: $script" >&2; exit 2; }
+# shellcheck disable=SC1091
+. /etc/opsbox/opsbox.env 2>/dev/null || true
+domain="${OPSBOX_TRY_DOMAIN:-${OPSBOX_DOMAIN:-}}"
+[ -n "$domain" ] || { echo "opsbox-try: this box has no domain set (/etc/opsbox/opsbox.env)" >&2; exit 1; }
+D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
+DOKKU() { if [ "$(id -u)" = 0 ]; then dokku "$@"; else sudo dokku "$@"; fi; }
+img=opsbox-pagecheck:1.49.0
+D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
+name=$(basename "$script" .py)
+[ -n "$out" ] || out="${SHOT_DIR:-${OPSBOX_WORK:-$HOME/work}/.shots}/$name"
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+t=$(mktemp -d)
+trap 'find "$t" -depth -delete 2>/dev/null || true' EXIT
+# The apps this script arrives at as the operator: named with --owner, or written in it as owner="app".
+while read -r a; do [ -n "$a" ] && owners+=("$a"); done < <(grep -oE "owner *= *[\"'][a-z][a-z0-9-]*[\"']" "$script" | sed -E "s/.*[\"']([a-z0-9-]+)[\"']/\1/" | sort -u)
+umask 077
+{
+  echo "BOX_DOMAIN=$domain"
+  echo "BOX_OPERATOR=${OPSBOX_TRY_OPERATOR:-${OPSBOX_OPERATOR:-operator}}"
+  echo "BOX_LOCAL=${locals[*]:-}"
+  echo "BOX_OWNER=$(id -u):$(id -g)"
+  for a in $(printf '%s\n' "${owners[@]:-}" | sort -u); do
+    [ -n "$a" ] || continue
+    # A test hands the key in itself (OPSBOX_TRY_KEY_<APP>); on a box it is the one the console and the app share.
+    v="OPSBOX_TRY_KEY_$(printf '%s' "$a" | tr 'a-z-' 'A-Z_')"
+    key="${!v:-}"
+    [ -n "$key" ] || key=$(DOKKU config:get "$a" SSO_KEY 2>/dev/null || true)
+    if [ "${#key}" -ge 32 ]; then echo "BOX_KEY_$(printf '%s' "$a" | tr 'a-z-' 'A-Z_')=$key"
+    else echo "opsbox-try: $a has no sign-in from the console yet: run  opsbox-sso $a  first" >&2; exit 1; fi
+  done
+} > "$t/env"
+unset key
+cat > "$t/box.py" <<'PY'
+"""The box's part of an opsbox-try script: a real browser that reaches this box's apps at their own
+https addresses, people who are or are not the operator, pictures, and a list of what went wrong."""
+import base64, hashlib, hmac, json, os, secrets, socket, ssl, subprocess, sys, threading, time
+
+from playwright.sync_api import sync_playwright
+
+DOMAIN = os.environ["BOX_DOMAIN"]
+OPERATOR = os.environ.get("BOX_OPERATOR", "operator")
+OUT = "/out/"
+SIZES = {"phone": (390, 844, 2, True), "tablet": (820, 1180, 2, True), "desktop": (1440, 900, 1, False)}
+
+
+def _b64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _b62(n):
+    a = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"; s = ""
+    while n:
+        n, r = divmod(n, 62); s = a[r] + s
+    return s or "0"
+
+
+def make_pass(app, key, user=None, salt="opsbox.sso"):
+    """The pass the console gives the operator for one app (django.core.signing.dumps, written out so
+    this needs no Django): signed with the key only the console and that app hold, good for two
+    minutes, once."""
+    data = json.dumps({"u": user or OPERATOR, "n": secrets.token_urlsafe(16), "a": app}, separators=(",", ":")).encode("latin-1")
+    value = _b64(data) + ":" + _b62(int(time.time()))
+    k = hashlib.sha256((salt + "signer").encode() + key.encode()).digest()
+    return value + ":" + _b64(hmac.new(k, value.encode(), hashlib.sha256).digest())
+
+
+def _https_front():
+    """https on this machine for the box's names: a pipe to nginx, which is all the tunnel is."""
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + DOMAIN, "-days", "2",
+                    "-keyout", "/tmp/box-k.pem", "-out", "/tmp/box-c.pem"], check=True, capture_output=True)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain("/tmp/box-c.pem", "/tmp/box-k.pem")
+    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(("127.0.0.1", 0)); srv.listen(128)
+
+    def pipe(a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d:
+                    break
+                b.sendall(d)
+        except OSError:
+            pass
+        for x in (a, b):
+            try:
+                x.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def one(raw):
+        try:
+            c = ctx.wrap_socket(raw, server_side=True)
+            up = socket.create_connection(("127.0.0.1", int(os.environ.get("BOX_NGINX_PORT", "80"))))
+        except OSError:
+            raw.close(); return
+        threading.Thread(target=pipe, args=(c, up), daemon=True).start()
+        pipe(up, c)
+
+    def serve():
+        while True:
+            raw, _ = srv.accept()
+            threading.Thread(target=one, args=(raw,), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return srv.getsockname()[1]
+
+
+class Box:
+    def __init__(self):
+        self.failed, self.look, self.pictures, self._n = [], [], [], 0
+
+    def __enter__(self):
+        port = _https_front()
+        names = ["*." + DOMAIN, DOMAIN] + os.environ.get("BOX_LOCAL", "").split()
+        self._pw = sync_playwright().start()
+        self.browser = self._pw.chromium.launch(args=["--host-resolver-rules=" + ", ".join("MAP %s 127.0.0.1:%d" % (n, port) for n in names)])
+        return self
+
+    def _is_ours(self, url):
+        host = url.split("/")[2].split(":")[0] if "://" in url else ""
+        return host == DOMAIN or host.endswith("." + DOMAIN) or host in os.environ.get("BOX_LOCAL", "").split()
+
+    def _person(self, size, owner, dark, timezone, **kw):
+        w, h, scale, touch = SIZES[size]
+        ctx = self.browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=scale, is_mobile=touch, has_touch=touch,
+                                       ignore_https_errors=True, extra_http_headers={"X-Forwarded-Proto": "https"},
+                                       color_scheme="dark" if dark else "light", **({"timezone_id": timezone} if timezone else {}), **kw)
+        page = ctx.new_page(); page._box_size = size
+        who = "%s%s" % (size, " (operator at %s)" % owner if owner else "")
+        page.on("pageerror", lambda e: self.failed.append("%s: script error on %s: %s" % (who, page.url, str(e)[:300])))
+        page.on("console", lambda m: self.look.append("%s: console error on %s: %s" % (who, page.url, m.text[:200])) if m.type == "error" else None)
+        page.on("requestfailed", lambda r: self.look.append("%s: request failed: %s %s (%s)" % (who, r.method, r.url[:120], r.failure)) if "ERR_ABORTED" not in str(r.failure) else None)
+        page.on("response", lambda r: self.failed.append("%s: %s answered %d" % (who, r.url[:120], r.status)) if r.status >= 500 and self._is_ours(r.url) else None)
+        if owner:
+            self.sign_in(page, owner)
+        return page
+
+    def phone(self, owner=None, dark=False, timezone=None, **kw):
+        """A person on a phone (390x844, touch). owner="app": the operator, arriving signed in at that app."""
+        return self._person("phone", owner, dark, timezone, **kw)
+
+    def tablet(self, owner=None, dark=False, timezone=None, **kw):
+        return self._person("tablet", owner, dark, timezone, **kw)
+
+    def desktop(self, owner=None, dark=False, timezone=None, **kw):
+        return self._person("desktop", owner, dark, timezone, **kw)
+
+    def sign_in(self, page, app, next="/"):
+        """Arrive at an app as the operator does from the console: one pass, used once."""
+        key = os.environ.get("BOX_KEY_" + app.upper().replace("-", "_"), "")
+        if len(key) < 32:
+            sys.exit("box: no key for %s. Name it on the command line (--owner %s) and run  opsbox-sso %s  once." % (app, app, app))
+        from urllib.parse import quote
+        r = page.goto("https://%s.%s/sso/?t=%s&next=%s" % (app, DOMAIN, quote(make_pass(app, key)), quote(next)))
+        if r is None or r.status >= 400:
+            sys.exit("box: %s refused the operator's pass (%s). Does it still have the template's sso view, and the same SSO_KEY as the console (opsbox-sso %s)?"
+                     % (app, r.status if r else "no answer", app))
+        return page
+
+    def words(self, page, limit=2000):
+        """What the page says, one line."""
+        return " | ".join(x.strip() for x in page.inner_text("body").splitlines() if x.strip())[:limit]
+
+    def fits(self, page):
+        """False when the page scrolls sideways: on a phone that is a fault."""
+        wide, win = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
+        return wide <= win
+
+    def shot(self, page, name, full=True):
+        """A picture of the page as it is now, numbered in the order taken. Open it and look."""
+        self._n += 1
+        path = "%s%02d-%s.png" % (OUT, self._n, "".join(c if c.isalnum() or c in "-_" else "-" for c in name))
+        page.screenshot(path=path, full_page=full)
+        self.pictures.append(os.path.basename(path))
+        if getattr(page, "_box_size", "") == "phone" and not self.fits(page):
+            self.look.append("phone: %s scrolls sideways (picture %s)" % (page.url, os.path.basename(path)))
+        return path
+
+    def __exit__(self, kind, err, tb):
+        try:
+            self.browser.close(); self._pw.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        uid, gid = (os.environ.get("BOX_OWNER") or "0:0").split(":")
+        for f in os.listdir(OUT):
+            try:
+                os.chown(OUT + f, int(uid), int(gid))
+            except OSError:
+                pass
+        if self.pictures:
+            print("pictures: " + " ".join(self.pictures))
+        for line in dict.fromkeys(self.look):
+            print("look at: " + line)
+        for line in dict.fromkeys(self.failed):
+            print("FAILED: " + line)
+        if kind is None and self.failed:
+            sys.exit(1)
+        return False
+PY
+status=0
+D run --rm --network host --env-file "$t/env" -e PYTHONPATH=/box -e PYTHONDONTWRITEBYTECODE=1 \
+  ${OPSBOX_TRY_NGINX_PORT:+-e BOX_NGINX_PORT="$OPSBOX_TRY_NGINX_PORT"} \
+  -v "$t/box.py:/box/box.py:ro" -v "$(dirname "$script"):/script:ro" -v "$out:/out" -w /script \
+  "$img" timeout "${OPSBOX_TRY_TIMEOUT:-600}" python "/script/$(basename "$script")" || status=$?
+echo "opsbox-try: pictures and files are in $out"
+[ "$status" = 0 ] || echo "opsbox-try: the trial did not pass (exit $status)" >&2
+exit "$status"

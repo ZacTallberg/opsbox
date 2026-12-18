@@ -106,6 +106,8 @@ else
   echo "==> an existing site is taken down, and a rebuild is held against it (docs/SITES.md)"
   bash "$tmp/tools/test_site_tools.sh" "$tmp/bin/opsbox-site-capture" "$tmp/bin/opsbox-site-compare"
 fi
-echo "==> the app template: it builds, carries its stamp, and keeps search engines out when told to"
-bash "$tmp/tools/test_template.sh" "$tmp/template/app"
+echo "==> the app template: it builds, its tests pass, it carries its stamp, and the operator arrives signed in (opsbox-try)"
+bash "$tmp/tools/test_template.sh" "$tmp/template/app" "$tmp/bin/opsbox-try"
+echo "==> what an app leaves for the operator's phone is passed on once, and only what is a note (opsbox-notify)"
+bash "$tmp/tools/test_notify.sh" "$tmp/bin/opsbox-notify"
 echo "checks passed for $sha (image $app:$sha is built)"

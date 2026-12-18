@@ -90,6 +90,13 @@ if [ -d ../bin ]; then
   for f in ../bin/opsbox-*; do install -o root -g root -m 755 "$f" "/usr/local/bin/$(basename "$f")"; done
   install -d -o root -g root -m 755 /usr/local/share/opsbox /var/lib/opsbox /var/lib/opsbox/blessed /var/lib/opsbox/canary
   if [ -d ../template ]; then rm -rf /usr/local/share/opsbox/template; cp -r ../template /usr/local/share/opsbox/template; fi
+  # What an app leaves for the operator's phone is passed on every minute (bin/opsbox-notify).
+  if [ -f ../bin/opsbox-notify ]; then
+    install -d -o root -g root -m 700 /var/lib/opsbox/notify
+    printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
+      '* * * * * root /usr/local/bin/opsbox-notify --sweep >> /var/log/opsbox-notify.log 2>&1' > /etc/cron.d/opsbox-notify
+    chmod 644 /etc/cron.d/opsbox-notify
+  fi
   # The setup steps a person runs again later (opsbox-setup): renewed with every kit.
   if [ -d ../install ]; then rm -rf /usr/local/share/opsbox/install; cp -r ../install /usr/local/share/opsbox/install; chown -R root:root /usr/local/share/opsbox/install; fi
   if [ -s ../VERSION ]; then install -o root -g root -m 644 ../VERSION /usr/local/share/opsbox/VERSION; fi

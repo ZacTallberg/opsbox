@@ -162,6 +162,7 @@ else
   wait_ "no backups: app data exists only on this box (set OPSBOX_BACKUP_DEST in $CONF, then sudo opsbox-setup extras)"
 fi
 [ -s /etc/opsbox/ntfy.env ] && ok "notifications configured" || info "notifications off (optional)"
+[ -f /etc/cron.d/opsbox-notify ] && ok "what apps leave for your phone is passed on every minute (opsbox-notify --status says who would hear)" || fail "notes from apps are not passed on (install the kit again: tools/ship-console.sh kit)"
 
 echo
 if [ "$bad" = 0 ] && [ "$pending" = 0 ]; then echo "everything checks out"; exit 0; fi

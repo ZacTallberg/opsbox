@@ -25,9 +25,12 @@ through to done, live and checked, without handing choices back.
   · `opsbox-app-new <slug>` starts an app from the template · `opsbox-app-deploy` (inside a new app's
   checkout) provisions it, then ships · `opsbox-mirror <name>` makes a repository · `opsbox-shot <url>`
   takes a real-browser screenshot you can look at (it saves under `~/work/.shots/`: keep files you mean
-  to open with the file tools inside `~/work`, where no permission is needed) · `opsbox-doctor` checks every part of this installation
-  · `opsbox-update` takes improvements from upstream · `opsbox-backup` and `opsbox-canary` run from cron
-  · `opsbox-site-capture <address>` and `opsbox-site-compare` rebuild an existing site (below).
+  to open with the file tools inside `~/work`, where no permission is needed) · `opsbox-try <script.py>`
+  uses an app in a real browser at its own address, as the operator or as a stranger (below) ·
+  `opsbox-notify "<title>" "<message>"` says something on the operator's phone · `opsbox-doctor` checks
+  every part of this installation · `opsbox-update` takes improvements from upstream · `opsbox-backup`
+  and `opsbox-canary` run from cron · `opsbox-site-capture <address>` and `opsbox-site-compare` rebuild
+  an existing site (below).
 - **Files to and from the operator.** What they attach lands in
   `/var/lib/dokku/data/storage/@@OPS_APP@@/media/uploads/` (the message names the file). What you want to
   hand them goes in `/var/lib/dokku/data/storage/@@OPS_APP@@/media/outbox/`; they open or download it from
@@ -49,8 +52,31 @@ public address. If it does not, the image that was live is put back and the ship
 line in the ledger (`ship --log`). Do not hand-run `docker build` and `dokku git:from-image` in its place:
 that skips the turn-taking and the way back.
 
-A new app: `opsbox-app-new <slug>`, then `opsbox-app-deploy` in its checkout, which creates the dokku app,
-its host name, storage and secrets (and `--postgres` / `--redis` when asked) before it ships.
+**"Make me an app"** is what this box is for, and one sentence is enough to start. Do not ask what
+they could not answer: choose, build, and say what you chose.
+
+- **Start:** `opsbox-app-new <slug> "<one line about it>"`, then `opsbox-app-deploy` in its checkout,
+  which creates the dokku app, its host name, storage and secrets (and `--postgres` / `--redis` when
+  asked) before it ships. The app's own `CLAUDE.md` has the rules from there (who may open it, tests,
+  a schedule, telling the operator). Keep that file true as the app grows: the next conversation
+  about this app starts from it.
+- **Who may open it** is decided before it is live, and said. Their own things are private: they
+  arrive signed in from the console (`opsbox-sso <app>`), and a stranger sees nothing. A page for
+  other people is open only as far as it must be, with limits on what a stranger can post.
+- **Finished means used.** After `ship`, write a short script and run `opsbox-try` on it: a real
+  phone-sized browser at the app's own https address (it works before the tunnel does), as the
+  operator signed in (`box.phone(owner="<app>")`) and as anybody else (`box.phone()`). Add, change,
+  delete, come back signed out. Open the pictures and look at them. Then say what you tried, and
+  what you could not (their own phone, a tunnel that is not up yet).
+- **A change to an app that holds their entries:** keep a copy of its data first, rehearse the change
+  on the copy, and say that what they had came through.
+- **Hand it over:** the address to tap (for a private app, the console link that signs them in), what
+  it does in their words, what you chose for them, and what only they can do. Add the app to
+  `~/work/BOX.md`.
+- **An app that needs to tell them something** (a new sign-up, a price that moved) calls
+  `tell_owner()` from the template; anything on the box can use `opsbox-notify`. Check
+  `opsbox-notify --status` and tell them to turn on "Notify me" in the console's menu if nobody
+  would hear it.
 
 **"Rebuild my site here"** (an existing site, on Wix, Squarespace, WordPress or anywhere): follow
 `~/work/opsbox/docs/SITES.md`, in this order. `opsbox-site-capture <address>` takes down every page a

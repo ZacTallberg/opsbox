@@ -68,9 +68,13 @@ TEMPLATES = [{
     ]},
 }]
 
+# SQLite takes one writer at a time. IMMEDIATE makes a second writer wait its turn (up to `timeout`
+# seconds); the default refuses it at once with "database is locked", which the first app made here
+# for two people met as soon as both tapped at the same moment (docs/ADR/K003 in the kit).
 DATABASES = {
     "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": str(DATA_DIR / "db.sqlite3"),
-                "OPTIONS": {"timeout": 20, "init_command": "PRAGMA journal_mode=WAL;"}},
+                "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE",
+                            "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;"}},
 }
 
 LANGUAGE_CODE = "en-us"
