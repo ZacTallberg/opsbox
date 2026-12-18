@@ -77,18 +77,32 @@ motion is respected for you.
 Say in your answer what you added beyond the sentence.
 
 ## 6. Look, score, and go again
-`opsbox-try`: pictures with `box.phone()`, `box.desktop()` and `box.phone(dark=True)` of the first
-screen **empty**, with **one** entry, and with **eight** realistic entries (add them in the script,
-then delete them). Open every picture and score it out of 10 on each line. Write the scores in your
-notes, not your answer.
+Put realistic entries in with a command, not by tapping: `app/management/commands/demo.py`, where
+`demo` adds eight entries a real person would have (names, dates, a history of ticks, photos drawn
+in CSS) and `demo --clear` takes away exactly those. Run it in the live app, it takes a second:
+`sudo dokku enter __APP__ web python manage.py demo`. A trial that posts a form a hundred times
+takes minutes and shows nothing more.
+
+Then **one** `opsbox-try` script that does it all in one run: the first screen empty (before
+`demo`), with entries (after), one add, change and delete by tapping, a stranger, and pictures with
+`box.phone()`, `box.desktop()` and `box.phone(dark=True)`. Open every picture and score it out of
+10 on each line. Write the scores in your notes, not your answer.
 1. **First impression:** would they screenshot it to show someone?
 2. **The answer:** is the thing they came for the biggest thing on the first screen?
 3. **Identity:** could you tell what this app is with the words blurred?
 4. **Craft:** alignment, spacing, nothing cramped or overlapping at 390 px, dark mode as good as light.
 5. **Life:** does tapping feel answered, and is there one moment of delight?
-Anything under 8 gets another pass. Two passes are usually enough; stop when nothing is under 8.
+Fix everything under 8 in one go, ship once, run the same script once more. Two rounds, not six:
+if something is still under 8 after the second, say it in the answer instead of a third round.
+Finish with `demo --clear`, unless they asked for examples.
 
 ## 7. Fast
-Choose, don't ask. Signature screen in a sentence, then models, views and pages in one pass, tests
-once in the image, ship. Then the look-and-score loop. Aim for live in ten minutes and finished
-within twenty.
+Time is part of the job: the person is waiting.
+- **Choose, don't ask.** Signature screen in a sentence, then models, views, pages and the `demo`
+  command in one pass. Read only what you need: this file, `CLAUDE.md`, `app/static/app/app.css`.
+- **Deploy once to go live.** `opsbox-app-deploy` sets the sign-in from the console, `NOINDEX` and
+  room for phone photos before the app first runs. Settings changed afterwards each restart the
+  app (half a minute each), so decide them before it, and put `cron` in `app.json` before it too.
+- **Test once** in the image before the first ship, and again only when the logic changed.
+- **Live within six minutes, answered within twelve.** One trial, one round of fixes, one more
+  trial, the answer. A look that needs a third round is said in the answer, not done in silence.

@@ -2,11 +2,14 @@
 # opsbox-app-deploy: put the app whose checkout you are in live, provisioning it first if it is new.
 # Run as the agent account (or anyone with sudo), inside the app's git checkout.
 #
-#   opsbox-app-deploy [--app NAME] [--port N] [--postgres] [--redis] [options passed on to ship]
+#   opsbox-app-deploy [--app NAME] [--port N] [--postgres] [--redis] [--public] [options passed on to ship]
 #
 #   1. provision, only what is missing: the dokku app, its host name <app>.<domain>, the port map,
 #      persistent storage at /app/data, a SECRET_KEY and APP_HOST; with --postgres / --redis a linked
 #      database (DATABASE_URL / REDIS_URL). With OPSBOX_DNS=per-app, the DNS record too.
+#      A new app is also given, before it first runs: the operator's sign-in from the console
+#      (opsbox-sso), NOINDEX=1 (not with --public) and room for phone photos (30 MB a request). Each
+#      of those set later restarts the app; set here, they cost nothing.
 #   2. `ship <app>`: build from a clean export of HEAD, hand the image to dokku, and pass only when
 #      the live page serves build-<this commit>; the previous image is put back if it does not.
 #
@@ -14,10 +17,10 @@
 # arguments): --no-stamp for an app that cannot show its build, --stamp-file, --url, --check.
 # The app listens on $PORT (5000 unless --port). docs/APPS.md has the contract in full.
 set -euo pipefail
-APP="" PORT=5000 PG=0 REDIS=0; pass=()
+APP="" PORT=5000 PG=0 REDIS=0 PUBLIC=0; pass=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --app) APP=$2; shift ;; --port) PORT=$2; shift ;; --postgres) PG=1 ;; --redis) REDIS=1 ;;
+    --app) APP=$2; shift ;; --port) PORT=$2; shift ;; --postgres) PG=1 ;; --redis) REDIS=1 ;; --public) PUBLIC=1 ;;
     --no-stamp) pass+=("$1") ;; --stamp-file|--url|--check|--commit|--keep) pass+=("$1" "$2"); shift ;;
     -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option $1 (see -h)" >&2; exit 2 ;;
@@ -35,7 +38,8 @@ printf '%s' "$APP" | grep -Eq '^[a-z][a-z0-9-]{1,30}$' || { echo "'$APP' is not 
 HOST="$APP.$OPSBOX_DOMAIN"
 [ -z "$(git status --porcelain)" ] || echo "NOTE: uncommitted changes are not shipped; this builds HEAD"
 echo "==> provision $APP (https://$HOST)"
-$S dokku apps:exists "$APP" >/dev/null 2>&1 || { $S dokku apps:create "$APP" >/dev/null; echo "   created the app"; }
+born=0
+$S dokku apps:exists "$APP" >/dev/null 2>&1 || { $S dokku apps:create "$APP" >/dev/null; born=1; echo "   created the app"; }
 $S dokku domains:report "$APP" 2>/dev/null | grep -q "vhosts:.*\b$HOST\b" || $S dokku domains:set "$APP" "$HOST" >/dev/null 2>&1
 $S dokku ports:report "$APP" 2>/dev/null | grep -q "Ports map:.*http:80:$PORT\b" || $S dokku ports:set "$APP" "http:80:$PORT" >/dev/null 2>&1
 if ! $S dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
@@ -45,6 +49,14 @@ if ! $S dokku storage:list "$APP" 2>/dev/null | grep -q ':/app/data'; then
 fi
 $S dokku config:get "$APP" SECRET_KEY >/dev/null 2>&1 || $S dokku config:set --no-restart "$APP" "SECRET_KEY=$(openssl rand -hex 32)" >/dev/null
 [ "$($S dokku config:get "$APP" APP_HOST 2>/dev/null || true)" = "$HOST" ] || $S dokku config:set --no-restart "$APP" "APP_HOST=$HOST" "PORT=$PORT" >/dev/null
+if [ $born = 1 ]; then
+  $S dokku nginx:set "$APP" client-max-body-size 30m >/dev/null
+  [ $PUBLIC = 1 ] || { $S dokku config:set --no-restart "$APP" NOINDEX=1 >/dev/null; echo "   NOINDEX=1: search engines are kept out (--public to leave them in)"; }
+fi
+# The ship below starts the app with whatever is set now, so nothing here needs a restart of its own.
+if grep -q "def sso" app/views.py 2>/dev/null && [ "$($S dokku config:get "$APP" SSO_KEY 2>/dev/null | wc -c)" -lt 32 ]; then
+  opsbox-sso --no-restart "$APP" | sed 's/^/   /'
+fi
 plugin() { $S dokku plugin:list 2>/dev/null | grep -q "^ *$1 " || { echo "   installing the dokku $1 plugin"; $S dokku plugin:install "https://github.com/dokku/dokku-$1.git" "$1" >/dev/null; }; }
 if [ "$PG" = 1 ]; then
   plugin postgres

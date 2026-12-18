@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
-# opsbox-sso <app>: let the operator arrive at one of their apps already signed in, from the console.
+# opsbox-sso [--no-restart] <app>: let the operator arrive at one of their apps already signed in, from the console.
 # Makes a key only the console and that app hold, and lists the app in the console's SSO_TARGETS.
 # Afterwards https://<console>/studio/console/sso/<app> signs the operator in at https://<app>.<domain>/sso/.
 # The app must have the receiving view (apps from the template do: app/views.py, sso).
-# Both apps restart; conversations are not affected (they run on the host).
+# Both apps restart; conversations are not affected (they run on the host). With --no-restart (for an
+# app about to be shipped, as opsbox-app-deploy does) the app takes the key when it next starts, and
+# the console restarts in the background, so nobody waits for it.
 set -euo pipefail
-case "${1:-}" in ""|-h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
+case "${1:-}" in ""|-h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+later=(); [ "$1" != --no-restart ] || { later=(--no-restart); shift; }
 # shellcheck disable=SC1091
 . /etc/opsbox/opsbox.env
 app=$1; ops="${OPSBOX_OPS_APP:-ops}"
 dokku apps:exists "$app" >/dev/null 2>&1 || { echo "no dokku app '$app'" >&2; exit 1; }
 var="SSO_KEY_$(printf '%s' "$app" | tr 'a-z-' 'A-Z_')"
 key=$(dokku config:get "$app" SSO_KEY 2>/dev/null || true)
-[ "${#key}" -ge 32 ] || { key=$(openssl rand -hex 32); dokku config:set "$app" "SSO_KEY=$key" "OPERATOR_USERNAME=${OPSBOX_OPERATOR:-operator}" >/dev/null; }
+[ "${#key}" -ge 32 ] || { key=$(openssl rand -hex 32); dokku config:set "${later[@]}" "$app" "SSO_KEY=$key" "OPERATOR_USERNAME=${OPSBOX_OPERATOR:-operator}" >/dev/null; }
 targets=$(dokku config:get "$ops" SSO_TARGETS 2>/dev/null || true)
 entry="$app=https://$app.$OPSBOX_DOMAIN/sso/"
 case ",$targets," in *",$entry,"*) ;; *) targets="${targets:+$targets,}$entry" ;; esac
-dokku config:set "$ops" "$var=$key" "SSO_TARGETS=$targets" >/dev/null
+dokku config:set "${later[@]}" "$ops" "$var=$key" "SSO_TARGETS=$targets" >/dev/null
 unset key
+if [ ${#later[@]} = 1 ]; then
+  while systemctl is-active -q opsbox-console-restart 2>/dev/null; do sleep 2; done
+  systemd-run -q --collect --unit=opsbox-console-restart dokku ps:restart "$ops" >/dev/null
+fi
 echo "single sign-on is set for $app: https://${OPSBOX_OPS_HOST:-$ops.$OPSBOX_DOMAIN}/studio/console/sso/$app"

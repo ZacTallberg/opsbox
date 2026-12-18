@@ -47,6 +47,12 @@ out=$(ship demo "$T/work/demo" 2>&1); code=$?
 check "a ship builds from the commit, deploys it and sees its stamp live" '[ $code = 0 ] && [ "$(cat "$T/live")" = "demo:$s1" ] && grep -q "serves build-$s1" <<<"$out"' "$out"
 check "it is written in the ledger with the chat that ran it" 'tail -1 "$T/ships.tsv" | grep -q "demo.$s1.live.aaaaaaaa"' "$(cat "$T/ships.tsv")"
 
+: > "$T/events"; touch "$T/refuse"
+out=$(ship demo "$T/work/demo" 2>&1); code=$?
+check "the build that is live already is not shipped again (dokku would refuse it, and the way back)" \
+  '[ $code = 0 ] && grep -q "already live" <<<"$out" && ! grep -q deploy "$T/events"' "$code: $out"
+rm "$T/refuse"
+
 echo two > app/page.txt && git commit -q -am two && git push -q origin main; s2=$(git rev-parse --short=7 HEAD)
 touch "$T/broken"
 out=$(ship demo "$T/work/demo" 2>&1); code=$?
@@ -62,11 +68,11 @@ git checkout -q app/page.txt
 
 echo three > app/page.txt && git commit -q -am three; s3=$(git rev-parse --short=7 HEAD)
 : > "$T/events"
-(BUILD_SLEEP=2 ship demo "$T/work/demo" --commit "$s2" > "$T/first.out" 2>&1) &
+(BUILD_SLEEP=2 ship demo "$T/work/demo" --commit "$s1" > "$T/first.out" 2>&1) &
 sleep 0.7
 out=$(CONSOLE_CHAT=bbbbbbbb-2222 ship demo "$T/work/demo" 2>&1); wait
 check "two chats shipping the same app go one after the other, never interleaved" \
-  '[ "$(tr "\n" " " < "$T/events")" = "build demo:$s2 deploy demo:$s2 build demo:$s3 deploy demo:$s3 " ] && grep -q "waiting for it to finish" <<<"$out" && [ "$(cat "$T/live")" = "demo:$s3" ]' "$(tr '\n' ' ' < "$T/events") / $out"
+  '[ "$(tr "\n" " " < "$T/events")" = "build demo:$s1 deploy demo:$s1 build demo:$s3 deploy demo:$s3 " ] && grep -q "waiting for it to finish" <<<"$out" && [ "$(cat "$T/live")" = "demo:$s3" ]' "$(tr '\n' ' ' < "$T/events") / $out"
 check "a commit not yet on the mirror is pointed out" 'grep -q "not on the mirror" <<<"$out"' "$out"
 git push -q origin main
 

@@ -84,7 +84,9 @@ removes the copy. A commit in the shared checkout that would take another chat's
 `opsbox-sso <app>` lets you arrive at an app already signed in as the operator: the console hands your
 browser a pass signed with a key only it and that app hold, good for two minutes, once. Apps from the
 template have the receiving view (`app/views.py`: `sso`, and `operator_required` for pages only you may
-see). An app with other users has its own sign-in; this is only for you.
+see). `opsbox-app-deploy` runs it for a new app from the template, with `NOINDEX=1` (unless `--public`)
+and room for phone photos, before the app first starts: a setting changed later restarts the app.
+An app with other users has its own sign-in; this is only for you.
 
 ## Using what shipped
 
@@ -109,7 +111,7 @@ will, in a real browser, on the app's own address:
   cookies, redirects and "secure only" rules behave as they will on a phone. (A scratch copy on
   `http://127.0.0.1:5099` proves less: a cookie marked secure is never even stored there.)
 - **The operator, signed in.** `owner="notes"` arrives through the same one-time pass the console
-  hands the operator (the app needs `opsbox-sso notes` once). Each `box.phone()`, `box.tablet()` and
+  hands the operator (`opsbox-app-deploy` gave the app its key). Each `box.phone()`, `box.tablet()` and
   `box.desktop()` is a separate person with cookies of their own; `dark=True` and
   `timezone="Europe/London"` set their device.
 - **What it reports.** A script error on a page, or an answer of 500 or more from the box, fails the

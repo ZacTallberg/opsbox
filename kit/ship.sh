@@ -103,6 +103,8 @@ fi
 before="$app:before-$sha"
 $DOCKER tag "dokku/$app:latest" "$before" 2>/dev/null || before=""
 was=$( [ $stamp = 1 ] && live_stamp || true )
+# Dokku refuses an image it already runs ("No changes detected"), and would refuse the way back too.
+if [ $stamp = 1 ] && [ "$was" = "$sha" ]; then echo "==> build-$sha is already live; nothing to ship"; exit 0; fi
 echo "==> live is ${was:-unstamped}; shipping $sha"
 ok=1; why=""
 $DOKKU git:from-image "$app" "$image" >/dev/null 2>&1 || { ok=0; why="dokku refused the image"; }

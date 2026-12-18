@@ -18,8 +18,8 @@ __ABOUT__
   `<meta name="build" content="build-<sha>">` from `app/build_sha.txt`, signed in or not. Keep both when
   you change the base template or the Dockerfile.
 - **Who may open it** is decided before the first ship and said in your answer. Something of the
-  operator's own is private: wrap its pages in `operator_required` (`app/views.py`), run
-  `opsbox-sso __APP__` once, and they arrive signed in from
+  operator's own is private: wrap its pages in `operator_required` (`app/views.py`)
+  (`opsbox-app-deploy` gave it the console's sign-in), and they arrive signed in from
   https://__OPS_HOST__/studio/console/sso/__APP__. Other people who need to sign in get a sign-in of
   this app's own (Django's `auth`: a link that works once, a password they choose), never a way into
   the console, and every query starts from the person asking. A page anyone may post to needs limits on
@@ -30,13 +30,15 @@ __ABOUT__
   against https://__APP__.__DOMAIN__ itself, tunnel or no tunnel: `box.phone(owner="__APP__")` is the
   operator's phone arriving signed in, `box.phone()` is anybody else, `box.shot(page, "name")` is a
   picture to open and look at (`opsbox-try -h` has the rest). Add, change, delete, come back signed
-  out, in the browser, on the live address. `opsbox-shot <address>` is one picture with no script.
+  out, in the browser, on the live address. Entries for the pictures come from a command, not from
+  taps: `sudo dokku enter __APP__ web python manage.py demo` (and `demo --clear`; `DESIGN.md` 6).
+  `opsbox-shot <address>` is one picture with no script.
 - **How it looks and feels is half the job:** read `DESIGN.md` before the first page. Give the app its own
   palette, type and title, build from the parts in `app/static/app/app.css`, make it complete (their
   next wish already there), and look at it on a phone, a computer and in dark mode before answering.
   Phone first (390x844); `opsbox-try` reports a page that scrolls sideways.
-- **On a schedule:** a management command plus `app.json` at the top of the repository,
-  `{"cron": [{"command": "python manage.py <command>", "schedule": "0 3 * * *"}]}`.
+- **On a schedule:** a management command, and beside `healthchecks` in `app.json` at the top of the
+  repository, `"cron": [{"command": "python manage.py <command>", "schedule": "0 3 * * *"}]`.
   Dokku runs it in a container of the live image with the same data; `sudo dokku cron:list __APP__`
   shows it and `sudo dokku cron:run __APP__ <the ID it lists>` runs it now. Run it once that way and
   say so, and say when you could not wait to see the schedule itself fire.
@@ -45,4 +47,5 @@ __ABOUT__
   (`opsbox-notify --status` says whether any device would hear it: they turn on "Notify me" in the
   console's menu). Six an hour at most, so keep it to what they would want to be interrupted for.
 - `NOINDEX=1` in the app's settings keeps search engines out (every answer and `/robots.txt` say so).
-  Set it for anything with people's names in it.
+  `opsbox-app-deploy` sets it on a new app unless given `--public`: keep it for anything with
+  people's names in it.
