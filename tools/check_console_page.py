@@ -203,7 +203,8 @@ def handle(route):
     if path == "studio/login" and req.method == "POST":
         body = json.loads(req.post_data or "{}")
         state["signin"].append(body)
-        out = {"ok": True, "next": "/studio/console/"} if body.get("code") else {"ok": False, "need": "code"}
+        out = ({"ok": False, "need": "password", "error": "Type your password too."} if not body.get("password")
+               else {"ok": True, "next": "/studio/console/"} if body.get("code") else {"ok": False, "need": "code"})
         return route.fulfill(status=200 if out["ok"] else 401, content_type="application/json", body=json.dumps(out))
     if path == "studio/console/":
         # The policy the app sends with the page, in its report-only form: what it would refuse is
@@ -405,8 +406,7 @@ with sync_playwright() as pw:
     if signin:
         page.goto("http://console.test/")
         page.fill('input[name="username"]', "zac")
-        page.fill('input[name="password"]', "a password")
-        hidden_first = page.is_hidden('input[name="code"]')
+        hidden_first = page.is_hidden('input[name="code"]') and page.is_hidden('input[name="password"]')
         # The first screen is the console's own: its colours, its display type, its name, and it fits a phone.
         look = page.evaluate("""(function(){var h=document.querySelector('h1'), b=document.getElementById('b');
           return [getComputedStyle(document.body).backgroundColor, getComputedStyle(h).fontStyle, parseFloat(getComputedStyle(h).fontSize),
@@ -415,13 +415,25 @@ with sync_playwright() as pw:
         check("the sign-in page is the console's own: its paper, its rose, its display type, its name, no wider than the phone",
               look[0] == "rgb(250, 244, 238)" and look[1] == "italic" and look[2] >= 40 and look[3] == "rgb(176, 86, 86)" and look[4] <= 390 and look[5] == look[6] and len(look[5]) > 1, look)
         page.click("#b")
+        page.wait_for_selector('input[name="password"]', state="visible", timeout=8000)
+        # A name corrected after the password step appeared starts again from the name (it may be
+        # someone who has yet to choose a password: an empty required field would stop them).
+        page.fill('input[name="username"]', "zac ")
+        restarted = page.is_hidden('input[name="password"]') and page.inner_text("#b") == "Continue"
+        page.fill('input[name="username"]', "zac")
+        page.click("#b")
+        page.wait_for_selector('input[name="password"]', state="visible", timeout=8000)
+        page.fill('input[name="password"]', "a password")
+        page.click("#b")
         page.wait_for_selector('input[name="code"]', state="visible", timeout=8000)
         page.fill('input[name="code"]', "123456")
         page.click("#b")
         page.wait_for_url("**/studio/console/", timeout=10000)
-        check("the sign-in form works under its own content policy: password, then the code when asked, then the console",
-              hidden_first and len(state["signin"]) == 2 and state["signin"][0].get("password") == "a password"
-              and not state["signin"][0].get("code") and state["signin"][1].get("code") == "123456" and not blocked, (state["signin"], blocked))
+        check("the sign-in form works under its own content policy: the name, then the password, then the code when asked, then the console",
+              hidden_first and restarted and len(state["signin"]) == 4 and not state["signin"][0].get("password")
+              and not state["signin"][1].get("password") and state["signin"][2].get("password") == "a password"
+              and not state["signin"][2].get("code") and state["signin"][3].get("code") == "123456" and not blocked,
+              (state["signin"], blocked, restarted))
         del state["signin"]
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=15000)
     page.wait_for_function("document.getElementById('bgbadge').textContent === '1'", timeout=8000)

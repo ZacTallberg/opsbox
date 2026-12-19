@@ -52,25 +52,41 @@
 <form id="f" autocomplete="on">
 {% if back %}  <a class="back" href="/">Back</a>
 {% endif %}  <h1>{{ console_name|default:"Console" }}</h1>
-  <p class="lede" id="lede">Sign in to carry on.</p>
+  <p class="lede" id="lede">Type your name to begin.</p>
   <div class="rule"></div>
   <label>Your name <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
-  <label id="pl">Password <input name="password" type="password" autocomplete="current-password"></label>
+  <label id="pl" hidden>Password <input name="password" type="password" autocomplete="current-password"></label>
   <label id="nl" hidden>Choose a password <input name="new_password" type="password" autocomplete="new-password" minlength="8"></label>
   <label id="nl2" hidden>Type it again <input name="new2" type="password" autocomplete="new-password"></label>
   <label id="cl" hidden>Code from your authenticator, or a recovery code <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
-  <button id="b">Sign in</button>
+  <button id="b">Continue</button>
   <p id="e" role="alert"></p>
 </form>
 <script nonce="{{ csp_nonce }}">
 (function () {
   var f = document.getElementById("f"), b = document.getElementById("b"), e = document.getElementById("e");
   var choosing = false;
+  // The name first, then what that name needs: its password, or (the first time) a new one.
+  function askPassword() {
+    var pl = document.getElementById("pl");
+    if (!pl.hidden) return false;
+    pl.hidden = false; f.password.required = true; b.textContent = "Sign in";
+    document.getElementById("lede").textContent = "Now your password.";
+    f.password.focus(); return true;
+  }
+  // A changed name starts again from the name: it may be someone choosing their first password.
+  f.username.addEventListener("input", function () {
+    if (choosing) return;
+    var pl = document.getElementById("pl");
+    if (pl.hidden) return;
+    pl.hidden = true; f.password.required = false; f.password.value = ""; b.textContent = "Continue"; e.textContent = "";
+    document.getElementById("lede").textContent = "Type your name to begin.";
+  });
   // Someone the operator added signs in the first time with their name alone, then chooses a password (ADR 0049).
   function choose(name) {
     if (choosing) return; choosing = true;
     document.getElementById("pl").hidden = true; document.getElementById("nl").hidden = false; document.getElementById("nl2").hidden = false;
-    f.new_password.required = f.new2.required = true; f.username.readOnly = true;
+    f.new_password.required = f.new2.required = true; f.password.required = false; f.username.readOnly = true;
     document.getElementById("lede").textContent = "Hello" + (name ? ", " + name : "") + ". Choose a password: from now on you sign in with your name and it.";
     b.textContent = "Save and sign in"; f.new_password.focus();
   }
@@ -87,8 +103,10 @@
         if (d.ok) { location.href = d.next || "/studio/console/"; return; }
         b.disabled = false;
         if (d.need === "new") { choose(d.name); e.textContent = d.error || ""; return; }
-        if (d.need === "password") { e.textContent = d.error || ""; f.password.focus(); return; }
+        if (d.need === "password") { if (!askPassword()) { e.textContent = d.error || ""; f.password.focus(); } return; }
         if (d.need === "code") { document.getElementById("cl").hidden = false; f.code.required = true; f.code.value = ""; f.code.focus(); e.textContent = d.error || ""; return; }
+        // A saved password filled in while the field was hidden, and wrong: show it, so it is not sent again unseen.
+        if (f.password.value) { askPassword(); f.password.select(); }
         e.textContent = d.error || "Sign-in failed.";
       })
       .catch(function () { e.textContent = "The server did not answer. Try again."; b.disabled = false; });
