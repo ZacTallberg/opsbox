@@ -63,8 +63,9 @@ sentence: photo frame 13 min, trip 15, recipe book 16, trivia 20. Each was live 
 the rest was rounds after it, three or four ships each, mostly the trial script fixing itself and
 running whole again. Of the model's output (60,000 to 88,000 tokens an app) about half is code and
 half thinking, at effort high. So:
-- `opsbox-try` waits 5 s for a tap or a look (Playwright's own is 30 s), so a wrong selector costs
-  seconds; `BOX_WAIT_MS` changes it. Page loads keep 30 s.
+- `opsbox-try` waits 10 s for a tap or a look (Playwright's own is 30 s), so a wrong selector costs a
+  third; `BOX_WAIT_MS` changes it. Page loads and pictures keep 30 s. (5 s was turned down: a
+  just-shipped app's first answer on a 2 GB box can take that long, and a healthy app would fail.)
 - `ship` notes, from a new app's third ship within its first hour (read from the ledger), that its
   person is waiting and the answer should go now with what is left.
 - `DESIGN.md` 7: write the trial with the app, and a wrong line of the trial is fixed with every

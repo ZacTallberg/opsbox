@@ -176,9 +176,10 @@ class Box:
         # nginx is told the request came by https, as the tunnel tells it: for the box's own names only.
         ctx.route(lambda url: url.startswith("https://") and self._is_ours(url),
                   lambda route: route.continue_(headers={**route.request.headers, "x-forwarded-proto": "https"}))
-        # A page here answers in well under a second: a tap or a look that finds nothing gives up in 5 s,
-        # not Playwright's 30, so a wrong selector costs seconds, not half a minute per line (K007).
-        ctx.set_default_timeout(int(os.environ.get("BOX_WAIT_MS", "5000")))
+        # A tap or a look that finds nothing gives up in 10 s, not Playwright's 30: a wrong selector costs
+        # a third, with room for a just-shipped app's first answer on a small box (K007). Loads and
+        # pictures keep 30 s.
+        ctx.set_default_timeout(int(os.environ.get("BOX_WAIT_MS", "10000")))
         ctx.set_default_navigation_timeout(30000)
         page = ctx.new_page(); page._box_size = size
         who = "%s%s" % (size, " (operator at %s)" % owner if owner else "")
@@ -225,7 +226,7 @@ class Box:
         """A picture of the page as it is now, numbered in the order taken. Open it and look."""
         self._n += 1
         path = "%s%02d-%s.png" % (OUT, self._n, "".join(c if c.isalnum() or c in "-_" else "-" for c in name))
-        page.screenshot(path=path, full_page=full)
+        page.screenshot(path=path, full_page=full, timeout=30000)
         self.pictures.append(os.path.basename(path))
         if getattr(page, "_box_size", "") == "phone" and not self.fits(page):
             self.look.append("phone: %s scrolls sideways (picture %s)" % (page.url, os.path.basename(path)))
@@ -250,7 +251,7 @@ status=0
 D run --rm --network host --env-file "$t/env" -e PYTHONPATH=/box -e PYTHONDONTWRITEBYTECODE=1 \
   ${OPSBOX_TRY_NGINX_PORT:+-e BOX_NGINX_PORT="$OPSBOX_TRY_NGINX_PORT"} \
   -v "$t/box.py:/box/box.py:ro" -v "$(dirname "$script"):/script:ro" -v "$out:/out" -w /script \
-  -e BOX_SCRIPT="/script/$(basename "$script")" -e BOX_TIMEOUT="${OPSBOX_TRY_TIMEOUT:-600}" \
+  -e BOX_SCRIPT="/script/$(basename "$script")" -e BOX_TIMEOUT="${OPSBOX_TRY_TIMEOUT:-600}" -e BOX_WAIT_MS="${BOX_WAIT_MS:-10000}" \
   "$img" sh -c 'timeout "$BOX_TIMEOUT" python "$BOX_SCRIPT"; s=$?; chown -R "$BOX_OWNER" /out; exit $s' || status=$?
 echo "opsbox-try: pictures and files are in $out"
 [ "$status" != 124 ] || echo "opsbox-try: the trial was stopped after ${OPSBOX_TRY_TIMEOUT:-600} seconds" >&2
