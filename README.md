@@ -6,8 +6,8 @@ this:
 - **A console in your browser** (and on your phone) where you ask an agent for anything on that box:
   "start a notes app and put it live", "the contact form stopped sending mail, find out why". It runs
   Claude Code with root on the box, keeps working when you close the page, and tells you when it is done.
-- **An app from one sentence.** "Make me a habit tracker I can use on my phone, just for me." Twelve
-  minutes later it is live at `https://habits.<your domain>`: private to you, with its own tests, and
+- **An app from one sentence.** "Make me a habit tracker I can use on my phone, just for me." Then it
+  is live at `https://habits.<your domain>`: private to you, with its own tests, and
   used in a phone-sized browser by the agent before it says so. "My partner wants to use it too" is
   the next sentence, and what you had entered is still there after it
   ([what one sentence makes](#what-one-sentence-makes)).

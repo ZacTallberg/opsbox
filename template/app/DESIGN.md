@@ -97,24 +97,24 @@ not one run at a time. The script does it all in one run: the first screen empty
 3. **Identity:** could you tell what this app is with the words blurred?
 4. **Craft:** alignment, spacing, nothing cramped or overlapping at 390 px, dark mode as good as light.
 5. **Life:** does tapping feel answered, and is there one moment of delight?
-Fix everything under 8 in one go, ship once, run the same script once more. Two rounds, not six:
-if something is still under 8 after the second, say it in the answer instead of a third round.
+Fix everything under 8 in one go, ship once, run the same script once more. Go again until every
+line is 8 or more: the answer waits for the app to be right, never the other way round. Each
+round fixes everything it found, so rounds are few because each is thorough, not because they stop.
 Finish with `demo --clear`, unless they asked for examples.
 
-## 7. Fast
-Time is part of the job: the person is waiting.
+## 7. Fast, by wasting nothing
+The person is waiting, so waste none of their time, and never buy speed with quality: everything
+above is done in full every time. Speed comes only from the waste below.
 - **Choose, don't ask.** Signature screen in a sentence, then models, views, pages and the `demo`
   command in one pass. Read only what you need: this file, `CLAUDE.md`, `app/static/app/app.css`.
 - **Deploy once to go live.** `opsbox-app-deploy` sets the sign-in from the console, `NOINDEX` and
   room for phone photos before the app first runs. Settings changed afterwards each restart the
   app (half a minute each), so decide them before it, and put `cron` in `app.json` before it too.
 - **Test once** in the image before the first ship, and again only when the logic changed.
-- **Live within six minutes, answered within twelve.** One trial, one round of fixes, one more
-  trial, the answer. A look that needs a third round is said in the answer, not done in silence.
 - **Write the trial with the app,** in the same pass, before the first ship: then the first ship
   is followed by the first trial at once.
 - **The trial's own mistakes are not rounds.** Four apps (2026-12-19) were live at seven or eight
   minutes and answered at thirteen to sixteen; most of the second half was re-running the whole
   trial after fixing one of its own selectors. A wait in a trial gives up in 10 s. When a line of
-  the trial is wrong, fix every line like it, and run only the part that failed. Ship again only for
-  what the person will see; `ship` says so from a new app's third ship.
+  the trial is wrong, fix every line like it, and run only the part that failed. Gather every fix
+  a round found into one ship rather than shipping each; `ship` says so from a new app's third ship.

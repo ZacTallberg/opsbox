@@ -158,12 +158,12 @@ echo "live: ${url} serves $( [ $stamp = 1 ] && echo "build-$sha" || echo "$sha (
 if [ -z "${SHIP_FETCH:-}" ] && [ $stamp = 1 ] && [ -d /var/lib/opsbox/blessed ]; then
   printf '%s %s\n' "$sha" "$url" | sudo tee "/var/lib/opsbox/blessed/$app" >/dev/null || true
 fi
-# A new app's person is waiting for the answer: from its third ship within the hour, say so (K007).
+# A new app's person is waiting: from its third ship within the hour, say how to waste none of it, never how to do less (K007).
 born=$(awk -F'\t' -v a="$app" '$2 == a { print $1; exit }' "$LEDGER" 2>/dev/null || true)
 ships=$({ awk -F'\t' -v a="$app" '$2 == a && $4 == "live" && $7 !~ /already live/' "$LEDGER" 2>/dev/null || true; } | wc -l)
 age=$(( $(date +%s) - $(date -d "${born:-1970-01-01}" +%s 2>/dev/null || echo 0) ))
 if [ "$ships" -ge 3 ] && [ "$age" -lt 3600 ]; then
-  echo "note: $app is new (first shipped $((age / 60)) min ago) and this is its ship $ships. Its person is waiting: unless something they will use is broken, answer now and say in the answer what is left (DESIGN.md 7)."
+  echo "note: $app is new (first shipped $((age / 60)) min ago) and this is its ship $ships. Its person is waiting: gather every fix this round found into the next ship. Where the trial itself was wrong, run again only its failed part; after a fix to the app, the whole look again. Never answer before every line scores 8 (DESIGN.md 6 and 7)."
 fi
 
 # Keep the newest few images of this app; the one that was live stays as the way back.

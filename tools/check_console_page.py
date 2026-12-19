@@ -9,6 +9,7 @@ delete it, a tap still opens it, and Undo brings it back.
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -1164,8 +1165,11 @@ with sync_playwright() as pw:
               page.query_selector(".tourspot") is None and len(page.input_value("#msg")) > 20 and len(posted("/submit")) == sent,
               (page.input_value("#msg"), len(posted("/submit")) - sent))
     else:
+        # A site studio names its own greeting (SITE.hello); without one the page says the operator's.
+        own = re.search(r"\bhello:\s*\[\s*'([^']+)'", page.content())
         check("a console with no tour shows its own greeting and no steps", page.query_selector(".intro") is None
-              and "What do you need?" in page.inner_text(".chatempty"), page.inner_text(".chatempty")[:120])
+              and (own.group(1) if own else "What do you need?") in page.inner_text(".chatempty"),
+              page.inner_text(".chatempty")[:120])
     page.fill("#msg", "half a thought in a new chat")
     page.click("#menu")
     page.wait_for_selector('.conv[data-id="%s"]' % A)

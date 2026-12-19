@@ -22,6 +22,20 @@ def username_for(name):
     return re.sub(r"[^a-z0-9]", "", str(name or "").lower())[:16]
 
 
+def is_operators_name(name):
+    """Whether a typed name is the operator's: their account name or their first name, read the way a
+    member's is ("Zac ", "ZAC" and "zac" alike). A box set up under an account like "family" still
+    takes its owner's own name."""
+    from django.conf import settings
+    key = username_for(name)
+    if not key:
+        return False
+    if key == username_for(settings.OPERATOR_USERNAME):
+        return True
+    first = get_user_model().objects.filter(username=settings.OPERATOR_USERNAME).values_list("first_name", flat=True).first()
+    return bool(first) and key == username_for(first)
+
+
 def is_member(user):
     return bool(user.is_authenticated and user.is_active and not user.is_superuser
                 and user.groups.filter(name=GROUP).exists())
@@ -51,6 +65,8 @@ def add(name):
     # name that reads as one already there, the operator's included, would share their chats.
     if any(username_for(u) == key for u in User.objects.values_list("username", flat=True)):
         raise ValueError("%s is taken, or reads the same as an account that has it" % key)
+    if is_operators_name(name):
+        raise ValueError("%s is the operator's own name" % key)
     user = User(username=key, first_name=str(name).strip()[:150])
     user.set_unusable_password()
     user.save()

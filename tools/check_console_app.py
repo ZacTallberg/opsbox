@@ -401,6 +401,30 @@ def sign_in(code=None, password="a long test password", ip=None, cl=None):
     return resp, cl.get("/studio/console/").status_code == 200
 resp, inside = sign_in()
 check("with no second step set up, the password signs in", resp.status_code == 200 and inside)
+# A phone capitalises the first letter of a name: "Zac " is the account "zac", as a member's is.
+caches["throttle"].clear()
+typed = Client().post("/studio/login", json.dumps({"username": " %s " % settings.OPERATOR_USERNAME.capitalize(), "password": "a long test password"}),
+                      content_type="application/json")
+check("the operator's name signs in however a phone capitalised or spaced it", typed.status_code == 200, (typed.status_code, typed.content[:120]))
+# A box set up under an account like "family" still takes its owner's first name, and no member may have it.
+from studio import members as _m
+U.objects.filter(pk=u.pk).update(first_name="Grandpa Joe"); caches["throttle"].clear()
+by_first = Client().post("/studio/login", json.dumps({"username": "grandpa joe", "password": "a long test password"}), content_type="application/json")
+try:
+    _m.add("Grandpa Joe"); taken = "added"
+except ValueError as e:
+    taken = str(e)
+U.objects.filter(pk=u.pk).update(first_name=""); caches["throttle"].clear()
+check("the operator signs in with their first name too, and no member can be given it",
+      by_first.status_code == 200 and "operator" in taken, (by_first.status_code, by_first.content[:120], taken))
+nana = _m.add("Nana"); nana.set_password("nana's own password"); nana.save()
+U.objects.filter(pk=u.pk).update(first_name="Nana"); caches["throttle"].clear()
+as_nana = Client()
+nana_r = as_nana.post("/studio/login", json.dumps({"username": "Nana", "password": "nana's own password"}), content_type="application/json")
+signed_in_as = as_nana.session.get("_auth_user_id"); nana_pk = str(nana.pk)
+U.objects.filter(pk=u.pk).update(first_name=""); nana.delete(); caches["throttle"].clear()
+check("a member who had a name before the operator took it as a first name still signs in as themselves",
+      nana_r.status_code == 200 and signed_in_as == nana_pk, (nana_r.status_code, nana_r.content[:120], signed_in_as))
 home = anon.get("/")
 csp = home.get("Content-Security-Policy", "")
 nonce = re.search(r"script-src 'nonce-([^']+)'", csp)

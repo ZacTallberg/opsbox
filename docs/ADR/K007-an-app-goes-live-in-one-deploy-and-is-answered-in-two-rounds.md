@@ -73,3 +73,19 @@ half thinking, at effort high. So:
 Not done: lowering the effort for app-making chats, which would cut the thinking half. It is a
 change to every chat's quality and wants a measured run first.
 No time is promised to people any more: the family landing page says no minutes.
+
+## Amended 2026-12-19: quality is never the price of speed
+Zac, the same day: "to be clear we don't want to sacrifice quality for faster deployment of apps,
+EVER". Three rules above traded quality for minutes, and are withdrawn:
+- "Two rounds ... what a third round would fix is said in the answer" (and its cost, "a detail a
+  third would have caught; it is said, not hidden"). `DESIGN.md` 6 now goes again until every line
+  scores 8 or more.
+- "Live within six minutes, answered within twelve" (`DESIGN.md` 7): no budget is given.
+- `ship`'s note from a new app's third ship said "answer now and say in the answer what is left".
+  It now says to gather a round's fixes into one ship, to run only the failed part where the trial
+  itself was wrong, and the whole look again after a fix to the app: it names waste, and never asks
+  for an answer before the app is right.
+What stands is what costs no quality: one deploy to go live, entries from `demo`, the trial written
+with the app, a trial's own mistakes fixed all at once and only the failed part run again, a 10 s
+wait for a tap. Lowering the effort stays turned down, now for good: it would cut thinking from
+every app.

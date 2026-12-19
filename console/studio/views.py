@@ -278,8 +278,11 @@ def site_login(request):
     if not isinstance(data, dict):
         data = {}
     name, password = str(data.get("username", ""))[:150], str(data.get("password", ""))[:256]
-    # The operator's own name is never read as a member's, however a member's name was written.
+    # The operator's own name (their account's or their first name, however a phone capitalised it)
+    # signs the operator in, unless a member was given that name before it was the operator's.
     member = None if name == settings.OPERATOR_USERNAME else members.find(name)
+    if member is None and members.is_operators_name(name):
+        name = settings.OPERATOR_USERNAME
     if member is not None and members.claimable(member):
         # A member's first sign-in (ADR 0049): their name, then a password they choose, twice in the
         # form. Set only if the account still has none, so two first sign-ins cannot both win.
