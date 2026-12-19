@@ -175,6 +175,33 @@
   .u-use:disabled { opacity:.55; }
   .u-note { margin:12px 0 0; font-size:.8rem; line-height:1.4; color:var(--ink2); }
   .u-note:empty { display:none; }
+  /* Helpers (ADR 0052): a word in the header, warm while any chat has one at work, and its sheet. */
+  .helpbtn { flex:0 0 auto; display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 12px; border-radius:99px;
+    border:1px solid var(--line2); background:transparent; color:var(--ink2); font:inherit; font-size:.8rem; font-weight:600;
+    white-space:nowrap; cursor:pointer; transition:background .2s, color .2s, border-color .2s; }
+  .helpbtn i { width:7px; height:7px; border-radius:50%; background:var(--line2); }
+  .helpbtn:hover { background:var(--chip); }
+  .helpbtn.on { background:var(--work-soft); color:var(--work); border-color:color-mix(in srgb,var(--work) 45%,transparent); }
+  .helpbtn.on i { background:var(--work); animation:dim 1.4s ease-in-out infinite; }
+  html.embed .helpbtn { height:30px; padding:0 10px; }
+  @media (max-width:440px) { header { gap:7px; } .helpbtn { padding:0 10px; } .helpbtn i { display:none; } }
+  #helpSheet { justify-content:center; } #helpSheet .sheet-in { max-width:520px; max-height:calc(100dvh - 12px); overflow-y:auto; overscroll-behavior:contain; padding:10px 20px calc(26px + var(--safe-b)); }
+  #helpSheet .sheet-in::before { content:""; display:block; width:38px; height:4px; margin:0 auto 14px; border-radius:4px; background:var(--line2); }
+  @media (min-width:760px) { #helpSheet { align-items:center; } #helpSheet .sheet-in { border-radius:20px; border:1px solid var(--line); padding-bottom:20px; animation:sspop .22s cubic-bezier(.2,.8,.2,1); } #helpSheet .sheet-in::before { display:none; } }
+  .hp-list { display:flex; flex-direction:column; margin:6px -10px 0; }
+  .hp-row { display:flex; gap:12px; align-items:flex-start; width:100%; text-align:left; padding:11px 10px; border:0; border-radius:14px;
+    background:transparent; color:var(--ink); font:inherit; cursor:pointer; animation:rise .25s ease-out both; }
+  .hp-row:hover, .hp-row:active { background:var(--chip); }
+  .hp-dot { flex:0 0 auto; width:9px; height:9px; margin-top:6px; border-radius:50%; background:var(--line2); color:var(--work); }
+  .hp-row.working .hp-dot { background:var(--work); animation:ring 1.6s infinite; }
+  .hp-row.done .hp-dot { background:var(--good); }
+  .hp-row.stopped .hp-dot { background:transparent; border:1.5px solid var(--muted); box-sizing:border-box; }
+  .hp-txt { min-width:0; flex:1 1 auto; display:flex; flex-direction:column; gap:3px; }
+  .hp-txt b { font-weight:600; font-size:.96rem; line-height:1.3; }
+  .hp-sub { font-size:.83rem; color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hp-row.working .hp-sub { color:var(--work); }
+  .hp-chat { font-size:.74rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hp-none { padding:18px 0 6px; color:var(--muted); font-size:.9rem; line-height:1.45; }
   #usageSheet { justify-content:center; } #usageSheet .sheet-in { max-width:440px; max-height:calc(100dvh - 12px); overflow-y:auto; overscroll-behavior:contain; }
   @media (min-width:760px) { #usageSheet { align-items:center; } #usageSheet .sheet-in { border-radius:20px; border:1px solid var(--line); padding-bottom:20px; animation:sspop .22s cubic-bezier(.2,.8,.2,1); } }
 
@@ -831,6 +858,7 @@
     <span class="st"><span class="dot" id="dot"></span><span id="statetext">connecting…</span></span>
   </div>
   <span class="spacer"></span>
+  <button type="button" class="helpbtn" id="helpbtn" aria-haspopup="dialog"><i></i><span id="helpn">Helpers</span></button>
   <button class="usagebtn" id="usagebtn" hidden aria-haspopup="dialog" aria-label="Usage left">
     <svg class="urings" viewBox="0 0 28 28" aria-hidden="true">
       <circle class="ut" id="utWeek" cx="14" cy="14" r="11.8"/><circle class="ua" id="uaWeek" cx="14" cy="14" r="11.8" pathLength="100"/>
@@ -980,6 +1008,10 @@
   <div class="u-note" id="usageNote" role="status"></div>
 </div></div>
 
+<div class="sheet" id="helpSheet"><div class="sheet-in" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="u-head"><h3 id="helpTitle">Helpers</h3><button type="button" class="u-x" id="helpClose">Close</button></div>
+  <div id="helpBody"></div>
+</div></div>
 <div class="stepsheet" id="stepSheet"><div class="ss-in" id="ssIn" role="dialog" aria-modal="true" aria-labelledby="ssTitle" tabindex="-1">
   <div class="ss-top" id="ssTop"><div class="ss-grab"></div>
   <div class="ss-head">
@@ -1942,7 +1974,7 @@
   // The sheet shows a step of the chat, a step of a helper the chat started (`agent`, with the
   // helper's own steps as the list to walk), or what a whole turn changed (`mode` "turn").
   var KIND_NAME = { cmd: 'Command', edit: 'Change', read: 'Read', find: 'Search', web: 'Web', agent: 'Helper', dot: 'Step', turn: 'What changed' };
-  var ss = { id: '', conv: '', agent: '', list: null, up: [], mode: 'step', d: null, got: {}, kept: [], texts: [], wide: {}, pushed: false, back: null, asking: '', askedAt: 0 };
+  var ss = { id: '', conv: '', ext: false, agent: '', list: null, up: [], mode: 'step', d: null, got: {}, kept: [], texts: [], wide: {}, pushed: false, back: null, asking: '', askedAt: 0 };
   var SS_WAIT = '<div class="ss-part"><div class="ss-skel s1"></div><div class="ss-skel s2"></div></div>'
     + '<div class="ss-part"><div class="ss-skel s3"></div><div class="ss-skel s4"></div></div>';
   function stepBlocks() {
@@ -2179,7 +2211,7 @@
     body.scrollTop = top;
   }
   function loadStep(id) {
-    var turn = ss.mode === 'turn', agent = ss.agent, key = (turn ? 'turn/' : agent + '/') + id;
+    var turn = ss.mode === 'turn', agent = ss.agent, key = (ss.ext ? ss.conv + '|' : '') + (turn ? 'turn/' : agent + '/') + id;
     if (ss.asking === key && Date.now() - ss.askedAt < 12000) return;
     ss.asking = key; ss.askedAt = Date.now();
     api((turn ? '/turn' : '/step') + '?conv=' + encodeURIComponent(ss.conv) + '&id=' + encodeURIComponent(turn ? id.slice(5) : id) + (agent ? '&agent=' + encodeURIComponent(agent) : '')).then(function (d) {
@@ -2214,32 +2246,36 @@
     o = o || {};
     var fresh = !$('stepSheet').classList.contains('open');
     // Whether the step is there is settled before anything of the sheet's is changed.
-    var list = o.agent !== undefined ? (o.agent ? o.list : null) : fresh ? null : ss.list, known = o.turn || (list || stepBlocks()).some(function (b) { return b.id === id; });
+    var list = o.agent !== undefined ? (o.agent ? o.list : null) : fresh ? null : ss.list, known = o.turn || o.ext || (list || stepBlocks()).some(function (b) { return b.id === id; });
     if (!known) { if (!fresh) toast('That step is no longer on this page'); return; }
-    if (fresh) { ss.up = []; ss.agent = ''; ss.list = null; }
+    if (fresh) { ss.up = []; ss.agent = ''; ss.list = null; ss.ext = false; }
+    // A step of another chat (`o.ext`, from the Helpers sheet) is read from that chat, and so are
+    // the helper's steps it leads to.
+    if (o.ext) { ss.ext = true; ss.conv = o.conv; }
     if (o.from) ss.up.push(o.from);
     if (o.agent !== undefined) { ss.agent = o.agent || ''; ss.list = o.agent ? o.list || null : null; }
     ss.mode = o.turn ? 'turn' : 'step';
     ss.id = o.turn ? 'turn:' + id : id;
     var at = o.turn ? null : stepAt(id);
     showSheet();
-    ss.conv = chatId; ss.wide = {}; ss.d = ss.got[(o.turn ? 'turn/' : ss.agent + '/') + ss.id] || null;
-    stepHead(at ? at.b : {}, ss.d);
+    if (!ss.ext) ss.conv = chatId;
+    ss.wide = {}; ss.d = ss.got[(ss.ext ? ss.conv + '|' : '') + (o.turn ? 'turn/' : ss.agent + '/') + ss.id] || null;
+    stepHead(at ? at.b : o.head || {}, ss.d);
     $('ssBody').scrollTop = 0;
     if (ss.d) paintStep(ss.d); else $('ssBody').innerHTML = SS_WAIT;
     if (!ss.d || ss.d.state === 'open' || ss.d.going || o.turn) loadStep(ss.id);
   }
   function here() { var at = ss.mode === 'turn' ? null : stepAt(ss.id);
-    return { id: ss.mode === 'turn' ? ss.id.slice(5) : ss.id, turn: ss.mode === 'turn', agent: ss.agent, list: ss.list, label: ss.mode === 'turn' ? 'What this turn changed' : (ss.d && ss.d.label) || (at && at.b.label) || 'The step before' }; }
+    return { id: ss.mode === 'turn' ? ss.id.slice(5) : ss.id, turn: ss.mode === 'turn', agent: ss.agent, list: ss.list, ext: ss.ext && !ss.agent, conv: ss.conv, label: ss.mode === 'turn' ? 'What this turn changed' : (ss.d && ss.d.label) || (at && at.b.label) || 'The step before' }; }
   function slide(cls) { var b = $('ssBody'); b.classList.remove('slide-l', 'slide-r'); void b.offsetWidth; b.classList.add(cls); }
-  function stepUp() { var to = ss.up.pop(); if (!to) return; haptic(); openStep(to.id, { turn: to.turn, agent: to.agent, list: to.list }); slide('slide-r'); }
+  function stepUp() { var to = ss.up.pop(); if (!to) return; haptic(); openStep(to.id, { turn: to.turn, agent: to.agent, list: to.list, ext: to.ext, conv: to.conv }); slide('slide-r'); }
   function stepMove(by) { var at = ss.mode === 'turn' ? null : stepAt(ss.id), to = at && at.list[at.i + by]; if (to) { haptic(); openStep(to.id); slide(by > 0 ? 'slide-l' : 'slide-r'); } }
   // Closing also goes back over the history entry opening made, so the phone's Back closes the sheet
   // and not the console.
   function closeStep(fromBack) {
     var sheet = $('stepSheet');
     if (!sheet.classList.contains('open')) return;
-    sheet.classList.remove('open'); ss.id = ''; ss.d = null; ss.up = []; ss.agent = ''; ss.list = null; ss.mode = 'step'; $('ssBody').innerHTML = '';
+    sheet.classList.remove('open'); ss.id = ''; ss.d = null; ss.up = []; ss.agent = ''; ss.list = null; ss.mode = 'step'; ss.ext = false; $('ssBody').innerHTML = '';
     var pushed = ss.pushed; ss.pushed = false;
     if (pushed && !fromBack) { try { history.back(); } catch (e) {} }
     try { if (ss.back && document.contains(ss.back)) ss.back.focus({ preventScroll: true }); } catch (e) {}
@@ -3107,6 +3143,66 @@
   function esc(s) { return (s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
   function ago(ts) { var s = Date.now()/1000 - ts; if (s<60) return 'just now'; if (s<3600) return Math.round(s/60)+'m ago';
     if (s<86400) return Math.round(s/3600)+'h ago'; return Math.round(s/86400)+'d ago'; }
+  // Helpers (ADR 0052): what every chat's helpers are doing, from the header of any chat at any time.
+  // The word there is warm and counts them while any is at work; the sheet lists those at work and
+  // those that ended today, and a tap opens one's own steps, live, in the step sheet.
+  var hp = { list: [], working: 0, open: false, asking: false, at: 0 };
+  function paintHelpBtn() {
+    var b = $('helpbtn'), n = hp.working;
+    b.classList.toggle('on', n > 0);
+    $('helpn').textContent = n ? plural(n, 'helper') : 'Helpers';
+    b.setAttribute('aria-label', n ? plural(n, 'helper') + ' at work: show what they are doing' : 'Helpers: none at work now');
+  }
+  function helpRow(h, i) {
+    var now = Date.now() / 1000;
+    var sub = h.state === 'working' ? (h.steps ? 'Step ' + h.steps + (h.doing ? ': ' + h.doing : '') : 'Starting')
+      : h.state === 'done' ? 'Finished ' + ago(h.updated) + ', after ' + fmtDur(h.updated - h.started)
+      : 'Stopped before it finished, ' + ago(h.updated);
+    return '<button type="button" class="hp-row ' + esc2(h.state) + '" style="animation-delay:' + Math.min(i, 8) * 30 + 'ms" data-hconv="' + esc2(h.conv) + '" data-hstep="' + esc2(h.step) + '" data-hlabel="' + esc2(h.label) + '">'
+      + '<span class="hp-dot"></span><span class="hp-txt"><b>' + esc2(h.label) + '</b><span class="hp-sub">' + esc2(sub) + '</span>'
+      + '<span class="hp-chat">' + (h.conv === chatId ? 'This chat' : esc2(h.chat)) + (h.state === 'working' ? ' · for ' + esc2(fmtDur(now - h.started)) : '') + '</span></span></button>';
+  }
+  function paintHelp() {
+    if (!hp.open) return;
+    var on = hp.list.filter(function (h) { return h.state === 'working'; }), off = hp.list.filter(function (h) { return h.state !== 'working'; }), h = '';
+    h += '<div class="u-eye"><b>' + (on.length ? plural(on.length, 'helper') + ' at work' : 'None at work now') + '</b><span>every chat</span></div>';
+    h += on.length ? '<div class="hp-list">' + on.map(helpRow).join('') + '</div>'
+      : '<div class="hp-none">' + (hp.at ? 'When a chat sends a helper off on a piece of the work, it shows here with each step it takes.' : 'Looking…') + '</div>';
+    if (off.length) h += '<div class="u-eye"><b>Earlier today</b><span>' + plural(off.length, 'helper') + '</span></div><div class="hp-list">' + off.map(function (x, i) { return helpRow(x, i + on.length); }).join('') + '</div>';
+    var body = $('helpBody'), top = body.parentNode.scrollTop;
+    if (body.innerHTML !== h) { body.innerHTML = h; body.parentNode.scrollTop = top; }
+  }
+  function loadHelp() {
+    if (hp.asking) return;
+    hp.asking = true;
+    api('/helpers').then(function (d) {
+      hp.asking = false;
+      if (!d || !d.ok) return;
+      hp.list = d.helpers || []; hp.working = d.working || 0; hp.at = Date.now();
+      paintHelpBtn(); paintHelp();
+    }).catch(function () { hp.asking = false; });
+  }
+  function closeHelp() { hp.open = false; $('helpSheet').classList.remove('open'); }
+  $('helpbtn').onclick = function () {
+    haptic(); hp.open = true; $('helpBody').innerHTML = ''; paintHelp(); $('helpSheet').classList.add('open'); loadHelp();
+  };
+  $('helpClose').onclick = closeHelp;
+  $('helpSheet').onclick = function (e) {
+    if (e.target === this) { closeHelp(); return; }
+    var r = e.target.closest ? e.target.closest('[data-hstep]') : null;
+    if (!r) return;
+    haptic();
+    openStep(r.getAttribute('data-hstep'), { ext: true, conv: r.getAttribute('data-hconv'), head: { label: 'Helper: ' + r.getAttribute('data-hlabel'), tool: 'agent' } });
+  };
+  // Escape closes the step sheet above it first (its own handler), then this sheet, and nothing behind.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !hp.open || $('stepSheet').classList.contains('open')) return;
+    e.stopImmediatePropagation(); e.preventDefault(); closeHelp();
+  }, true);
+  // Asked every few seconds while the sheet is open, and every ten otherwise, for the word in the header.
+  setInterval(function () { if (!document.hidden && Date.now() - hp.at > (hp.open ? 2500 : 10000)) loadHelp(); }, 2500);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) loadHelp(); });
+  loadHelp();
   function refreshDrawer() { refreshChats(); if (has('versions')) renderVersions(); }
   var lastConvHtml = '';
   // Turn this page to a chat. It shows at once from the view kept on this device, or failing

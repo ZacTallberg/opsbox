@@ -567,6 +567,20 @@ with open(c.USAGE_FILE, "w") as f:
 back = c.recover_step(T0 + 90000)
 check("while that week lasts Fable is not asked for and the stand-in stays; when it starts again Fable is taken back",
       kept == (None, True, ["next claude-fable-5-2"]) and back and "is back" in back[0] and not os.path.exists(c.OVERRIDE), (kept, back))
+# Fable is back, and one chat is still on the stand-in with a command of its own running: it is never
+# free, so it is never started again. It is moved back where it stands, and its window says so.
+marks.clear(); marks[("@1", "@model")] = "claude-opus-5-5"; typed.clear()
+screens["@1"] = WORKING
+SET = SET.replace("Set model to Opus", "Set model to Fable")
+c._live_activity = lambda wid: {"activity": "idle", "helpers": {"agents": 0, "shells": 2}}
+c._AHEAD.update(at=0.0, back=0.0, busy=False)
+c.ahead_step(T0 + 90100)
+for _ in range(100):
+    if not c._AHEAD["busy"]:
+        break
+    time.sleep(0.1)
+check("with Fable back, a chat left on the stand-in that is not free (a command of its own still running) is moved to Fable where it stands",
+      typed[:3] == ["/model claude-fable-5-2", "Enter", "Enter"] and marks == {("@1", "@model"): "claude-fable-5-2", ("@1", "@inplace"): "1"}, (typed, marks))
 c._pane, c._tmux = keep_pane, keep_tmux
 real = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(real)

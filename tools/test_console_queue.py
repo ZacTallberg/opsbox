@@ -415,6 +415,28 @@ ok = c.step("u-test", "dddd-4444", "h2", "../../../etc/passwd")["ok"] is False a
     and c._helper_path("dddd-4444", "ab12cd34").endswith("subagents/agent-ab12cd34.jsonl") and c._helper_path("../x", "ab12cd34") == "" and c._helper_of("dddd-4444", "g1") == ""
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a helper's record is reached only by a helper of that chat, by an admin who may read the chat: a made-up id, a path, or another admin's chat gives nothing")
+# Every helper of the chats an admin may read, whichever chat is open (ADR 0052): at work while its note
+# says so and its chat has an agent, stopped when the chat's agent is gone, done when the note says.
+keep_hp = (c._windows, c._live_elsewhere)
+c._live_elsewhere = lambda s: set()
+c._windows = lambda s: [{"conv": "dddd-4444", "wid": "w9"}]
+note(finished=False)
+hp_on = c.helpers("u-test")
+c._windows = lambda s: []
+hp_gone = c.helpers("u-test")
+note(finished=True)
+hp_done = c.helpers("u-test")
+c._owner = lambda sid: "u-someone-else"
+hp_hidden = c.helpers("u-test")
+c._owner = keep_owner
+c._windows, c._live_elsewhere = keep_hp
+def hp_rows(r):
+    return [(h["step"], h["label"], h["state"], h.get("steps"), h.get("doing")) for h in r["helpers"] if h["conv"] == "dddd-4444"]
+ok = hp_rows(hp_on) == [("g2", "check the other lists", "working", 2, "Edited gigs.py")] and hp_on["working"] == 1 \
+    and [x[2] for x in hp_rows(hp_gone)] == ["stopped"] and [x[2] for x in hp_rows(hp_done)] == ["done"] and hp_done["working"] == 0 \
+    and hp_hidden == {"ok": True, "working": 0, "helpers": []}
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the Helpers list names each helper with its chat and step: at work, stopped with its chat, or done; another admin's are not listed: {hp_rows(hp_on)} {hp_rows(hp_gone)} {hp_rows(hp_done)} {hp_hidden['helpers'][:1]}")
 tn = c.turn("u-test", "dddd-4444", "g3")
 names = [(f["file"], f["add"], f["del"], f["blind"], [(x["id"], x["agent"]) for x in f["parts"]], f["by"]) for f in tn["files"]]
 ok = tn["ok"] and tn["steps"] == 7 and (tn["add"], tn["del"], tn["took"], tn["unnamed"]) == (5, 3, 120, 5) and tn["asked"] == "the venue list hides one venue" and names == [

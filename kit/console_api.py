@@ -2111,8 +2111,9 @@ _HELPER_NOTES = {}
 
 
 def _helper_notes(conv):
-    """{step id: (helper id, finished)} for the helpers a chat started, from the notes Claude Code
-    keeps beside their records. A note is replaced when its helper finishes, however it ended."""
+    """{step id: (helper id, finished, what it was asked to do)} for the helpers a chat started, from
+    the notes Claude Code keeps beside their records. A note is replaced when its helper finishes,
+    however it ended."""
     d = os.path.join(_PROJ, conv, "subagents")
     try:
         seen = os.stat(d).st_mtime_ns
@@ -2131,7 +2132,8 @@ def _helper_notes(conv):
                 except (OSError, ValueError):
                     continue
                 if isinstance(note, dict) and isinstance(note.get("toolUseId"), str):
-                    found[note["toolUseId"]] = (name[len("agent-"):-len(".meta.json")], note.get("finished") is True)
+                    found[note["toolUseId"]] = (name[len("agent-"):-len(".meta.json")], note.get("finished") is True,
+                                                  _one_line(str(note.get("description") or ""), 120))
         while len(_HELPER_NOTES) >= 24:
             _HELPER_NOTES.pop(next(iter(_HELPER_NOTES)))
         hit = _HELPER_NOTES[d] = (seen, found, time.time())
@@ -2140,12 +2142,12 @@ def _helper_notes(conv):
 
 def _helper_of(conv, sid):
     """The id of the helper a step started, "" when it started none (or its record is gone)."""
-    return _helper_notes(conv).get(sid, ("", False))[0]
+    return _helper_notes(conv).get(sid, ("", False, ""))[0]
 
 
 def _helper_done(conv, agent):
     """Whether a helper has finished, by its note: True, False, or None when no note says."""
-    return next((done for who, done in _helper_notes(conv).values() if who == agent), None)
+    return next((done for who, done, _ in _helper_notes(conv).values() if who == agent), None)
 
 
 def _helper_path(conv, agent):
@@ -2174,6 +2176,73 @@ def _helper_work(conv, sid, given="", answered=True):
             rows = [dict(b) for m in out for b in m.get("blocks", ()) if b["kind"] == "tool"]
             said = next((" ".join(b["text"] for b in m["blocks"] if b["kind"] == "text") for m in reversed(out) if m.get("end")), "")
     return agent, rows, said, (not done) if done is not None else not answered
+
+
+# A helper is said to have stopped, not to be at work, when its chat has no agent running or its own
+# record has not moved for this long (a helper waiting on a long command writes nothing meanwhile).
+HELPER_QUIET = 1800
+HELPERS_SHOWN = 30
+
+
+def helpers(s):
+    """Every helper this admin's chats have at work, and those that ended in the last day, newest
+    first (ADR 0052): what the page's Helpers panel lists, whichever chat is open. Each is {conv,
+    chat, step (the chat's step that started it, which opens it), label, state: working | done |
+    stopped, started, updated}, and one at work also {steps, doing}: how many steps in, and its last."""
+    elsewhere = _live_elsewhere(s)
+    alive = {w["conv"] for w in _windows(s) if w["conv"]}
+    now = time.time()
+    try:
+        names = os.listdir(_PROJ)
+    except OSError:
+        names = []
+    found = []
+    for conv in names:
+        d = os.path.join(_PROJ, conv, "subagents")
+        try:
+            if now - os.stat(d).st_mtime > 86400 and conv not in alive:
+                continue
+        except OSError:
+            continue
+        if conv in elsewhere or not _chat_record(s, conv):
+            continue
+        for sid, (agent, done, said) in _helper_notes(conv).items():
+            path = os.path.join(d, "agent-" + agent + ".jsonl")
+            try:
+                updated = os.path.getmtime(path)
+            except OSError:
+                continue
+            if now - updated > 86400:
+                continue
+            state = "done" if done else "working" if conv in alive and now - updated < HELPER_QUIET else "stopped"
+            found.append((state != "working", -updated, conv, sid, agent, said, state, updated))
+    found.sort()
+    out, titles = [], {}
+    for _, _, conv, sid, agent, said, state, updated in found[:HELPERS_SHOWN]:
+        path = os.path.join(_PROJ, conv, "subagents", "agent-" + agent + ".jsonl")
+        try:
+            with open(path, "rb") as f:
+                started = _at(json.loads(f.readline() or b"{}"))
+        except (OSError, ValueError):
+            started = 0
+        if conv not in titles:
+            chat = os.path.join(_PROJ, conv + ".jsonl")
+            try:
+                mtime = os.path.getmtime(chat)
+            except OSError:
+                mtime = None
+            cached = _META.get(chat)
+            if mtime is not None and not (cached and cached[0] == mtime):
+                cached = _META[chat] = (mtime, _title_and_preview(chat))
+            titles[conv] = _title(conv) or (cached[1][0] if cached else "") or "A chat"
+        h = {"conv": conv, "chat": titles[conv][:60], "step": sid, "label": said or "A piece of the work",
+             "state": state, "started": started or int(updated), "updated": int(updated)}
+        if state == "working":
+            _, rows, _, _ = _helper_work(conv, sid)
+            h["steps"] = len(rows)
+            h["doing"] = _one_line(rows[-1].get("label", ""), 120) if rows else ""
+        out.append(h)
+    return {"ok": True, "working": sum(1 for h in out if h["state"] == "working"), "helpers": out}
 
 
 def _chat_record(s, conv):
@@ -4081,7 +4150,7 @@ def recover_step(now=None):
             la = _live_activity(w["wid"])
             if la.get("activity") == "idle" and not _agents(la) and not still_open and not _has_jobs(w["wid"]):
                 _restart_chat(w)
-    return (f"{_short(MODEL)} is back", "New chats use it again; a chat still at work moves when it finishes.", "")
+    return (f"{_short(MODEL)} is back", "New chats use it again; a chat at work, or with a command of its own still running, changes model where it stands.", "")
 
 
 # --- before the wall: moving while the model still answers (ADR 0044) -----------------------
@@ -4094,7 +4163,7 @@ def recover_step(now=None):
 # helpers already running, and its small model, stay on the model they started on.
 RESERVE = min(0.5, max(0.0, float(os.environ.get("CONSOLE_MODEL_RESERVE") or 0.05)))
 SPENT_FILE = os.path.join(LIVE_DIR, "model-spent.json")
-_AHEAD = {"at": 0.0, "busy": False, "failed": 0.0}
+_AHEAD = {"at": 0.0, "busy": False, "failed": 0.0, "back": 0.0}
 _MOVING_IN_PLACE = set()
 _SWITCH_ASK = re.compile(r"^\s*Switch model\?\s*$")
 _SWITCH_YES = re.compile(r"^\s*❯\s*1\.\s*Yes, switch to ")
@@ -4195,9 +4264,12 @@ def _moved_in_place(wid):
 
 
 def _in_place_all(model):
-    """Every chat still on the console's own model that is not free is moved to `model` where it
-    stands, one after another, away from the keeper's own look (each takes a few seconds). Once at
-    a time. A free one is login_step's, which starts it again on the model in force."""
+    """Every chat on the other of the console's two models that is not free is moved to `model`
+    where it stands, one after another, away from the keeper's own look (each takes a few seconds).
+    Once at a time. A free one is login_step's, which starts it again on the model in force. Both
+    ways: to the stand-in before the wall, and back from it (a chat with a command of its own
+    still running is never free, and three sat on Opus for hours after Fable came back on
+    2026-12-19 until they were moved by hand)."""
     if _AHEAD["busy"]:
         return
     _AHEAD["busy"] = True
@@ -4206,9 +4278,10 @@ def _in_place_all(model):
         try:
             for s in _admin_sessions():
                 for w in _windows(s):
-                    if not w["conv"] or _window_model(w["wid"]) != MODEL or _free(s, w):
+                    m = _window_model(w["wid"])
+                    if not w["conv"] or m == model or m not in (MODEL, FALLBACK) or _free(s, w):
                         continue  # a free chat is started again on the model in force by login_step
-                    with _guard("moving before the wall", s, w["conv"]):
+                    with _guard("moving before the wall" if model == FALLBACK else "moving back from the stand-in", s, w["conv"]):
                         _MOVING_IN_PLACE.add(w["wid"])
                         try:
                             if _in_place(w["wid"], model):
@@ -4231,6 +4304,9 @@ def ahead_step(now=None):
             _AHEAD["at"] = now
             _in_place_all(FALLBACK)  # a chat started, or left at a question, since the move
         return None
+    if FALLBACK and FALLBACK != MODEL and now - _AHEAD["back"] >= 60:
+        _AHEAD["back"] = now
+        _in_place_all(MODEL)  # one left on the stand-in that is not free to be started again
     w = _own_week()
     if not _near_end(w, now) or now - _AHEAD["failed"] < 600:
         return None
@@ -5383,6 +5459,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, step(s, conv, q.get("id", [""])[0], q.get("agent", [""])[0]))
             if path == "/turn":
                 return self._send(200, turn(s, conv, q.get("id", [""])[0]))
+            if path == "/helpers":
+                return self._send(200, helpers(s))
             if path == "/wait":
                 _saw(s, conv)
                 return self._send(200, wait(s, q.get("since", [""])[0], conv=conv))

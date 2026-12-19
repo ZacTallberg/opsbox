@@ -141,11 +141,18 @@ while true; do
   fi
   # A chat's whole context is read again at every step, so a long chat's steps cost by its length
   # (ADR 0035): on 2026-12-18 chats grew to 960k tokens before Claude Code compacted them, and the
-  # same day replayed with this window re-read half as much. CC_COMPACT_WINDOW set to nothing leaves
-  # it to Claude Code's own (the model's full window).
-  if [ -n "${CC_COMPACT_WINDOW-300000}" ]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CC_COMPACT_WINDOW-300000}"; fi
-  # CC_EFFORT set to nothing leaves the effort to Claude Code's own default.
-  effort=(--effort "${CC_EFFORT-high}")
+  # same day replayed with a 300k window re-read half as much. 200k since ADR 0054: 2026-12-19
+  # replayed re-read a further 26%. CC_COMPACT_WINDOW set to nothing leaves it to Claude Code's own
+  # (the model's full window).
+  if [ -n "${CC_COMPACT_WINDOW-200000}" ]; then export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CC_COMPACT_WINDOW-200000}"; fi
+  # CC_EFFORT set to nothing leaves the effort to Claude Code's own default. live/effort, when it
+  # holds one of the CLI's levels, is used in its place (ADR 0054: a trial of `medium` must not
+  # change the unit, which holds every live chat). Take the file away and the unit's is back.
+  e="${CC_EFFORT-high}"
+  case "$(head -c 12 "$LIVE/effort" 2>/dev/null | tr -dc 'a-z')" in
+    low|medium|high|xhigh|max) e="$(head -c 12 "$LIVE/effort" | tr -dc 'a-z')" ;;
+  esac
+  effort=(--effort "$e")
   [ -n "${effort[1]}" ] || effort=()
   "${menv[@]}" "$CLAUDE" --model "$model" "${effort[@]}" ${CC_CLAUDE_FLAGS:---permission-mode auto} "${noask[@]}" "${note[@]}" "$@"
   code=$?

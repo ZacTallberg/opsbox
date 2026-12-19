@@ -269,9 +269,13 @@ def handle(route):
             sid = q.get("id", [""])[0]
             state.setdefault("steps", []).append((q.get("conv", [""])[0], sid))
             block = next((b for m in MSGS.get(conv, []) for b in m.get("blocks", []) if b.get("id") == sid), None)
+            if not block and q.get("conv", [""])[0] == C and sid == "s6":
+                block = {"label": "Helper: check the other lists"}  # a helper of another chat, opened from the Helpers sheet
             if q.get("agent", [""])[0]:
                 sid, block = q["agent"][0] + "/" + sid, {"label": "Edited gigs.py"}
             out = dict(STEPS[sid], ok=True, id=sid, label=block["label"]) if block and sid in STEPS else {"ok": False, "error": "no such step"}
+        elif p == "/helpers":
+            out = state.get("helpers") or {"ok": True, "working": 0, "helpers": []}
         elif p == "/turn":
             state.setdefault("turns", []).append(q.get("id", [""])[0])
             out = TURN
@@ -1424,6 +1428,32 @@ with sync_playwright() as pw:
     check("a stroke across the sheet goes to the step before", phone.inner_text("#ssTitle") == "Helper: check the other lists", phone.inner_text("#ssTitle"))
     # What the whole turn changed, from under its answer: every file, each change under the step that made it.
     phone.tap("#ssClose")
+    # Helpers (ADR 0052): the header says when any chat has one at work, from whichever chat is open;
+    # its sheet lists them, and one of another chat opens its own steps from that chat.
+    idle_word = phone.inner_text("#helpbtn").strip()
+    state["helpers"] = {"ok": True, "working": 1, "helpers": [
+        {"conv": C, "chat": "Homelab failover", "step": "s6", "label": "check the other lists", "state": "working",
+         "started": int(time.time()) - 75, "updated": int(time.time()), "steps": 2, "doing": "Edited gigs.py"},
+        {"conv": A, "chat": "Open mic list", "step": "s1", "label": "count the venues", "state": "done",
+         "started": int(time.time()) - 600, "updated": int(time.time()) - 400}]}
+    phone.wait_for_function("document.getElementById('helpbtn').classList.contains('on')", timeout=14000)
+    busy_word = phone.inner_text("#helpbtn").strip()
+    phone.tap("#helpbtn")
+    phone.wait_for_selector("#helpSheet.open .hp-row.working", timeout=6000)
+    rows = phone.evaluate("Array.prototype.map.call(document.querySelectorAll('#helpSheet .hp-row'), function(r){return r.innerText.replace(/\\s+/g,' ');})")
+    before = len(state["steps"])
+    phone.tap("#helpSheet .hp-row.working")
+    phone.wait_for_function("document.querySelectorAll('#stepSheet.open #ssBody .steps.boxed .step').length === 2", timeout=6000)
+    asked = (C, "s6") if (C, "s6") in state["steps"][before:] else state["steps"][before:]
+    phone.keyboard.press("Escape")
+    phone.wait_for_function("!document.getElementById('stepSheet').classList.contains('open')", timeout=4000)
+    under = phone.evaluate("document.getElementById('helpSheet').classList.contains('open')")
+    phone.keyboard.press("Escape")
+    phone.wait_for_function("!document.getElementById('helpSheet').classList.contains('open')", timeout=4000)
+    state["helpers"] = None
+    check("the header says when helpers are at work in any chat, and its sheet opens one of another chat's, its steps read from that chat, and closes back to the list",
+          idle_word == "Helpers" and busy_word == "1 helper" and len(rows) == 2 and "Step 2: Edited gigs.py" in rows[0] and "Homelab failover" in rows[0]
+          and "Finished" in rows[1] and asked == (C, "s6") and under, (idle_word, busy_word, rows, asked, under))
     phone.tap("#chat .docfoot .chg")
     phone.wait_for_selector("#stepSheet.open .ss-by", timeout=6000)
     whole = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), t=function(s){return Array.prototype.map.call(b.querySelectorAll(s),function(e){return e.textContent.replace(/\\s+/g,' ').trim();});};
