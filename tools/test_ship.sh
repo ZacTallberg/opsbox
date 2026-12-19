@@ -15,7 +15,10 @@ cat > "$T/bin/dokku" <<E
 #!/usr/bin/env bash
 case "\$1" in
   domains:report) echo "demo.dokku-box demo.example.test" ;;
-  git:from-image) [ -e "$T/refuse" ] && exit 1; echo "\$3" > "$T/live"; echo "deploy \$3" >> "$T/events" ;;
+  git:from-image) [ -e "$T/refuse" ] && exit 1
+    if [ -e "$T/as-dokku" ] && [ "\$(cat "$T/live" 2>/dev/null)" = "\$3" ]; then echo " !     No changes detected, skipping git commit"; exit 1; fi
+    echo "\$3" > "$T/live"; echo "deploy \$3" >> "$T/events" ;;
+  ps:rebuild) [ -e "$T/refuse" ] && exit 1; echo "rebuild \$2" >> "$T/events" ;;
 esac
 E
 cat > "$T/bin/docker" <<E
@@ -23,7 +26,9 @@ cat > "$T/bin/docker" <<E
 name() { echo "$T/images/\${1//[:\\/]/_}"; }
 case "\$1" in
   build) cat "\$5/app/build_sha.txt" > "\$(name "\$4")"; echo "build \$4" >> "$T/events"; echo "\${4#*:}" >> "$T/order"; sleep "\${BUILD_SLEEP:-0}" ;;
-  tag) [ -e "$T/live" ] && cp "\$(name "\$(cat "$T/live")")" "\$(name "\$3")" ;;
+  tag) [ -e "$T/as-dokku" ] && echo "tag \$2 \$3" >> "$T/events"
+       [ -e "$T/live" ] || exit 1; src="\$(name "\$2")"; [ -e "\$src" ] || src="\$(name "\$(cat "$T/live")")"
+       [ "\$src" = "\$(name "\$3")" ] || cp "\$src" "\$(name "\$3")" ;;
   images) { tac "$T/order" 2>/dev/null; ls "$T/images" | sed -n "s/^\$2_//p" | grep before-; } | while read -r t; do [ -e "$T/images/\$2_\$t" ] && echo "\$t"; done ;;
   rmi) rm -f "\$(name "\$2")" ;;
 esac
@@ -79,6 +84,19 @@ git push -q origin main
 for i in 4 5 6 7 8; do echo $i > app/page.txt; git commit -q -am $i; git push -q origin main; ship demo "$T/work/demo" >/dev/null 2>&1; done
 n=$(ls "$T/images" | grep -cE '^demo_[0-9a-f]{7}$')
 check "old images are cleared away, the newest few kept" '[ "$n" -le 5 ] && [ -e "$T/images/demo_$(git rev-parse --short=7 HEAD)" ]' "$n: $(ls "$T/images" | tr '\n' ' ')"
+
+# The same commit shipped again as a new build: real dokku says "No changes detected" and exits 1.
+# That was read as a refusal.
+s8=$(git rev-parse --short=7 HEAD)
+: > "$T/events"; touch "$T/as-dokku"
+out=$(ship demo "$T/work/demo" --no-stamp 2>&1); code=$?
+check "an image dokku already names is built again and put live by a rebuild, not called refused" \
+  '[ $code = 0 ] && [ "$(tr "\n" " " < "$T/events")" = "build demo:$s8 tag dokku/demo:latest demo:before-$s8 rebuild demo " ] && tail -1 "$T/ships.tsv" | grep -q "demo.$s8.live"' "$out / $(cat "$T/events") / $(tail -1 "$T/ships.tsv")"
+: > "$T/events"; touch "$T/broken"
+out=$(ship demo "$T/work/demo" 2>&1); code=$?
+check "a rebuild that never serves its build is undone: the image that was live goes back under the name, and is rebuilt" \
+  '[ $code = 1 ] && [ "$(tr "\n" " " < "$T/events" | sed "s/^.*rebuild demo tag/tag/")" = "tag demo:before-$s8 demo:$s8 rebuild demo " ] && tail -1 "$T/ships.tsv" | grep -q "failed.*; put back"' "$out / $(cat "$T/events") / $(tail -1 "$T/ships.tsv")"
+rm -f "$T/as-dokku" "$T/broken"
 
 # --- per-chat working copies ------------------------------------------------------------------
 export CHATWORK_ROOT="$T/work"

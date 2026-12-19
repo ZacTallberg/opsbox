@@ -113,11 +113,24 @@ fi
 
 # The way back: whatever image is running now, under a name of its own.
 before="$app:before-$sha"
-$DOCKER tag "dokku/$app:latest" "$before" 2>/dev/null || before=""
+# What is running, not what was built last: a build whose deploy never went live is `latest` too.
+running=$($DOCKER ps -q --filter "label=com.dokku.app-name=$app" 2>/dev/null | head -1 || true)
+now=$([ -n "$running" ] && $DOCKER inspect -f '{{.Image}}' "$running" 2>/dev/null || true)
+$DOCKER tag "${now:-dokku/$app:latest}" "$before" 2>/dev/null || before=""
 was=$( [ $stamp = 1 ] && live_stamp || true )
 echo "==> live is ${was:-unstamped}; shipping $sha"
-ok=1; why=""
-$DOKKU git:from-image "$app" "$image" >/dev/null 2>&1 || { ok=0; why="dokku refused the image"; }
+ok=1; why=""; renamed=0
+said=$($DOKKU git:from-image "$app" "$image" 2>&1) || {
+  # A commit shipped before and built anew (an app with no stamp, or a stamp file added since):
+  # dokku's source names this image already, so it answers "No changes detected" and exits 1. The
+  # name holds the new build now, and a rebuild puts it live. It used to be read as a refusal.
+  if grep -q 'No changes detected' <<<"$said"; then
+    renamed=1; $DOKKU ps:rebuild "$app" >/dev/null 2>&1 || { ok=0; why="dokku could not rebuild $app from $image"; }
+  else
+    said=$(grep -v '^[[:space:]]*$' <<<"$said" | tail -1 | tr -d '\t' | cut -c1-100 || true)
+    ok=0; why="dokku refused the image${said:+ ($said)}"
+  fi
+}
 if [ $ok = 1 ]; then
   ok=0; why="the live page never served build-$sha"
   for _ in $(seq 1 "${SHIP_TRIES:-25}"); do
@@ -131,10 +144,13 @@ if [ $ok = 1 ]; then
 fi
 if [ $ok = 0 ]; then
   echo "FAILED: $why" >&2
-  if [ -n "$before" ] && $DOKKU git:from-image "$app" "$before" >/dev/null 2>&1; then
+  # After a rebuild the name dokku deploys holds the build that failed: the image that was live
+  # goes back under that name and is rebuilt.
+  if [ -n "$before" ] && back=$( if [ $renamed = 1 ]; then $DOCKER tag "$before" "$image" && $DOKKU ps:rebuild "$app"; else $DOKKU git:from-image "$app" "$before"; fi 2>&1 ); then
     note failed "$why; put back ${was:-the previous image}"; echo "put back ${was:+build-$was }(the image that was live)" >&2
   else
-    note failed "$why; NOT put back"; echo "could not put the previous image back: $app needs a look now" >&2
+    back=$(grep -v '^[[:space:]]*$' <<<"${back:-}" | tail -1 | tr -d '\t' | cut -c1-100 || true)
+    note failed "$why; NOT put back${back:+ ($back)}"; echo "could not put the previous image back: $app needs a look now${back:+ ($back)}" >&2
   fi
   exit 1
 fi
