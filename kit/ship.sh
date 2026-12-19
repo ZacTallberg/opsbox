@@ -158,6 +158,13 @@ echo "live: ${url} serves $( [ $stamp = 1 ] && echo "build-$sha" || echo "$sha (
 if [ -z "${SHIP_FETCH:-}" ] && [ $stamp = 1 ] && [ -d /var/lib/opsbox/blessed ]; then
   printf '%s %s\n' "$sha" "$url" | sudo tee "/var/lib/opsbox/blessed/$app" >/dev/null || true
 fi
+# A new app's person is waiting for the answer: from its third ship within the hour, say so (K007).
+born=$(awk -F'\t' -v a="$app" '$2 == a { print $1; exit }' "$LEDGER" 2>/dev/null || true)
+ships=$(awk -F'\t' -v a="$app" '$2 == a && $4 == "live" && $7 !~ /already live/' "$LEDGER" 2>/dev/null | wc -l)
+age=$(( $(date +%s) - $(date -d "${born:-1970-01-01}" +%s 2>/dev/null || echo 0) ))
+if [ "$ships" -ge 3 ] && [ "$age" -lt 3600 ]; then
+  echo "note: $app is new (first shipped $((age / 60)) min ago) and this is its ship $ships. Its person is waiting: unless something they will use is broken, answer now and say in the answer what is left (DESIGN.md 7)."
+fi
 
 # Keep the newest few images of this app; the one that was live stays as the way back.
 $DOCKER images "$app" --format '{{.Tag}}' 2>/dev/null | grep -E '^[0-9a-f]{7,12}$' | tail -n +"$((keep + 1))" | while read -r tag; do

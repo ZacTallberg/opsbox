@@ -55,3 +55,20 @@ rotas, swaps, stars and a Sunday note; and five trial runs in a row, each fixing
 assertion of the trial script's own. So: three companion features at most in the first version,
 the next ones offered in a line each in the answer; and a trial that checks little, pictures
 much, and fixes every wrong assertion of a kind at once.
+
+## Measured again, 2026-12-19, and a third step
+Zac: "we don't need to put a number expectation for people on how long it will take, but we do
+need to strive for the fastest deployments possible on new apps". Four examples, each one
+sentence: photo frame 13 min, trip 15, recipe book 16, trivia 20. Each was live at 7 to 8 minutes;
+the rest was rounds after it, three or four ships each, mostly the trial script fixing itself and
+running whole again. Of the model's output (60,000 to 88,000 tokens an app) about half is code and
+half thinking, at effort high. So:
+- `opsbox-try` waits 5 s for a tap or a look (Playwright's own is 30 s), so a wrong selector costs
+  seconds; `BOX_WAIT_MS` changes it. Page loads keep 30 s.
+- `ship` notes, from a new app's third ship within its first hour (read from the ledger), that its
+  person is waiting and the answer should go now with what is left.
+- `DESIGN.md` 7: write the trial with the app, and a wrong line of the trial is fixed with every
+  line like it and only the failed part run again.
+Not done: lowering the effort for app-making chats, which would cut the thinking half. It is a
+change to every chat's quality and wants a measured run first.
+No time is promised to people any more: the family landing page says no minutes.

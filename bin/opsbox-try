@@ -176,6 +176,10 @@ class Box:
         # nginx is told the request came by https, as the tunnel tells it: for the box's own names only.
         ctx.route(lambda url: url.startswith("https://") and self._is_ours(url),
                   lambda route: route.continue_(headers={**route.request.headers, "x-forwarded-proto": "https"}))
+        # A page here answers in well under a second: a tap or a look that finds nothing gives up in 5 s,
+        # not Playwright's 30, so a wrong selector costs seconds, not half a minute per line (K007).
+        ctx.set_default_timeout(int(os.environ.get("BOX_WAIT_MS", "5000")))
+        ctx.set_default_navigation_timeout(30000)
         page = ctx.new_page(); page._box_size = size
         who = "%s%s" % (size, " (operator at %s)" % owner if owner else "")
         page.on("pageerror", lambda e: self.failed.append("%s: script error on %s: %s" % (who, page.url, str(e)[:300])))

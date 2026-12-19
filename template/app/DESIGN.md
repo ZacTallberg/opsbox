@@ -111,3 +111,10 @@ Time is part of the job: the person is waiting.
 - **Test once** in the image before the first ship, and again only when the logic changed.
 - **Live within six minutes, answered within twelve.** One trial, one round of fixes, one more
   trial, the answer. A look that needs a third round is said in the answer, not done in silence.
+- **Write the trial with the app,** in the same pass, before the first ship: then the first ship
+  is followed by the first trial at once.
+- **The trial's own mistakes are not rounds.** Four apps (2026-12-19) were live at seven or eight
+  minutes and answered at thirteen to sixteen; most of the second half was re-running the whole
+  trial after fixing one of its own selectors. A wait in a trial gives up in 5 s. When a line of
+  the trial is wrong, fix every line like it, and run only the part that failed. Ship again only for
+  what the person will see; `ship` says so from a new app's third ship.
