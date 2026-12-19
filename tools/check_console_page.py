@@ -424,8 +424,21 @@ with sync_playwright() as pw:
         page.click("#b")
         page.wait_for_selector('input[name="password"]', state="visible", timeout=8000)
         page.fill('input[name="password"]', "a password")
+        # "Show" lets someone see what they typed, keeps the field (and a phone's keyboard) where it was,
+        # "Hide" covers it again, and a password left showing is covered as it is sent.
+        page.focus('input[name="password"]')
+        page.click('#pl .show')
+        seen = [page.get_attribute('input[name="password"]', "type"), page.inner_text("#pl .show"),
+                page.evaluate("document.activeElement.name")]
+        page.click('#pl .show')
+        covered = [page.get_attribute('input[name="password"]', "type"), page.inner_text("#pl .show")]
+        page.click('#pl .show')
         page.click("#b")
         page.wait_for_selector('input[name="code"]', state="visible", timeout=8000)
+        check("a password can be shown and hidden again, without leaving the field, and is covered when it is sent",
+              seen == ["text", "Hide", "password"] and covered == ["password", "Show"]
+              and page.get_attribute('input[name="password"]', "type") == "password" and page.inner_text("#pl .show") == "Show",
+              (seen, covered, page.get_attribute('input[name="password"]', "type")))
         page.fill('input[name="code"]', "123456")
         page.click("#b")
         page.wait_for_url("**/studio/console/", timeout=10000)

@@ -45,6 +45,13 @@
            background:var(--accent); color:var(--accent-ink); cursor:pointer; }
   button:active { background:var(--accent2); }
   button[disabled] { opacity:.6; cursor:default; }
+  .field { display:grid; gap:6px; }
+  .pw { position:relative; display:block; }
+  .pw input::-ms-reveal { display:none; }
+  .pw input { padding-right:84px; }
+  button.show { position:absolute; right:6px; top:50%; transform:translateY(-50%); margin:0; padding:9px 12px; min-width:64px;
+                background:transparent; color:var(--accent); font-size:.92rem; font-weight:650; letter-spacing:0; text-transform:none; border-radius:10px; }
+  button.show:active { background:var(--line); }
   #e { margin:0; min-height:1.5em; font-size:.92rem; color:var(--bad); }
 </style>
 </head>
@@ -55,9 +62,9 @@
   <p class="lede" id="lede">Type your name to begin.</p>
   <div class="rule"></div>
   <label>Your name <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
-  <label id="pl" hidden>Password <input name="password" type="password" autocomplete="current-password"></label>
-  <label id="nl" hidden>Choose a password <input name="new_password" type="password" autocomplete="new-password" minlength="8"></label>
-  <label id="nl2" hidden>Type it again <input name="new2" type="password" autocomplete="new-password"></label>
+  <div class="field" id="pl" hidden><label for="i-pw">Password</label><span class="pw"><input id="i-pw" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="show" type="button">Show</button></span></div>
+  <div class="field" id="nl" hidden><label for="i-new">Choose a password</label><span class="pw"><input id="i-new" name="new_password" type="password" autocomplete="new-password" minlength="8" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="show" type="button">Show</button></span></div>
+  <div class="field" id="nl2" hidden><label for="i-new2">Type it again</label><span class="pw"><input id="i-new2" name="new2" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="show" type="button">Show</button></span></div>
   <label id="cl" hidden>Code from your authenticator, or a recovery code <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
   <button id="b">Continue</button>
   <p id="e" role="alert"></p>
@@ -90,10 +97,22 @@
     document.getElementById("lede").textContent = "Hello" + (name ? ", " + name : "") + ". Choose a password: from now on you sign in with your name and it.";
     b.textContent = "Save and sign in"; f.new_password.focus();
   }
+  // "Show" lets someone see what they typed (every password field at once, so the two new ones can be
+  // compared); the tap keeps the field and a phone's keyboard where they were.
+  var shows = f.querySelectorAll("button.show");
+  function reveal(on) {
+    [f.password, f.new_password, f.new2].forEach(function (i) { i.type = on ? "text" : "password"; });
+    shows.forEach(function (s) { s.textContent = on ? "Hide" : "Show"; });
+  }
+  shows.forEach(function (s) {
+    s.addEventListener("pointerdown", function (ev) { ev.preventDefault(); });
+    s.addEventListener("click", function () { reveal(f.password.type === "password"); });
+  });
   function csrf() { var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; }
   f.addEventListener("submit", function (ev) {
     ev.preventDefault();
     if (choosing && f.new_password.value !== f.new2.value) { e.textContent = "The two passwords are not the same."; f.new2.focus(); return; }
+    reveal(false);
     b.disabled = true; e.textContent = "";
     fetch("/studio/login", { method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() },
