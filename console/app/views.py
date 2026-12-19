@@ -27,7 +27,9 @@ def home(request):
         return redirect("/studio/console/")
     landing = None if "signin" in request.GET else landing_page()
     if landing:
-        resp = HttpResponse(landing, content_type="text/html; charset=utf-8")
+        # The page is the owner's; the build it is served by is said after it, where `ship` looks
+        # for it on the front page (a comment at the end changes nothing the page shows).
+        resp = HttpResponse(landing + b"\n<!-- build-%s -->\n" % _sha().encode(), content_type="text/html; charset=utf-8")
         # Moves with CSS, never a script: the page cannot reach the sign-in or anything else.
         resp["Content-Security-Policy"] = (
             "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "

@@ -1,7 +1,7 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit a3402f9
+commit 2b75899
 e46964de279fce03ba4d134ca545f44adce0a2897425d2c20f10d522fd972e34  kit/console_api.py
 96e20ff54fff8b8bd2e0a1171c92b8fde63b6583dabd4f7b1f547cd5df2524e6  kit/term_server.py
 465aa863a4b2a251a2f7b2a59134f3588216264ff4d7773c89dadb1be7d1f46f  kit/claude-launch.sh
@@ -50,7 +50,7 @@ f24d860d813afd6494b8476742f36edd05bdb68f22bfcb28f3289e587060da3b  tools/test_key
 f132211e51604a95de814f3f1a473c409987a7123ecb996340dc016191a6293a  tools/fake_claude.sh
 c89d78703421231e07bfbc25cbe09f46575fb4c236931ff057f980bae999ec99  tools/check_console_page.py
 3d65f63012c16d96ddd3354f8849e0a03b0eb310eeb3c30ff31cc015cada2d0d  tools/check_console_page.sh
-54190babd59a691d4ddc57720d797b3bb1642708c04899a13d90a62f8940d433  tools/check_console_app.py
+08a17cde0b5fcc0d7a9efd4f99353628a30cc5303d94d6566f16b64aad141c40  tools/check_console_app.py
 0a87852ee053455eb8f1b47abb7e491224955de0c9bb4a7c9cdfce92cfb2f6cb  tools/check_files_page.py
 312987fdf2ac5e563dc44e93d53411a9ff0c8884db5b215f93058002627e73a5  tools/check_files_page.sh
 db40174ea625fbef53e742431fd816b120990f6b64305a5889b55cc4e5de5236  kit/outbox.sh
@@ -93,4 +93,4 @@ dbcbf7db45552a24d17ea7b247ff5ecabd843cedbcbfb98a299311e1929384af  tools/fixtures
 3cec381a9a7601bcbeb408f2dd63b68cda06a88869d92d94c18b76854bd742ca  tools/fixtures/claude-2.1.322-working-helpers-reporting.txt
 00d704f09f0f205747c6839f289f8a61dbbd2d9fcc81a395f9f52844918f397e  tools/fixtures/claude-2.1.322-working-six-helpers.txt
 a4da2c5f3c9063cfb77987d30b0f84dda70d84ee5cf085228b2e8b26a76043fc  console/app/templates/app/home.html
-270a57c93cc17ab32f1c22a3c73972b962a1edfd171ea214a567c02effdffef5  console/app/views.py
+6283243b2b16e9376ca7ea4e5bd2564a72f0dfc65b0cea73ec91935e232afa69  console/app/views.py

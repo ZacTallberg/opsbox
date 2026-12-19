@@ -418,6 +418,9 @@ lcsp = land.get("Content-Security-Policy", "")
 check("a landing page left for someone new is the front door, with no script allowed to run on it (ADR 0045)",
       b"Your own app maker" in land.content and b'name="password"' not in land.content
       and "default-src 'none'" in lcsp and "script-src" not in lcsp and "frame-ancestors 'none'" in lcsp, (land.content[:200], lcsp))
+check("the landing page says which build it is, so a ship of this console can see itself live",
+      ("<!-- build-%s -->" % __import__("app.context", fromlist=["_sha"])._sha()).encode() in land.content
+      and land.content.startswith(b"<!doctype html>"), land.content[-120:])
 check("and its sign-in link opens the form, with a way back", b'name="password"' in form.content and b'class="back" href="/"' in form.content
       and "nonce-" in form.get("Content-Security-Policy", ""))
 check("a signed-in operator still goes straight to the console", c.get("/").status_code == 302)
