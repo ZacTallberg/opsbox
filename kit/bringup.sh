@@ -624,7 +624,10 @@ bash "$CTRL/login-apply.sh" "$U" ops 2>&1 | sed 's/^/   /' \
 sleep 2
 for s in opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
 
-if dokku apps:exists "$APP" >/dev/null 2>&1; then
+# The routes hand requests to the app's own container, so they are written once it has one: an app
+# that exists but was never deployed (a first ship that failed) is treated as not there yet, where
+# it used to stop every later run of the install with "nginx rejected the config".
+if dokku apps:exists "$APP" >/dev/null 2>&1 && [ "$(dokku ps:report "$APP" --deployed 2>/dev/null)" = true ]; then
   echo "==> upload size: nginx must pass what the console accepts (25 MB per file)"
   dokku nginx:set "$APP" client-max-body-size 30m >/dev/null && dokku proxy:build-config "$APP" >/dev/null || echo "   (could not set the upload size)" >&2
 
@@ -675,7 +678,8 @@ NGINX
   if nginx -t >/dev/null 2>&1; then systemctl reload nginx && echo "   nginx reloaded"
   else echo "FATAL: nginx rejected the config" >&2; nginx -t; exit 1; fi
 else
-  echo "==> the dokku app '$APP' does not exist yet: nginx routes skipped (install/40-console.sh creates it and runs this again)"
+  rm -f "/home/dokku/$APP/nginx.conf.d/console.conf"
+  echo "==> the dokku app '$APP' is not live yet: nginx routes skipped (install/40-console.sh creates it and runs this again)"
 fi
 
 echo "==> checks"
