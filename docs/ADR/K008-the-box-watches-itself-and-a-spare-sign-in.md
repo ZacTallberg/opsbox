@@ -43,6 +43,19 @@ The first console's watch on its other server, and a fix to one app's database t
 about this kit.
 
 ## Proof
-A fresh Ubuntu 24.04 machine installed from this commit: both timers active, `box-health.sh status`
-printed every check, the guard refused `tmux kill-server` in a real chat while the chat carried on,
-and a spare sign-in was added and listed without its token being shown.
+A fresh Ubuntu 24.04 machine (2 processors, 4 GB), 2026-12-20: both timers active and a run of each
+clean, `kernel.panic = 10`, `box-health.sh status` printed every check, the guard refused
+`tmux kill-server` in a real chat and the chat carried on, a spare sign-in was added and listed
+without its token being shown. Then a token that does not work was put in force: the next chat was
+answered "401 OAuth access token is invalid", the console moved to a sign-in that works by itself,
+and the chat answered.
+
+## What the proof found in the installer
+- The first ship of the console stopped at a check of the app template that was right: under
+  `pipefail`, `curl ... | grep -q` fails when grep leaves before curl has finished writing. The
+  template's check and the outbox's now read to the end.
+- After that failed ship, `install/40-console.sh` could not be run again: the console's nginx
+  routes were written for an app that had no container, and nginx refused them. Routes and the
+  checks through them now wait for an app that is deployed.
+- On a virtual disk the watch printed "health ?, ?% of its rated life used". A disk that tells
+  nothing of itself is passed over.
