@@ -43,3 +43,4 @@ Decisions of this kit's own carry a K:
 - [K005](K005-releases-are-signed-and-your-box.md) Releases are signed; Your box, the template's look and form, and taking the kit out
 - [K006](K006-an-app-is-born-beautiful.md) An app is born beautiful: a design foundation in the template, a guide, and a bar past working
 - [K007](K007-an-app-goes-live-in-one-deploy-and-is-answered-in-two-rounds.md) An app goes live in one deploy, and is answered in two rounds
+- [K008](K008-the-box-watches-itself-and-a-spare-sign-in.md) The box watches itself, refuses what cannot be undone, and keeps a spare sign-in

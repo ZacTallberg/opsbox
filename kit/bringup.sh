@@ -46,7 +46,7 @@ for f in *.sh *.py; do sed -i 's/\r$//' "$f"; done
 
 echo "==> packages"
 need=()
-for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync e2fsprogs; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
+for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync e2fsprogs smartmontools; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ "${#need[@]}" -gt 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${need[@]}" >/dev/null; fi
 CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$(command -v claude || true)}"
 [ -x "$CLAUDE_BIN" ] || { echo "FATAL: the claude CLI is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
@@ -79,7 +79,7 @@ install -d -o "$U" -g "$U" -m 755 "$CTRL/live" "$CTRL/owners"
 # unit on daemon-reload, so they can be corrected without ending anyone's conversation.
 backbone_sig() { { cat "$CTRL/tmux-backbone.sh" || true; grep -vE '^(#|Memory[A-Za-z]*=|OOMPolicy=|$)' /etc/systemd/system/opsbox-tmux.service || true; } 2>/dev/null | sha256sum; }
 BACKBONE_BEFORE=$(backbone_sig)
-for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh login-apply.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh login-apply.sh login-switch.sh box-health.sh box-tidy.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
 touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
 # What every chat ships with and works in: `ship <app>` and `chatwork <repo>` (see each file's head).
 install -o root -g root -m 755 ship.sh /usr/local/bin/ship
@@ -250,8 +250,13 @@ install -d -o "$U" -g "$U" -m 700 "$H/.claude"
 # left in the agent's own settings by an earlier kit is taken out, so each call is written once.
 install -d -o root -g root -m 755 /usr/local/lib/opsbox /etc/claude-code
 install -o root -g root -m 755 tool-log.py /usr/local/lib/opsbox/tool-log.py
-python3 - <<'PY'
-import json, os
+# Beside it, two more that the agent cannot take out either (docs/ADR/K008): a guard that refuses
+# the few things that cannot be undone (ending every conversation, touching the action log, deleting
+# under the backups, formatting a disk), and a word after steps spent one read at a time.
+install -o root -g root -m 755 operator-guard.py /usr/local/lib/opsbox/operator-guard.py
+install -o root -g root -m 755 step-nudge.py /usr/local/lib/opsbox/step-nudge.py
+GUARD_KEEP="${OPSBOX_BACKUP_DEST:-}" python3 - <<'PY'
+import json, os, shlex
 p = "/etc/claude-code/managed-settings.json"
 try:
     d = json.load(open(p))
@@ -259,10 +264,22 @@ try:
 except (OSError, ValueError):
     d = {}
 pre = [g for g in d.setdefault("hooks", {}).get("PreToolUse", [])
-       if not any("tool-log.py" in h.get("command", "") for h in g.get("hooks", []))]
+       if not any(n in h.get("command", "") for n in ("tool-log.py", "operator-guard.py", "step-nudge.py") for h in g.get("hooks", []))]
 pre.append({"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
             "command": "/usr/bin/env -u OPS_TOOL_LOG -u OPS_TOOL_LOG_DIR /usr/bin/python3 /usr/local/lib/opsbox/tool-log.py"}]})
+# The guard is told this console's names: its tmux unit, where the backups are (none set: that
+# rule is left out), and that the log's hook is here, not in the agent's own settings.
+pre.append({"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [{"type": "command", "timeout": 10,
+            "command": "/usr/bin/env OPERATOR_GUARD_UNIT=opsbox-tmux OPERATOR_GUARD_SETTINGS=0 OPERATOR_GUARD_KEEP=%s /usr/bin/python3 /usr/local/lib/opsbox/operator-guard.py"
+                       % shlex.quote(os.environ.get("GUARD_KEEP", ""))}]})
+step = [{"type": "command", "timeout": 5, "command": "/usr/bin/python3 /usr/local/lib/opsbox/step-nudge.py"}]
+pre.append({"matcher": "Agent|Task", "hooks": step})
 d["hooks"]["PreToolUse"] = pre
+d["hooks"]["PostToolUse"] = [g for g in d["hooks"].get("PostToolUse") or []
+                             if not any("step-nudge.py" in h.get("command", "") for h in g.get("hooks", []))] + [{"matcher": "*", "hooks": step}]
+# Claude Code removes a conversation's record after 30 days unless told otherwise, and that record
+# is the only copy of a chat: keep them a year.
+d["cleanupPeriodDays"] = max(int(d.get("cleanupPeriodDays") or 0), 365)
 tmp = p + ".bringup"
 json.dump(d, open(tmp, "w"), indent=2)
 os.chmod(tmp, 0o644)
@@ -429,6 +446,9 @@ Environment=CONSOLE_HOSTS=$HOST
 # (OPSBOX_FALLBACK_MODEL; empty leaves them waiting). Set on this service only: the tmux unit is not
 # touched, so no conversation ends when it changes.
 Environment=CONSOLE_FALLBACK_MODEL=$FALLBACK
+# More than one sign-in to Claude (sudo opsbox-setup agent another <name>): when the one in force
+# runs out or stops working, the service moves every chat to the next that answers, and back.
+Environment="CONSOLE_LOGIN_SWITCH=sudo -n $CTRL/login-switch.sh --agent $U --note $CTRL/live/login-now"
 # A question nobody answers: after this many seconds the console answers no, as Claude Code does
 # for the chat's own agent, and the chat carries on.
 Environment=CONSOLE_ASK_WAIT=$ASK_WAIT
@@ -518,7 +538,63 @@ Unit=opsbox-login.service
 [Install]
 WantedBy=multi-user.target
 UNIT
+# The box's own health, every 30 minutes (docs/ADR/K008): the disk's wear, space and write rate, the
+# newest backup, failed services, the tunnel, memory. A trouble is told once on the console's
+# notifications (and ntfy, if set up), again after a day if it is still there, and when it clears.
+install -d -o root -g root -m 755 /var/lib/opsbox/health
+MEM_WARN=$(awk '/^MemTotal:/ {m = int($2 / 10240); print (m < 200 ? 200 : (m > 3072 ? 3072 : m))}' /proc/meminfo)
+cat > /etc/systemd/system/opsbox-box-health.service <<UNIT
+[Unit]
+Description=Operator console: the box's own health
+
+[Service]
+Type=oneshot
+Environment=BOX_HEALTH_STATE=/var/lib/opsbox/health BOX_HEALTH_ENV=/etc/opsbox/ntfy.env BOX_HEALTH_LIVE=$CTRL/live
+Environment=API_PORT=$API_PORT MEM_WARN_MB=$MEM_WARN DROPLET_URLS=
+Environment="BACKUP_ROOT=${OPSBOX_BACKUP_DEST:-}"
+ExecStart=/bin/bash $CTRL/box-health.sh
+UNIT
+cat > /etc/systemd/system/opsbox-box-health.timer <<UNIT
+[Unit]
+Description=Operator console: the box's own health, every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target
+UNIT
+# Every night, what the box's own work left behind is cleared: kits older than the last three,
+# chats' working copies that are landed and idle, docker's unused layers (box-tidy.sh).
+cat > /etc/systemd/system/opsbox-box-tidy.service <<UNIT
+[Unit]
+Description=Operator console: clear what the box's own work left behind
+
+[Service]
+Type=oneshot
+Nice=10
+Environment=KIT_KINDS=opsbox-kit
+ExecStart=/bin/bash $CTRL/box-tidy.sh
+UNIT
+cat > /etc/systemd/system/opsbox-box-tidy.timer <<UNIT
+[Unit]
+Description=Operator console: clear what the box's own work left behind, nightly
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+# A kernel that panics restarts the machine after ten seconds, where the default is to sit there
+# until someone comes to the power button.
+printf 'kernel.panic = 10\n' > /etc/sysctl.d/60-opsbox-panic.conf
+sysctl -q -p /etc/sysctl.d/60-opsbox-panic.conf || true
 systemctl daemon-reload
+systemctl enable -q --now opsbox-box-health.timer opsbox-box-tidy.timer
 systemctl enable -q --now opsbox-firewall.service
 systemctl restart opsbox-firewall.service
 systemctl enable -q --now opsbox-log-offbox.timer

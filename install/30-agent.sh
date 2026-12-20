@@ -4,6 +4,9 @@
 #   sudo install/30-agent.sh install     Node.js and the claude CLI at the pinned version (OPSBOX_CLAUDE_VERSION)
 #   sudo install/30-agent.sh token       HUMAN: store the long-lived token that `claude setup-token` printed.
 #                                        Asked for at the terminal, hidden; never on the command line, never echoed.
+#   sudo install/30-agent.sh another <name>   HUMAN: keep a second (third...) account's token as a spare: chats
+#                                        move to it by themselves when the one in force runs out, and back
+#   sudo install/30-agent.sh sign-ins    every sign-in kept, in order, and which is in force (no token shown)
 #   sudo install/30-agent.sh previous    go back to the token that was in use before the last `token`
 #   sudo install/30-agent.sh move-chats  restart idle open chats now, for a changed model (a changed token
 #                                        reaches them by itself)
@@ -82,6 +85,27 @@ case "$cmd" in
     chown root:root "$TOKFILE"; chmod 600 "$TOKFILE"
     note "stored in $TOKFILE (root only)"
     hand_over
+    ;;
+  another|sign-ins)
+    # More than one sign-in (docs/ADR/K008): kept by kit/login-switch.sh beside the one in force.
+    sw="$(getent passwd "$AGENT" | cut -d: -f6)/claude-control/login-switch.sh"
+    [ -x "$sw" ] || die "the console is not installed yet (install/40-console.sh): it is what keeps a second sign-in"
+    if [ "$cmd" = another ]; then
+      name="${2:-}"
+      case "$name" in ""|*[!a-z0-9-]*) die "give it a short name of small letters, digits and dashes: sudo opsbox-setup agent another second" ;; esac
+      if [ ! -t 0 ]; then tok=$(cat); else
+        human "paste the token that \`claude setup-token\` printed, signed in as the OTHER account. It will not be shown."
+        read -r -s -p "token: " tok; echo
+      fi
+      tok=$(printf '%s' "$tok" | tr -d ' \r\n\t')
+      case "$tok" in sk-ant-oat*) ;; *) die "that is not a setup-token token (those start with sk-ant-oat)" ;; esac
+      # (through a pipe: printf is the shell's own, so the token is on no command line.)
+      "$sw" list >/dev/null
+      printf '%s\n' "$tok" | "$sw" add "$name" >/dev/null || die "that sign-in was not kept (the line above says why)"
+      unset tok
+      note "kept as '$name'. When the sign-in in force runs out of usage or stops working, every chat moves to the next one that answers, and back when the first is good again."
+    fi
+    "$sw" list | sed 's/^/    /'
     ;;
   previous)
     [ -s "$TOKFILE.previous" ] || die "there is no earlier token to go back to"

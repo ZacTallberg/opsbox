@@ -172,6 +172,16 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   replaced with `sudo opsbox-setup agent token` (the token on its stdin from a scratch tmux, never printed). That is the whole job: new chats use
   it at once, idle chats within a minute, a chat at work when it finishes. Do not restart windows or
   services for it.
+- **A spare Claude account** (docs/ADR/K008): `sudo opsbox-setup agent another <name>` keeps a second
+  account's token (on its stdin, never printed) and `sudo opsbox-setup agent sign-ins` lists them. The
+  console moves every chat to the next sign-in that answers when the one in force runs out, and back.
+- **The box watches itself** (docs/ADR/K008): `sudo bash ~/claude-control/box-health.sh status` prints
+  the disk's wear, space and write rate, the newest backup, failed services and memory (`writers`
+  names what writes most); it runs every 30 minutes and tells the operator's phone of a trouble once.
+  `box-tidy.sh` clears old kits, finished working copies and unused docker layers nightly.
+- **A short list of things is refused** (a root-owned guard, docs/ADR/K008): stopping or killing the
+  console's tmux server, touching the action log, deleting under the backups, formatting a disk. If
+  the operator asks for one, say it needs their own hand at a terminal.
 - **The tmux backbone holds every live conversation, including this one** (`opsbox-tmux`; stopping it runs
   `tmux kill-server`). Bring-up restarts it only when `tmux-backbone.sh`, its unit or the settings in
   `/etc/opsbox/opsbox.env` that feed the unit change (its memory limits excepted); if you change any of

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # opsbox-setup <step> [...]: run one of this kit's setup steps as it stands on this box today.
 #   sudo opsbox-setup agent token | previous | verify | move-chats     the Claude subscription
+#   sudo opsbox-setup agent another <name> | sign-ins                  a spare Claude account, and the list
 #   sudo opsbox-setup console password                                 the console password
 #   sudo opsbox-setup tunnel ...                                       the Cloudflare tunnel
 #   sudo opsbox-setup extras                                           canary, backup, notifications

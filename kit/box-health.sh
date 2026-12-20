@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# The box's own health, looked at every 30 minutes by root (ops-box-health.timer), so that a slow
+# failure is said before it is an outage (ADR 0014). The canary watches the apps' pages and the
+# droplet watches whether the box answers at all (homelab-deadman there); this watches what
+# neither can see: the one disk wearing out or filling, a backup that stopped, a service that
+# died, the tunnel's daemon, memory. Each trouble is told once, again after 24 hours if it is
+# still there, and once more when it clears. Words go to the same ntfy channel as the canary.
+#   box-health.sh            look, and tell what changed
+#   box-health.sh status     print every check and what it found; tells nobody
+#   box-health.sh writers    who has written most to the disk since the box started
+set -u
+STATE="${BOX_HEALTH_STATE:-/var/lib/box-health}"
+ENV_FILE="${BOX_HEALTH_ENV:-/etc/plot-canary.env}"
+DISK_WARN="${DISK_WARN:-85}"; DISK_BAD="${DISK_BAD:-93}"
+# BACKUP_ROOT set and empty: this box keeps no nightly copy yet, and that check is left out.
+BACKUP_ROOT="${BACKUP_ROOT-/mnt/nas/appdata}"; BACKUP_MAX_H="${BACKUP_MAX_H:-36}"
+# Gigabytes a day written to a disk before it is worth a word (ADR 0020). The box's usual day is 60 to 80.
+WRITES_WARN="${WRITES_WARN:-120}"
+SMARTCTL="${BOX_HEALTH_SMARTCTL:-smartctl}"
+# Units that are failed for reasons that are not this box's health (no such hardware here).
+IGNORE_UNITS="${IGNORE_UNITS:-nvidia-cdi-refresh.path nvidia-cdi-refresh.service}"
+# What every site here is reached through; one that is not installed on this box is passed over.
+CORE_UNITS="${CORE_UNITS:-cloudflared nginx docker}"
+# Megabytes of memory still available under which it is worth a word. A small box sets its own.
+MEM_WARN_MB="${MEM_WARN_MB:-3072}"
+if [ "${1:-}" = writers ]; then
+  # A process's count includes its finished children, so a service that forks to write (Redis) shows whole.
+  for p in /proc/[0-9]*; do
+    w=$(awk '/^write_bytes/ {print $2}' "$p/io" 2>/dev/null) || continue
+    [ -n "$w" ] && [ "$w" -ge 1073741824 ] || continue
+    printf '%6d GB  %-7s %s\n' $((w / 1073741824)) "${p#/proc/}" "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | cut -c1-90)"
+  done | sort -rn | head -15
+  awk '{printf "since the box started %.1f days ago: %.0f GB written in all\n", up / 86400, $7 * 512 / 1e9}' up="$(cut -d. -f1 /proc/uptime)" \
+    "/sys/block/$(lsblk -dn -o NAME,TYPE | awk '$2 == "disk" {print $1; exit}')/stat" 2>/dev/null
+  exit 0
+fi
+quiet=0; [ "${1:-}" = status ] && quiet=1
+mkdir -p "$STATE"
+# shellcheck disable=SC1090
+[ -f "$ENV_FILE" ] && . "$ENV_FILE"
+now=$(date +%s)
+# Two ways out, because the first lives on the droplet: ntfy there, and the console's own Web Push,
+# which goes from this box to the browser's push service (to every device with "Notify me" on).
+API="${BOX_HEALTH_API-http://127.0.0.1:${API_PORT:-7796}}"
+LIVE="${BOX_HEALTH_LIVE:-$(dirname "$(readlink -f "$0")")/live}"
+say() { # title priority tags body
+  # Its own names stay its own: `f` here once overwrote the caller's, and every warning was then
+  # written into the console's "chat on screen" file and said again at every look.
+  local f who
+  [ "$quiet" = 1 ] && return 0
+  if [ -n "${NTFY_URL:-}" ]; then
+    curl -s -m 15 -o /dev/null ${NTFY_TOKEN:+-H "Authorization: Bearer $NTFY_TOKEN"} -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$NTFY_URL" || true
+  fi
+  [ -n "$API" ] || return 0
+  for f in "$LIVE"/u-*.id; do
+    [ -f "$f" ] || continue
+    who=${f##*/u-}; who=${who%.id}
+    python3 -c 'import json, sys; print(json.dumps({"title": sys.argv[1], "priority": sys.argv[2], "message": sys.argv[3]}))' "$1" "$2" "$4" \
+      | curl -s -m 15 -o /dev/null -H "X-Console-User: $who" -H "Content-Type: application/json" --data-binary @- "$API/notify" || true
+  done
+}
+# report <key> <ok|warn|bad> <words>
+report() {
+  local key=$1 level=$2 words=$3 f="$STATE/$1" was="" at=0
+  printf '%-5s %-14s %s\n' "$level" "$key" "$words"
+  [ "$quiet" = 1 ] && return 0
+  if [ -f "$f" ]; then read -r was at < "$f" || true; fi
+  if [ "$level" = ok ]; then
+    if [ -n "$was" ] && [ "$was" != ok ]; then say "Box: $key is all right again" default white_check_mark "$words"; fi
+    echo "ok $now" > "$f"; return 0
+  fi
+  if [ "$was" != "$level" ] || [ $((now - ${at:-0})) -ge 86400 ]; then
+    if [ "$level" = bad ]; then say "BOX: $key" urgent rotating_light "$words"; else say "Box: $key" high warning "$words"; fi
+    echo "$level $now" > "$f"
+  fi
+}
+
+# --- the disk filling ---
+pct=$(df --output=pcent / | tail -1 | tr -dc 0-9); free=$(df -h --output=avail / | tail -1 | tr -d ' ')
+if [ "$pct" -ge "$DISK_BAD" ]; then report disk-space bad "The system disk is ${pct}% full ($free left). Apps stop when it fills."
+elif [ "$pct" -ge "$DISK_WARN" ]; then report disk-space warn "The system disk is ${pct}% full ($free left)."
+else report disk-space ok "The system disk is ${pct}% full ($free left)."; fi
+
+# --- the disk wearing out or failing (one disk, no second copy on the box) ---
+if command -v "$SMARTCTL" >/dev/null 2>&1; then
+  for dev in $(lsblk -dn -o NAME,TYPE | awk '$2 == "disk" {print $1}'); do
+    out=$("$SMARTCTL" -H -A "/dev/$dev" 2>/dev/null) || true
+    [ -n "$out" ] || continue
+    health=$(printf '%s\n' "$out" | awk -F: '/overall-health/ {gsub(/ /, "", $2); print $2}')
+    crit=$(printf '%s\n' "$out" | awk '/^Critical Warning:/ {print $3}')
+    used=$(printf '%s\n' "$out" | awk '/^Percentage Used:/ {gsub(/%/, "", $3); print $3}')
+    spare=$(printf '%s\n' "$out" | awk '/^Available Spare:/ {gsub(/%/, "", $3); print $3}')
+    media=$(printf '%s\n' "$out" | awk -F: '/^Media and Data Integrity Errors/ {gsub(/[ ,]/, "", $2); print $2}')
+    words="/dev/$dev: health ${health:-?}, ${used:-?}% of its rated life used, spare ${spare:-?}%, ${media:-?} media errors."
+    if [ "${health:-PASSED}" != PASSED ] || [ "${crit:-0x00}" != 0x00 ] || [ "${media:-0}" != 0 ] || [ "${spare:-100}" -lt 20 ]; then
+      report "disk-$dev" bad "$words This is the only disk: copy what matters off it and replace it."
+    elif [ "${used:-0}" -ge 80 ]; then report "disk-$dev" warn "$words Plan its replacement."
+    else report "disk-$dev" ok "$words"; fi
+    # How fast it is being written (ADR 0020). The count is the disk's own, so it holds across
+    # restarts; a reading is kept each look and today's is set against the one from a day ago.
+    # Wear is what ends this disk, and one service's default setting was two thirds of it.
+    units=$(printf '%s\n' "$out" | awk -F: '/^Data Units Written:/ {sub(/\[.*/, "", $2); gsub(/[^0-9]/, "", $2); print $2}')
+    if [ -n "$units" ]; then
+      sf="$STATE/writes-$dev.samples"
+      # the oldest reading from the last 26 hours, if it is at least 6 hours old: gigabytes a day, and
+      # the years left at that rate, taking the rated life from what has been written and used so far
+      read -r gbd years <<< "$(awk -v now="$now" -v u="$units" -v used="${used:-0}" '
+        now - $1 <= 93600 && !t { t = $1; v = $2 }
+        END {
+          if (!t || now - t < 21600 || u < v) { print "- -"; exit }
+          gbd = (u - v) * 512000 / 1e9 / ((now - t) / 86400)
+          if (used >= 3 && gbd > 0) printf "%.0f %.1f\n", gbd, (u * 512000 / (used / 100) - u * 512000) / 1e9 / gbd / 365
+          else printf "%.0f -\n", gbd
+        }' "$sf" 2>/dev/null)"
+      if [ "$quiet" = 0 ]; then echo "$now $units" >> "$sf"; tail -n 400 "$sf" > "$sf.new" && mv "$sf.new" "$sf"; fi
+      life=""; [ "${years:--}" != - ] && life=" At that rate its rated life lasts about $years more years."
+      if [ "${gbd:--}" = - ]; then report "writes-$dev" ok "/dev/$dev: measuring how much is written to it in a day."
+      elif [ "$gbd" -ge "$WRITES_WARN" ]; then report "writes-$dev" warn "/dev/$dev: $gbd GB written in the last day, over the $WRITES_WARN that is worth a word here.$life 'sudo bash $0 writers' names who."
+      else report "writes-$dev" ok "/dev/$dev: $gbd GB written in the last day.$life"; fi
+    fi
+  done
+else
+  report disk-health warn "smartmontools is not installed, so the disk's health cannot be read."
+fi
+
+# --- the nightly copy of every app's data ---
+if [ -n "$BACKUP_ROOT" ]; then
+  newest=$(ls -1d "$BACKUP_ROOT"/2* 2>/dev/null | tail -1)
+  if [ -z "$newest" ]; then report backup bad "No copy of the apps' data is at $BACKUP_ROOT (is the backup disk mounted?)."
+  else
+    age_h=$(( (now - $(stat -c %Y "$newest")) / 3600 ))
+    if [ "$age_h" -gt "$BACKUP_MAX_H" ]; then report backup bad "The newest copy of the apps' data is $age_h hours old ($(basename "$newest")). The nightly copy has stopped."
+    else report backup ok "The newest copy of the apps' data is $age_h hours old ($(basename "$newest"))."; fi
+  fi
+fi
+
+# --- does that copy read back (backup-verify.sh, nightly after the copy) ---
+if [ -f "$STATE/backup-verify.result" ]; then
+  read -r v_level v_at v_words < "$STATE/backup-verify.result" || true
+  v_age=$(( (now - ${v_at:-0}) / 3600 ))
+  if [ "$v_level" != ok ]; then report backup-reads bad "The newest copy does not read back: $v_words"
+  elif [ "$v_age" -gt 50 ]; then report backup-reads warn "The newest copy was last read back $v_age hours ago."
+  else report backup-reads ok "Read back $v_age hours ago: $v_words"; fi
+fi
+
+# --- the droplet: the public sites it serves and the alert channel itself ---
+DROPLET_URLS="${DROPLET_URLS-}"
+if [ -n "$DROPLET_URLS" ]; then
+  gone=""
+  for u in $DROPLET_URLS; do
+    c=$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$u" || true)
+    case "$c" in 2??|3??) continue ;; esac
+    sleep 20
+    c=$(curl -s -m 15 -o /dev/null -w '%{http_code}' "$u" || true)
+    case "$c" in 2??|3??) ;; *) gone="$gone$u ($c) " ;; esac
+  done
+  if [ -n "$gone" ]; then report droplet bad "Not answering: $gone. The droplet serves these and the ntfy alerts, so this may reach you by the console only."
+  else report droplet ok "The droplet's sites and the alert channel answer."; fi
+fi
+
+# --- services that have died ---
+failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep -vxF -f <(printf '%s\n' $IGNORE_UNITS) | sort | tr '\n' ' ')
+if [ -n "${failed// /}" ]; then report services warn "Failed services: $failed(systemctl status <name> says why)."
+else report services ok "No failed services."; fi
+
+# --- the tunnel's daemon, the proxy, the app platform ---
+down=""
+for u in $CORE_UNITS; do
+  systemctl cat "$u" >/dev/null 2>&1 || continue
+  systemctl is-active -q "$u" || down="$down$u "
+done
+if [ -n "$down" ]; then report core bad "Not running: $down. Sites are unreachable or about to be."
+else report core ok "The tunnels, nginx and docker are running."; fi
+
+# --- memory ---
+avail=$(awk '/^MemAvailable:/ {printf "%d", $2 / 1024}' /proc/meminfo)
+if [ "$avail" -lt "$MEM_WARN_MB" ]; then report memory warn "Only $avail MB of memory is available."
+else report memory ok "$((avail / 1024)) GB of memory available."; fi
+
+# --- a restart the system is waiting for ---
+if [ -f /var/run/reboot-required ]; then
+  days=$(( (now - $(stat -c %Y /var/run/reboot-required)) / 86400 ))
+  if [ "$days" -ge 14 ]; then report restart warn "The system has waited $days days for a restart to finish its security updates."
+  else report restart ok "A restart is pending for updates ($days days)."; fi
+else report restart ok "No restart pending."; fi
+exit 0

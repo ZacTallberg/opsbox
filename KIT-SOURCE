@@ -1,7 +1,7 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit 0973d72
+commit 9c4b488
 82fe35b1c25da3325378b3c81b8e668e6c73bf3bf7845b273c6e6c15b18f8b94  kit/console_api.py
 96e20ff54fff8b8bd2e0a1171c92b8fde63b6583dabd4f7b1f547cd5df2524e6  kit/term_server.py
 a8c55e7be52a4b23df36ddbe273ce3c87a03ba68633b02fcc1d13f831c132e9e  kit/claude-launch.sh
@@ -14,6 +14,11 @@ bbfe2a6efd3d561887285e0cee9772ffbbaf1cdb5f9624cf4f60f24245954e4c  kit/tool-log.p
 db19e884fa71bbb6db4ed35075122e990b2043f4a0427b185a9504010f39beb1  kit/storage-gate.sh
 df2717faffc9527fa8b57d6199cb79de28feadc4c1de4db748b05a4dad3b681e  kit/log-files.sh
 064416a9dcdf04164d984744d064bc59cdade620d479417559b444849408195c  kit/login-apply.sh
+2f84928d71b786a925ab206e99b17137ca9e8f6d044048abbfc4cb5dbad21415  kit/login-switch.sh
+00ef058aeea1502503a731f9bbdb47fdfdb18f480080505386581f93c8f99c95  kit/box-health.sh
+0af9e8aaf9971b2d9e8cf3c2eafe83f6fba47cf8473ec108719261c3a42af4b4  kit/box-tidy.sh
+14b6e9a24bdab676dc63bac9fc53dd40c987f339d5ca5b0f77af002cb3f100ab  kit/operator-guard.py
+c6e3f5bfa095fbb2394015f01892a7fb90ec9430b55e600940e5cd4c1e66c044  kit/step-nudge.py
 41796a4fc65fd4203fcbfacdadda61f15a2747aa20b262e7f8c1aba38d2a68bd  kit/key-store.py
 5ba9b79215f6a4be4c880207bd60f2f6d261c92797d61af78fabefc87634ff18  kit/box-state.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  console/studio/__init__.py
@@ -45,6 +50,8 @@ fe1937de50c1c22702fb71fa06ae0522cb08d4879208df23ab465f8e74137ac4  tools/test_con
 1cdae51c8680260c15d867ec3cd558a024f7d28645a741053d59d9a625e87a2c  tools/test_storage_gate.sh
 f2ae4f77d2325e48b21a9053070f62e0243f3ea24d0a39d9bb9f35e9ae48a730  tools/test_log_files.sh
 961ac4455a00323b0c36d8268f7c03e2da2e2fff54b1d5555dd230c8405747f4  tools/test_login_apply.sh
+4f598c991a3331e6f2f9adb4253786e25e3d145c6dc76c554cf21bf723fe81c5  tools/test_operator_guard.py
+5e241595ab23e35d7c1a0611c92c527178f29e2a8085bb30633d71db89a4ecae  tools/test_step_nudge.py
 f24d860d813afd6494b8476742f36edd05bdb68f22bfcb28f3289e587060da3b  tools/test_key_store.sh
 0a2f240e5edd35cc4c73aa1817a87608722ec88666c28c1695466510c64a5f45  tools/test_box_state.sh
 f132211e51604a95de814f3f1a473c409987a7123ecb996340dc016191a6293a  tools/fake_claude.sh

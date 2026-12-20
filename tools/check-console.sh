@@ -33,6 +33,19 @@ b="$tmp/kit/bringup.sh"
 for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh; do
   grep -q "for f in .*$f.*; do install" "$b" || { echo "FAIL: bringup.sh does not install $f"; exit 1; }
 done
+# The box's watch, tidy, guard, nudge and spare sign-in (docs/ADR/K008).
+for f in login-switch.sh box-health.sh box-tidy.sh; do
+  grep -q "for f in .*$f.*; do install" "$b" || { echo "FAIL: bringup.sh does not install $f"; exit 1; }
+done
+grep -q 'enable -q --now opsbox-box-health.timer opsbox-box-tidy.timer' "$b" && grep -q 'kernel.panic = 10' "$b" && grep -q 'CONSOLE_LOGIN_SWITCH=sudo -n' "$b" \
+  || { echo "FAIL: bringup.sh does not start the box's watch and tidy, restart on a panic, or name the sign-in switcher"; exit 1; }
+python3 "$tmp/tools/test_operator_guard.py" "$tmp/kit/operator-guard.py"
+python3 "$tmp/tools/test_step_nudge.py" "$tmp/kit/step-nudge.py"
+# The guard as this kit sets it: its own tmux unit is kept, and the agent's settings are its own.
+gk() { printf '%s' "$1" | env OPERATOR_GUARD_UNIT=opsbox-tmux OPERATOR_GUARD_SETTINGS=0 OPERATOR_GUARD_KEEP= python3 "$tmp/kit/operator-guard.py"; }
+gk '{"tool_name": "Bash", "tool_input": {"command": "sudo systemctl stop opsbox-tmux"}}' | grep -q '"deny"' || { echo "FAIL: the kit's guard lets the console's tmux unit be stopped"; exit 1; }
+[ -z "$(gk '{"tool_name": "Write", "tool_input": {"file_path": "~/.claude/settings.json", "content": "{}"}}')" ] || { echo "FAIL: the kit's guard refuses the agent its own settings, where no hook lives"; exit 1; }
+grep -q 'OPERATOR_GUARD_UNIT=opsbox-tmux OPERATOR_GUARD_SETTINGS=0' "$b" || { echo "FAIL: bringup.sh does not tell the guard this kit's names"; exit 1; }
 grep -q 'ship.sh /usr/local/bin/ship' "$b" && grep -q 'chatwork.sh /usr/local/bin/chatwork' "$b" || { echo "FAIL: bringup.sh does not install ship and chatwork"; exit 1; }
 grep -q '^OOMPolicy=continue' "$b" || { echo "FAIL: an out-of-memory kill would stop every chat (OOMPolicy=continue is gone)"; exit 1; }
 grep -q 'backbone_sig' "$b" || { echo "FAIL: bringup.sh would restart the backbone for a memory-limit change"; exit 1; }

@@ -9,6 +9,14 @@ with a shell and no console, can do it too.
     opsbox-canary status          # each shipped app: does the live page still serve the shipped build
     ship --log                    # recent ships, good and bad
     sudo tail /var/log/opsbox/actions-$(date -u +%Y-%m).jsonl      # what the agent has been doing
+    sudo bash ~opsagent/claude-control/box-health.sh status       # the machine itself: disk wear, space and
+                                                                   # write rate, newest backup, failed services, memory
+
+The last one runs by itself every 30 minutes (`opsbox-box-health.timer`). A trouble it finds is said
+once on your phone through the console's notifications ("Notify me" on the page), again after a day if
+it is still there, and once more when it clears. `... box-health.sh writers` names what has written
+most to the disk. Every night `opsbox-box-tidy.timer` clears what the box's own work left behind (old
+kits, chats' finished working copies, docker layers nothing uses).
 
 ## The console will not load, or I am locked out
 
@@ -50,6 +58,16 @@ how this was done on the box this kit came from, when one account ran out of usa
 
 **When usage runs out:** the console says so on the chat, and the keeper retries for hours. Nothing is
 lost. Either wait for the limit to reset, switch account as above, or change model below.
+
+**A spare account, so that nobody has to be there** ([K008](ADR/K008-the-box-watches-itself-and-a-spare-sign-in.md)):
+if you have a second Claude subscription, run `claude setup-token` signed in as it, then
+
+    sudo opsbox-setup agent another second     # paste that token (hidden); "second" is just its name
+    sudo opsbox-setup agent sign-ins           # every sign-in kept, in order, and which is in force
+
+From then on, when the account in force runs out of usage or its token stops working, the console
+moves every chat to the next one that answers (an idle chat within a minute, a chat at work when its
+step ends) and goes back to the first when it is good again. No token is shown by either command.
 
 ## Changing the model or how freely the agent acts
 
