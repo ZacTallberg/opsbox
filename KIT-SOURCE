@@ -1,7 +1,7 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit 9c4b488
+commit 943d5eb
 82fe35b1c25da3325378b3c81b8e668e6c73bf3bf7845b273c6e6c15b18f8b94  kit/console_api.py
 96e20ff54fff8b8bd2e0a1171c92b8fde63b6583dabd4f7b1f547cd5df2524e6  kit/term_server.py
 a8c55e7be52a4b23df36ddbe273ce3c87a03ba68633b02fcc1d13f831c132e9e  kit/claude-launch.sh
@@ -61,7 +61,7 @@ f132211e51604a95de814f3f1a473c409987a7123ecb996340dc016191a6293a  tools/fake_cla
 0a87852ee053455eb8f1b47abb7e491224955de0c9bb4a7c9cdfce92cfb2f6cb  tools/check_files_page.py
 312987fdf2ac5e563dc44e93d53411a9ff0c8884db5b215f93058002627e73a5  tools/check_files_page.sh
 db40174ea625fbef53e742431fd816b120990f6b64305a5889b55cc4e5de5236  kit/outbox.sh
-5fecf2809be2c0aeb07aaa9bdec5462ecddafc1bf7cd47a67645ef187c7dd4eb  tools/test_outbox.sh
+2ef6411258ae6dbeb30f76636e299b7cee567da1205b036114c355fb2e9b6e1f  tools/test_outbox.sh
 94832b749364d1fdb09c6fd798abbe1b4fbb15b26aa773b309924302788299f4  console/studio/migrations/0001_initial.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  console/studio/migrations/__init__.py
 3e9ae6f6965ee1269d5574b905cf1bf559c2f44c784255b0034a71387e7719c9  console/studio/static/studio/xterm/addon-fit.js

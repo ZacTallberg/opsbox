@@ -3,6 +3,8 @@
 # written beside it, forms of one thing share a name, and a name the Files page would not list is refused.
 #   tools/test_outbox.sh <path to outbox.sh>
 set -euo pipefail
+# (a pipe into grep is read to its end, never `grep -q`: that one leaves at the first match, and the
+# command writing a second line then dies of the closed pipe, which pipefail counts as a failure.)
 cmd="${1:?usage: $0 <outbox.sh>}"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/box" "$t/src"
@@ -20,8 +22,8 @@ assert d["chat"] == "0f3c9a1e-1111-4222-8333-444455556666" and d["title"] == 'Th
 PY
 echo "$out" | grep -q 'https://console.test/studio/console/files/march%20report.html?open=1' || fail "the link to give was not printed: $out"
 echo "$out" | grep -q 'all of them: https://console.test/studio/console/files/$' || fail "the Files page was not named: $out"
-run "$t/src/data.bin" | grep -q 'files/data.bin   (downloads)' || fail "a kind no browser shows was not said to download"
-run "$t/src/data.bin" | grep -q 'replaced the one that was there' || fail "replacing a file was not said"
+run "$t/src/data.bin" | grep 'files/data.bin   (downloads)' >/dev/null || fail "a kind no browser shows was not said to download"
+run "$t/src/data.bin" | grep 'replaced the one that was there' >/dev/null || fail "replacing a file was not said"
 long="$(printf 'n%.0s' $(seq 1 230))"
 for bad in ".hidden" "x/y" 'back\slash' "two
 lines" "$long" "$(printf 'r\351sum\351')"; do
@@ -29,9 +31,9 @@ lines" "$long" "$(printf 'r\351sum\351')"; do
 done
 [ "$(find "$t/box" -maxdepth 1 -type f | wc -l)" = 3 ] || fail "a refused name left a file behind: $(ls -A "$t/box")"
 cp "$t/src/draft.html" "$t/src/Shout.HTML"
-run "$t/src/Shout.HTML" | grep -q 'files/Shout.HTML?open=1' || fail "an ending in capitals was said to download, though the page opens it"
+run "$t/src/Shout.HTML" | grep 'files/Shout.HTML?open=1' >/dev/null || fail "an ending in capitals was said to download, though the page opens it"
 if run "$t/src/draft.html" "$t/src/draft.html" >/dev/null 2>&1; then fail "the same name twice in one go was taken"; fi
 if run "$t/src/none.txt" >/dev/null 2>&1; then fail "a file that is not there was taken"; fi
-run --list | grep -q 'march report.pdf' || fail "--list does not name what is there"
+run --list | grep 'march report.pdf' >/dev/null || fail "--list does not name what is there"
 [ -z "$(ls "$t/src" | grep -v '^draft\.\|^data\.bin$\|^Shout\.HTML$' || true)" ] || fail "the source folder was written to"
 echo "ok   outbox: kept under its name with its chat, forms together, odd names refused"
