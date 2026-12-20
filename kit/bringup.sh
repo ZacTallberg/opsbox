@@ -627,7 +627,8 @@ for s in opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-act
 # The routes hand requests to the app's own container, so they are written once it has one: an app
 # that exists but was never deployed (a first ship that failed) is treated as not there yet, where
 # it used to stop every later run of the install with "nginx rejected the config".
-if dokku apps:exists "$APP" >/dev/null 2>&1 && [ "$(dokku ps:report "$APP" --deployed 2>/dev/null)" = true ]; then
+APP_LIVE=0; if dokku apps:exists "$APP" >/dev/null 2>&1 && [ "$(dokku ps:report "$APP" --deployed 2>/dev/null)" = true ]; then APP_LIVE=1; fi
+if [ "$APP_LIVE" = 1 ]; then
   echo "==> upload size: nginx must pass what the console accepts (25 MB per file)"
   dokku nginx:set "$APP" client-max-body-size 30m >/dev/null && dokku proxy:build-config "$APP" >/dev/null || echo "   (could not set the upload size)" >&2
 
@@ -727,7 +728,7 @@ done
 sudo -u "$U" test -r "$ALOG" && sudo -u "$U" test -r "$STORAGE/media/uploads" \
   || { echo "FATAL: the agent lost its own reach into the log or the uploads" >&2; exit 1; }
 echo "   other accounts cannot read the action log or this app's database; the agent still can"
-if dokku apps:exists "$APP" >/dev/null 2>&1; then
+if [ "$APP_LIVE" = 1 ]; then
   code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 -H "Host: $HOST" -H "X-Forwarded-Proto: https" http://127.0.0.1/console-api/status || true)
   echo "   /console-api/status without a session: $code (want 403)"
   [ "$code" = 403 ] || { echo "FATAL: the console's control service answered $code to a request with no sign-in" >&2; exit 1; }
