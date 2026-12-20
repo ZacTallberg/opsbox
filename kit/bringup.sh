@@ -549,7 +549,7 @@ Description=Operator console: the box's own health
 
 [Service]
 Type=oneshot
-Environment=BOX_HEALTH_STATE=/var/lib/opsbox/health BOX_HEALTH_ENV=/etc/opsbox/ntfy.env BOX_HEALTH_LIVE=$CTRL/live
+Environment=BOX_HEALTH_STATE=/var/lib/opsbox/health BOX_HEALTH_ENV=/dev/null BOX_HEALTH_LIVE=$CTRL/live
 Environment=API_PORT=$API_PORT MEM_WARN_MB=$MEM_WARN DROPLET_URLS=
 Environment="BACKUP_ROOT=${OPSBOX_BACKUP_DEST:-}"
 ExecStart=/bin/bash $CTRL/box-health.sh

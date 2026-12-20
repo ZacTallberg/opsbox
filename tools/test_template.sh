@@ -5,6 +5,9 @@
 # signed in through a pass made the way the console makes one (docs/ADR/K003).
 #   tools/test_template.sh <template/app> [bin/opsbox-try]
 set -uo pipefail
+# A pipe into grep is read to its end (never `grep -q`, which leaves at the first match: the command
+# still writing then dies of the closed pipe, and pipefail counts a page that was right as a failure).
+gq() { grep "$@" >/dev/null; }
 src="$1"; bad=0; t="$(mktemp -d)"; tag="opsbox-template-check:$$"; name="opsbox-template-check-$$"
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
 check() { if [ "$2" = ok ]; then echo "ok   $1"; else echo "FAIL $1 ${3:-}"; bad=1; fi; }
@@ -22,9 +25,9 @@ ask() { curl -s -m 5 -D - -H 'Host: demo.check.test' -H 'X-Forwarded-Proto: http
 up() {  # <name> <port> [docker run options]
   local n="$1" p="$2"; shift 2
   D run -d --name "$n" -p "127.0.0.1:$p:5000" -e SECRET_KEY=check-check-check -e PORT=5000 "$@" "$tag" >/dev/null || return 1
-  for _ in $(seq 1 40); do ask "$p" /health/ 2>/dev/null | grep -q '"status"' && return 0; sleep 1; done; return 1; }
+  for _ in $(seq 1 40); do ask "$p" /health/ 2>/dev/null | gq '"status"' && return 0; sleep 1; done; return 1; }
 up "$name" "$port" || { echo "FAIL the template's app starts: $(D logs "$name" 2>&1 | tail -5)"; exit 1; }
-check "the front page carries the build stamp" "$(ask "$port" / | grep -q 'content="build-abc1234"' && echo ok)"
+check "the front page carries the build stamp" "$(ask "$port" / | gq 'content="build-abc1234"' && echo ok)"
 look() {  # the stylesheet the front page names, a typeface it names, the icon and the manifest, as served
   local home css sheet font; home=$(ask "$port" /); css=$(printf '%s' "$home" | grep -o '/static/app/app\.[0-9a-f]*\.css' | head -1)
   [ -n "$css" ] || return 1; sheet=$(ask "$port" "$css"); font=$(printf '%s' "$sheet" | grep -o 'fonts/inter\.[0-9a-f]*\.woff2' | head -1)
@@ -32,9 +35,9 @@ look() {  # the stylesheet the front page names, a typeface it names, the icon a
   [[ "$(ask "$port" "/static/app/$font" | head -c 600 | tr -d '\r')" == *$'\n'[Cc]ontent-[Tt]ype:\ font/woff2* ]] || return 1
   [[ "$(ask "$port" /icon.svg)" == *"<svg"* && "$(ask "$port" /manifest.webmanifest)" == *'"display": "standalone"'* ]]; }
 check "every app is born with its look: the stylesheet, its typefaces, a home-screen icon and its title" "$(look && echo ok)"
-check "search engines are welcome unless told otherwise" "$(ask "$port" /robots.txt | grep -q '^Allow: /' && ! ask "$port" / | grep -qi '^x-robots-tag' && echo ok)" "$(ask "$port" /robots.txt | tail -3)"
+check "search engines are welcome unless told otherwise" "$(ask "$port" /robots.txt | gq '^Allow: /' && ! ask "$port" / | gq -i '^x-robots-tag' && echo ok)" "$(ask "$port" /robots.txt | tail -3)"
 up "$name-quiet" "$((port + 1))" -e NOINDEX=1 || { echo "FAIL the template's app starts with NOINDEX=1: $(D logs "$name-quiet" 2>&1 | tail -5)"; exit 1; }
-check "with NOINDEX=1 every answer and robots.txt keep them out" "$(ask "$((port + 1))" /robots.txt | grep -q '^Disallow: /' && ask "$((port + 1))" / | grep -qi '^x-robots-tag: noindex' && echo ok)" "$(ask "$((port + 1))" / | head -12)"
+check "with NOINDEX=1 every answer and robots.txt keep them out" "$(ask "$((port + 1))" /robots.txt | gq '^Disallow: /' && ask "$((port + 1))" / | gq -i '^x-robots-tag: noindex' && echo ok)" "$(ask "$((port + 1))" / | head -12)"
 try="${2:-}"
 if [ -n "$try" ] && [ "${SKIP_BROWSER:-0}" != 1 ]; then
   key=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
@@ -53,7 +56,7 @@ with Box() as box:
 PY
   out="$(OPSBOX_TRY_DOMAIN=check.test OPSBOX_TRY_OPERATOR=operator OPSBOX_TRY_NGINX_PORT=$((port + 2)) OPSBOX_TRY_KEY_DEMO="$key" \
         bash "$try" "$t/try/arrive.py" --out "$t/try/out" 2>&1)"; code=$?
-  check "opsbox-try: the operator arrives signed in at the app's own https address" "$([ "$code" = 0 ] && printf '%s' "$out" | grep -q 'OWNER:.*Signed in as operator' && printf '%s' "$out" | grep -q 'ADDRESS: https://demo.check.test/' && echo ok)" "$out"
+  check "opsbox-try: the operator arrives signed in at the app's own https address" "$([ "$code" = 0 ] && printf '%s' "$out" | gq 'OWNER:.*Signed in as operator' && printf '%s' "$out" | gq 'ADDRESS: https://demo.check.test/' && echo ok)" "$out"
   check "opsbox-try: somebody else is not signed in, and a picture is left to look at" "$(printf '%s' "$out" | grep 'GUEST:' | grep -vq 'Signed in' && [ -s "$t/try/out/01-owner.png" ] && echo ok)" "$out"
   cat > "$t/try/wrongkey.py" <<'PY'
 from box import Box
@@ -62,11 +65,11 @@ with Box() as box:
 PY
   out="$(OPSBOX_TRY_DOMAIN=check.test OPSBOX_TRY_OPERATOR=operator OPSBOX_TRY_NGINX_PORT=$((port + 2)) OPSBOX_TRY_KEY_DEMO="$(printf '%064d' 7)" \
         bash "$try" "$t/try/wrongkey.py" --out "$t/try/out2" 2>&1)"; code=$?
-  check "opsbox-try: a pass signed with another key is refused by the app, and the trial fails" "$([ "$code" != 0 ] && printf '%s' "$out" | grep -q 'refused the operator' && echo ok)" "$out"
+  check "opsbox-try: a pass signed with another key is refused by the app, and the trial fails" "$([ "$code" != 0 ] && printf '%s' "$out" | gq 'refused the operator' && echo ok)" "$out"
 fi
 # The starting look, the message form and word to the owner (docs/ADR/0034).
 css="$(ask "$port" / | grep -o '/static/app/app[^"]*\.css' | head -1)"
-check "the starting page wears the template's one stylesheet" "$([ -n "$css" ] && ask "$port" "$css" | grep -q -- '--accent' && echo ok)" "$css"
+check "the starting page wears the template's one stylesheet" "$([ -n "$css" ] && ask "$port" "$css" | gq -- '--accent' && echo ok)" "$css"
 out="$(D exec -i "$name" python manage.py shell <<'PY' 2>&1
 import glob, json
 from django.test import Client

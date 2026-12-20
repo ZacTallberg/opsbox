@@ -91,6 +91,9 @@ if command -v "$SMARTCTL" >/dev/null 2>&1; then
     used=$(printf '%s\n' "$out" | awk '/^Percentage Used:/ {gsub(/%/, "", $3); print $3}')
     spare=$(printf '%s\n' "$out" | awk '/^Available Spare:/ {gsub(/%/, "", $3); print $3}')
     media=$(printf '%s\n' "$out" | awk -F: '/^Media and Data Integrity Errors/ {gsub(/[ ,]/, "", $2); print $2}')
+    # A disk that tells nothing of itself (a rented server's virtual disk, a card reader) is passed
+    # over: there is no health to read, and a line of question marks says nothing.
+    [ -n "$health$used$crit" ] || continue
     words="/dev/$dev: health ${health:-?}, ${used:-?}% of its rated life used, spare ${spare:-?}%, ${media:-?} media errors."
     if [ "${health:-PASSED}" != PASSED ] || [ "${crit:-0x00}" != 0x00 ] || [ "${media:-0}" != 0 ] || [ "${spare:-100}" -lt 20 ]; then
       report "disk-$dev" bad "$words This is the only disk: copy what matters off it and replace it."
