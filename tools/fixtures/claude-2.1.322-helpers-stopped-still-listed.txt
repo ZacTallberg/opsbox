@@ -1,0 +1,45 @@
+
+❯ Test of a console. Do exactly this and nothing else: (1) start two background helper agents (Agent tool, run in the background), each told only to run the shell command "sleep
+  150" and then reply DONE; (2) start one shell command in the background: sleep 400; (3) then reply with the single word STARTED and end your turn. Do not wait for anything.
+
+● 2 background agents launched (↓ to manage)
+   ├ Sleep helper 1
+   └ Sleep helper 2
+
+● Bash(sleep 400)
+  ⎿  Running in the background (↓ to manage)
+
+● STARTED
+
+✻ Waiting for 2 background agents to finish
+
+● Agent "Sleep helper 1" is waiting on its own background work · 6s
+
+● First helper has reported an interim status: its sleep 150 is still running and it hasn't replied DONE yet. Nothing further for me to do.
+
+✻ Waiting for 1 background agent to finish
+
+● Agent "Sleep helper 2" is waiting on its own background work · 6s
+
+● Second helper is in the same state: its sleep 150 is still running and it hasn't replied DONE yet. The background sleep 400 is also still running.
+
+✻ Cooked for 10s · done 6:43 PM · 1 shell still running
+
+● All background agents stopped
+
+❯ 2 background agents were stopped by the user: "Sleep helper 1", "Sleep helper 2".
+
+● Both helper agents were stopped before either replied DONE. The background sleep 400 is still running as far as I know; I'm leaving it alone.
+
+✻ Cooked for 1s · done 6:43 PM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage                                                                 You've used 79% of your Fable limit · resets Dec 21, 10pm (UTC)
+
+  ● main
+  ◯ general-purpose  Sleep helper 1                                                                                                                           44s · ↓ 14.5k tokens
+  ◯ general-purpose  Sleep helper 2                                                                                                                           44s · ↓ 14.5k tokens
+
+

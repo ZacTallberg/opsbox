@@ -206,6 +206,118 @@ keys.clear()
 c._STOP_KEY.clear()
 t1, t2 = c.interrupt(S, B), c.interrupt(S, B)
 check("two taps on Stop press the key once", t1 == {"ok": True} and t2 == {"ok": True} and [a for a in keys if "C-c" in a] == [("send-keys", "-t", "@2", "C-c")], keys)
+# --- a stop stops all of it, and it stays stopped (ADR 0055) -----------------------------------
+# The helpers a chat has out are stopped with its turn: Claude Code's own key for that, pressed
+# twice, after the key that stops the turn. The chat is noted as stopped on its window.
+CHORD = ("send-keys", "-t", "@2", "C-x", "C-k")
+
+
+def settled(wid="@2"):
+    end = time.time() + 5
+    while time.time() < end and wid in c._STOPPING:
+        time.sleep(0.05)
+    time.sleep(0.5)  # the close watch for the turn their stopping starts (shortened below) has ended too
+    return wid not in c._STOPPING
+
+
+real_reading = (c._classify, c._helpers, c._stopped_helpers, c._read)
+c.STOP_WATCH = 0.3
+keys.clear()
+c._STOP_KEY.clear()
+c._read = lambda t, pane: {"activity": "working", "doing": "", "helpers": {"agents": 3 if t == "@2" else 0, "shells": 0}}
+c._stopped_helpers = lambda conv, now=None: (3 if keys.count(CHORD) >= 2 else 0, 0)
+c._classify = lambda pane: "idle"
+h1 = c.interrupt(S, B)
+done = settled()
+pressed = [a[3:] for a in keys if a[:1] == ("send-keys",)]
+noted = [a for a in keys if a[:1] == ("set-option",) and "@stopped" in a]
+check("Stop stops the chat's helpers with its turn (the key for the turn, then Claude Code's key for its helpers, twice) and notes the chat as stopped",
+      h1 == {"ok": True, "helpers": 3} and done and pressed == [("C-c",), ("C-x", "C-k"), ("C-x", "C-k")]
+      and len(noted) == 1 and noted[0][:5] == ("set-option", "-w", "-t", "@2", "@stopped") and noted[0][5].isdigit(), (h1, done, pressed, noted))
+# Its own turn over and helpers still out: there is no turn to stop, and the helpers are.
+keys.clear()
+c._STOP_KEY.clear()
+c._read = lambda t, pane: {"activity": "idle", "doing": "", "helpers": {"agents": 2 if t == "@2" else 0, "shells": 0}}
+h2 = c.interrupt(S, B)
+done = settled()
+pressed = [a[3:] for a in keys if a[:1] == ("send-keys",)]
+check("Stop for a chat whose turn is over while helpers are out stops the helpers and presses no key at its idle prompt",
+      h2 == {"ok": True, "helpers": 2} and done and pressed == [("C-x", "C-k"), ("C-x", "C-k")], (h2, done, pressed))
+# Helpers that do not stop at the first try are tried again, and then left: the page still offers Stop.
+keys.clear()
+c._STOP_KEY.clear()
+c._stopped_helpers = lambda conv, now=None: (0, 0)
+c._helpers = lambda pane: {"agents": 2, "shells": 0}
+c.interrupt(S, B)
+end = time.time() + 12
+while time.time() < end and "@2" in c._STOPPING:
+    time.sleep(0.1)
+check("helpers that do not stop are tried three times and no more", keys.count(CHORD) == 6 and "@2" not in c._STOPPING, keys.count(CHORD))
+
+# A chat the admin stopped does nothing more until the admin writes to it. A turn it starts by
+# itself (a helper reports, a command it left running ends) is stopped as it starts.
+STOPPED_AT = int(time.time()) - 20
+won = {"wid": "@2", "conv": B, "active": False, "stopped": STOPPED_AT}
+
+
+def says(kind, text, ago, **more):
+    at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - ago))
+    with open(os.path.join(c._PROJ, B + ".jsonl"), "a") as f:
+        f.write(json.dumps(dict({"type": kind, "timestamp": at, "message": {"content": text}}, **more)) + "\n")
+
+
+def looks(state="working"):
+    keys.clear()
+    c._classify = lambda pane: state
+    did = c.stopped_step(S, won)
+    return did, [a[3:] for a in keys if a[:1] == ("send-keys",)], [a for a in keys if a[:1] == ("set-option",)]
+
+
+c._WOKE.clear()
+quiet = looks()
+says("user", "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>", 60, origin={"kind": "task-notification"})
+before_stop = looks()
+says("user", "<task-notification>\n<task-id>b2</task-id>\n<status>completed</status>", 5, origin={"kind": "task-notification"})
+at_prompt = looks("idle")
+woke = looks()
+again = looks()
+says("user", "[Request interrupted by user]", 4)
+halted = looks()
+says("user", '2 background agents were stopped by the user: "a", "b".', 2, origin={"kind": "task-notification"})
+second = looks()
+says("user", "carry on with the list", 1, origin={"kind": "human"})
+spoke = looks()
+ok = quiet == (False, [], []) and before_stop == (False, [], []) and at_prompt == (False, [], []) and woke == (True, [("Escape",)], []) \
+    and again == (False, [], []) and halted == (False, [], []) and second == (True, [("Escape",)], []) \
+    and spoke[:2] == (False, []) and spoke[2] == [("set-option", "-w", "-u", "-t", "@2", "@stopped")]
+check("a stopped chat that starts a turn by itself is stopped again, once, and only while a turn is on its screen; "
+      "what woke it before the stop is not this; and once the admin has written to it, it is no longer a stopped chat",
+      ok, (quiet, before_stop, at_prompt, woke, again, halted, second, spoke))
+won_free = dict(won, stopped=0)
+keys.clear()
+c._classify = lambda pane: "working"
+says("user", "<task-notification>\n<task-id>b3</task-id>", 0, origin={"kind": "task-notification"})
+check("a chat nobody stopped is left to carry on when its helpers report", c.stopped_step(S, won_free) is False and keys == [], keys)
+c._classify, c._helpers, c._stopped_helpers, c._read = real_reading
+
+# Nothing is typed into a chat while its helpers are being stopped (the keys would be broken up),
+# and a message that does go in ends its being a stopped chat.
+spec3 = importlib.util.spec_from_file_location("console_api_3", sys.argv[1])
+c3 = importlib.util.module_from_spec(spec3)
+spec3.loader.exec_module(c3)
+keys3, typed3 = [], []
+c3._tmux = lambda *a, **kw: keys3.append(a) or R()
+c3._pane = lambda t, lines=0: IDLE
+c3._read = lambda t, pane: {"activity": "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+c3._type = lambda t, text: typed3.append((t, text)) or True
+c3._STOPPING["@5"] = time.time() + 5
+held = c3.send_text("@5", "while its helpers are being stopped")
+c3._STOPPING.clear()
+went = c3.send_text("@5", "after they have been")
+check("a message is held while a chat's helpers are being stopped, and one that goes in ends its being a stopped chat",
+      held == {"ok": False, "error": "stopping"} and went == {"ok": True} and typed3 == [("@5", "after they have been")]
+      and ("set-option", "-w", "-u", "-t", "@5", "@stopped") in keys3, (held, went, typed3, keys3))
+
 # tmux not answering which windows there are is not "there are none".
 listing = c._windows
 real_tmux_fake = c._tmux
@@ -600,4 +712,30 @@ real.LOGIN_SWITCH = ["printf", "%s\\n", "rm -rf /"]
 bad_name = real._switch("next", "own-model")
 check("the switch's answer is a sign-in's name or nothing, and a model's name is only ever a model's name",
       got_name == "own-model" or got_name == "second-one" and bad_name == "" and real._switch("next", "x; rm") == "", (got_name, bad_name))
+# ADR 0056: the sign-in in force written down as spent, then read far from the end of its week. A
+# reading taken after the mark outranks it and the mark goes; a reading from before it does not.
+with open(c.LOGIN_NOTE, "w") as f:
+    json.dump({"name": "second", "place": 2, "of": 3, "at": 100, "why": "chosen"}, f)
+c._SIGNINS["held"] = {"signins": []}
+def mark_then_read(read_at, used=0.01, note_at=100, sheet=None):
+    with open(c.LOGIN_NOTE, "w") as f:
+        json.dump({"name": "second", "place": 2, "of": 3, "at": note_at, "why": "chosen"}, f)
+    c._SIGNINS["held"] = {"signins": [{"name": "second", "windows": {"fable": sheet}}] if sheet else []}
+    with open(c.SPENT_FILE, "w") as f:
+        json.dump({"second": int(T0 + 5 * 86400), "third": int(T0 + 6 * 86400)}, f)
+    os.utime(c.SPENT_FILE, (T0, T0))
+    c._METER["held"] = {"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")),
+                        "windows": {"fable": {"used": used, "resets": int(T0 + 5 * 86400), "at": int(read_at)}}}
+    return c._held_back(T0 + 1000), sorted(json.load(open(c.SPENT_FILE)))
+KEPT = (True, ["second", "third"])
+fresh, stale = mark_then_read(T0 + 600), mark_then_read(T0 - 600)
+check("a reading of the sign-in in force taken after it was marked spent, far from the end, lifts the mark; an older reading does not",
+      fresh == (False, ["third"]) and stale == KEPT, (fresh, stale))
+gap, waver = mark_then_read(T0 + 600, note_at=T0 + 700), mark_then_read(T0 + 600, used=0.94)
+check("the last sign-in's reading, held until the service starts again, lifts nothing; nor does one wavering just under the line",
+      gap == KEPT and waver == KEPT, (gap, waver))
+row = {"used": 0.97, "resets": int(T0 + 5 * 86400), "at": int(T0 + 100)}
+older, newer = mark_then_read(T0 + 600, sheet=row), mark_then_read(T0 + 600, sheet=dict(row, at=int(T0 + 900)))
+check("a sheet row read before that reading does not hold the sign-in back, and one read after it does",
+      older[0] is False and newer[0] is True, (older, newer))
 sys.exit(1 if bad else 0)

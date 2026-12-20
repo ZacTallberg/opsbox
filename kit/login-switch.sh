@@ -121,7 +121,6 @@ reading() {  # <name> <model> <a folder of its own to run in>
   good_token "$tok" || return 0
   home="$( [ -n "$AGENT" ] && getent passwd "$AGENT" | cut -d: -f6 || echo "${HOME:-/root}")"
   # Not `mkdir -p`: a reading that starts after its caller was stopped must not make the folder again.
-  # Not `mkdir -p`: a reading that starts after its caller was stopped must not make the folder again.
   mkdir "$d" 2>/dev/null && chmod 755 "$d" || return 0
   (
     cd "$d" || exit 0
@@ -186,8 +185,9 @@ case "$verb" in
     # started again by a move to another sign-in, and takes a reading in flight down with it.
     cur="$(in_force || true)"; all="$(names)"; out="$(mktemp -d /tmp/login-switch.XXXXXX)"
     # Ended however this ends: readings still starting are stopped first, and the folder is removed
-    # again if one of them was writing into it as it went.
-    trap 'set +e; kill $(jobs -p) 2>/dev/null; rm -rf "$out" 2>/dev/null || { sleep 0.3; rm -rf "$out"; }; true' EXIT; trap 'exit 143' TERM INT HUP
+    # again if one of them was writing into it as it went. A second stop (sudo passes one on, a service's
+    # stop reaches every process) must not end the clean-up half way: it is not listened to by then.
+    trap 'trap "" TERM INT HUP; set +e; kill $(jobs -p) 2>/dev/null; rm -rf "$out" 2>/dev/null || { sleep 0.3; rm -rf "$out"; }; true' EXIT; trap 'exit 143' TERM INT HUP
     chmod 711 "$out"
     flock -u 8
     for n in $all; do reading "$n" "$arg" "$out/$n.d" > "$out/$n" 8>&- & done

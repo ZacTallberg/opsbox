@@ -559,6 +559,8 @@
   .qx:hover { background:var(--chip); color:var(--ink); }
   .send.stop svg { display:none; }
   .send.stop::after { content:''; width:11px; height:11px; border-radius:3px; background:var(--bg); }
+  .send.stop.going { opacity:.6; }
+  .send.stop.going::after { animation:dim .7s ease-in-out infinite; }
 
   /* ============ attachments: in the box before sending, in the message after, whole when tapped ============ */
   .atts { display:flex; gap:8px; padding:6px 4px 2px; overflow-x:auto; scrollbar-width:none; }
@@ -1177,9 +1179,12 @@
   // ---- composer ----
   // While the studio is working, Enter (or the arrow) holds a message in the queue, which the
   // control plane sends once the studio is done; "Send now" delivers it immediately instead, and
-  // the studio reads it at its next step. With an empty box the button is Stop.
-  var msg = $('msg'), sendBtn = $('send'), sendNowBtn = $('sendnow'), working = false;
-  var queueItems = [], hasQueue = false, sentAt = 0, stopping = false;
+  // the studio reads it at its next step. With an empty box the button is Stop: while the chat is
+  // at work, and while its own turn is over and helpers it sent out are still at theirs (`canStop`).
+  var msg = $('msg'), sendBtn = $('send'), sendNowBtn = $('sendnow'), working = false, canStop = false;
+  // `stopping` is when Stop was pressed, until the chat is seen to have stopped; `stopWith` the
+  // helpers the server said it stopped with it.
+  var queueItems = [], hasQueue = false, sentAt = 0, stopping = 0, stopWith = 0;
 
   // ---- attachments (ADR 0036) ----
   // A file is attached to the message, not written into it. It goes up at once and waits in the
@@ -1268,11 +1273,12 @@
   }
   function hasText() { return !!msg.value.trim() || atts().length > 0; }
   function updateComposer() {
-    var t = hasText(), stop = working && !t;
+    var t = hasText(), stop = canStop && !t;
     sendBtn.classList.toggle('stop', stop);
-    sendBtn.disabled = !(t || working);
-    sendBtn.setAttribute('aria-label', stop ? 'Stop' : (working && hasQueue ? 'Queue' : 'Send'));
-    sendBtn.title = stop ? 'Stop' : (working && hasQueue ? 'Queue: send when the work is done' : 'Send');
+    sendBtn.classList.toggle('going', stop && !!stopping);
+    sendBtn.disabled = !(t || canStop);
+    sendBtn.setAttribute('aria-label', stop ? (stopping ? 'Stopping' : 'Stop') : (working && hasQueue ? 'Queue' : 'Send'));
+    sendBtn.title = stop ? (stopping ? 'Stopping' : 'Stop') : (working && hasQueue ? 'Queue: send when the work is done' : 'Send');
     sendNowBtn.hidden = !(working && t && hasQueue);
     $('hint').textContent = working && hasQueue ? 'Enter to queue · Send now to deliver at the next step'
       : 'Enter to send · Shift+Enter for a new line';
@@ -1409,19 +1415,33 @@
   window.addEventListener('pageshow', function (e) { if (e.persisted) comeBack(); });
   function setSendMode(w) { if (w === working) return; working = w; updateComposer(); }
   sendBtn.onclick = function () { haptic();
-    if (working && !hasText()) {
+    if (canStop && !hasText()) {
       // Sending empties the box, which makes this same button Stop: the second tap of a double tap
       // on Send must not stop the chat the message has just gone to.
       if (stopping || Date.now() - sentAt < 700) return;
-      stopping = true;
-      api('/interrupt', { conv: lastLiveId || undefined }).then(function (r) {
-        stopping = false;
-        toast(r && r.restarted ? 'Stopped. It was not responding, so it was started afresh' : r && r.idle ? 'It had already stopped' : r && r.ok ? 'Stopped' : 'Nothing to stop: it is not running'); poll(); pollMessages();
-      }).catch(function () { stopping = false; toast('Could not stop it: no answer from the server. Try again'); });
+      beginStop();
       return;
     }
     doSend(false);
   };
+  // Stop is said the moment it is pressed, before any answer from the server: the button, the state
+  // beside the chat's name and the working line all say "stopping". They say so until a status
+  // shows the chat with nothing running (its helpers are stopped with it), and "Stopped" is said then.
+  // On 2026-12-18 nothing on the page moved until the server answered, and after that it went on
+  // saying helpers were working: a stop that looked like a broken button.
+  function endStop(say) { stopping = 0; stopWith = 0; updateComposer(); paintAct(); if (say) toast(say); }
+  function beginStop() {
+    var mine = stopping = Date.now(), from = lastLiveId;
+    stopWith = 0; updateComposer(); $('statetext').textContent = 'stopping…'; paintAct();
+    api('/interrupt', { conv: from || undefined }, 12000).then(function (r) {
+      if (stopping !== mine || from !== lastLiveId) return;
+      if (!r || !r.ok) { endStop('Nothing to stop: it is not running'); poll(); return; }
+      if (r.restarted || r.idle) { endStop(r.restarted ? 'Stopped. It was not responding, so it was started afresh' : 'It had already stopped'); poll(); pollMessages(); return; }
+      stopWith = r.helpers || 0;
+      [120, 500, 1100, 2000, 3200].forEach(function (ms) { setTimeout(function () { if (stopping === mine) poll(); }, ms); });
+    }).catch(function () { if (stopping === mine) endStop('Could not stop it: no answer from the server. Try again'); });
+    setTimeout(function () { if (stopping === mine) { endStop('It has not stopped yet. Try Stop again'); poll(); } }, 12000);
+  }
   sendNowBtn.onclick = function () { doSend(true); };
 
   var queueEl = $('queue'), lastQueueKey = '', boxUp = true;
@@ -2756,7 +2776,7 @@
     function put(id, text) { if ($(id)) $(id).textContent = text || ''; }
     function clockIn(id, secs) { if ($(id)) $(id).innerHTML = secs == null ? '' : esc2(fmtDur(secs)).replace(/([a-z]+)/g, '<small>$1</small>'); }
     if (job) {
-      put('chatactx', job.text || SITE.jobText || 'A longer step is still running in the background. It is picked up when it finishes.');
+      put('chatactx', stopping ? 'Stopping…' : job.text || SITE.jobText || 'A longer step is still running in the background. It is picked up when it finishes.');
       clockIn('chatacttm', job.since ? Date.now() / 1000 - job.since : null);
       put('chatactcnt'); put('chatactnote'); put('chatactslow'); put('chatactstep');
       return;
@@ -2779,6 +2799,7 @@
       d.slow = 'Nothing has moved for ' + fmtDur(act.stuck + gone) + '. ' + (act.restartIn < 0
         ? 'Starting it again has not helped, or its screen is not one the console can read. It needs you: Stop starts it afresh at its prompt.'
         : 'It is started again ' + (act.restartIn - gone > 1 ? 'in ' + fmtDur(act.restartIn - gone) : 'in a moment') + ' and carries on from where it was.'); }
+    if (stopping) { d.text = 'Stopping…'; d.note = ''; d.slow = ''; }
     put('chatactx', d.text);
     clockIn('chatacttm', act.at ? act.base + (Date.now() - act.at) / 1000 : null);
     put('chatactcnt', d.count); put('chatactnote', d.note); put('chatactslow', d.slow); put('chatactstep', d.step);
@@ -2908,10 +2929,19 @@
         if (!bgSince) bgSince = Math.round(Date.now() / 1000);
         act.job = { running: 1, since: bgSince, helpers: helpers.agents, text: helpers.agents
           ? plural(helpers.agents, 'helper') + (helpers.agents === 1 ? ' is' : ' are') + ' still working. It carries on by itself when they report.'
+          // A chat he stopped does nothing more until he writes to it; a command it had left running is not stopped with it.
+          : s.stopped ? 'You stopped this. ' + plural(helpers.shells, 'command') + ' it started ' + (helpers.shells === 1 ? 'is' : 'are') + ' still running, and nothing more happens here until you write.'
           : plural(helpers.shells, 'command') + ' it started ' + (helpers.shells === 1 ? 'is' : 'are') + ' still running in the background.' };
       } else if (act.on || !(helpers.agents || helpers.shells)) bgSince = 0;
-      if (act.job) $('statetext').textContent = act.job.helpers ? 'helpers working…' : 'still running…';
+      if (act.job) $('statetext').textContent = act.job.helpers ? 'helpers working…' : s.stopped ? 'stopped' : 'still running…';
       if (act.job && act.job.helpers) $('dot').className = 'dot working';
+      // Stop is offered for as long as anything of the chat's is at work: its own turn, or helpers it sent out.
+      var stoppable = s.activity === 'working' || (s.activity === 'idle' && helpers.agents > 0);
+      if (stoppable !== canStop) { canStop = stoppable; updateComposer(); }
+      if (stopping) {
+        if (stoppable) $('statetext').textContent = 'stopping…';
+        else { var with_ = stopWith; endStop(with_ ? 'Stopped, with its ' + plural(with_, 'helper') : 'Stopped'); pollMessages(); }
+      }
       paintAct();
       if (s.activity !== 'needs-you') permAnswered = 0;
       showPermission(s.activity === 'needs-you' ? (s.permission || { reason: 'confirm this action' }) : null);
@@ -3216,7 +3246,7 @@
     if (carry) { msg.value = ''; }
     if (!first) { keepNow(); touchSeen(); keepDraft(); }
     if (lastLiveId === freshId && id !== lastLiveId) setFresh('');
-    stopping = false;
+    stopping = 0; stopWith = 0; canStop = false;
     lastLiveId = id; try { localStorage.setItem('con.view', id); } catch (e) {}
     if (emptied) moveAtts(emptied, id);
     pendingUsers = []; pendFrom = {}; lastChatKey = ''; openGroups = {}; openAsks = {}; hintTitle = title || '';

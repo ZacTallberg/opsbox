@@ -154,6 +154,8 @@ def status(conv=None):
         s["usage"] = state["usage"]
     if state.get("login"):
         s["login"] = state["login"]
+    if state.get("stopped"):
+        s["stopped"] = True
     if state.get("asking"):
         s["asking"] = state["asking"]
         s["background"]["needs_you"] = len(state["asking"])
@@ -307,7 +309,15 @@ def handle(route):
         elif p == "/warm":
             out = {"ok": True}
         elif p == "/interrupt":
+            # As the service answers: the helpers it stops with the turn are counted (ADR 0055).
             out = {"ok": True}
+            if (state.get("helpers") or {}).get("agents"):
+                out["helpers"] = state["helpers"]["agents"]
+            if state.get("stop_stops"):
+                state["work"] = None; state["helpers"] = None; state["stopped"] = True; state["rev"] += 1
+            if state.get("hold_stop"):
+                state["held_stop"] = route  # answered later by the check: the page must not wait for it
+                return
         elif p == "/respond" and state.get("respond_changed"):
             state["perm"] = state.pop("respond_changed"); out = {"ok": False, "error": "changed"}
         elif p == "/respond":
@@ -684,12 +694,14 @@ with sync_playwright() as pw:
           and [m.get("text") for m in MSGS[A]].count("goes when the server is back") == 1, (said, again))
     # A message the server refuses comes back to the box above what has been typed since: before,
     # it was thrown away if the box was no longer empty.
-    state["fail"]["/submit"] = 1
+    # Its tries fail until the second thought is typed, so the refusal cannot come before it does.
+    state["fail"]["/submit"] = 99
     state["refuse"] = "queue full"
     page.fill("#msg", "first thought")
     page.click("#send")
     page.wait_for_selector(".entry.pending", timeout=8000)
     page.fill("#msg", "second thought")
+    state["fail"]["/submit"] = 0
     page.wait_for_function("document.getElementById('toast').textContent.indexOf('queue is full') >= 0", timeout=12000)
     box = page.input_value("#msg")
     state["refuse"] = None
@@ -847,23 +859,63 @@ with sync_playwright() as pw:
     MSGS[A].append({"role": "user", "text": "a double tap", "midturn": True, "at": now})
     state["rev"] += 1
     page.wait_for_function("!document.querySelector('.entry.pending')", timeout=8000)
+    # Stop is said the moment it is tapped (ADR 0055). The server's answer is held back here, and
+    # the page already says so; on 2026-12-18 nothing on it moved until the answer came, and then
+    # it went on saying the helpers were working.
+    stop_view = """(function(){var b=document.getElementById('send');return [b.getAttribute('aria-label'), b.classList.contains('stop'), b.classList.contains('going'), b.disabled,
+      document.getElementById('statetext').textContent, (document.getElementById('chatactx')||{}).textContent||''];})()"""
+    state["hold_stop"] = True
     page.click("#send")
-    page.wait_for_function("document.getElementById('toast').textContent.indexOf('Stopped') >= 0", timeout=8000)
-    check("a double tap on Send sends once and stops nothing; Stop stops the chat on this page",
-          after_double == [1, 0] and posted("/interrupt") == [{"conv": A}], (after_double, posted("/interrupt")))
+    said = page.evaluate(stop_view)
+    page.wait_for_timeout(1500)  # statuses that still say "working" come back meanwhile: it goes on saying stopping
+    waiting = page.evaluate(stop_view)
+    page.screenshot(path="/out/console-stopping-390.png")
+    state["hold_stop"] = False
     state["midwork"] = None
     state["work"] = None
+    state["helpers"] = None
+    state["stopped"] = True
+    state["rev"] += 1
+    state.pop("held_stop").fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "helpers": 6}))
+    page.wait_for_function("document.getElementById('toast').textContent.indexOf('Stopped, with its 6 helpers') >= 0", timeout=8000)
+    after = page.evaluate(stop_view)
+    check("a double tap on Send sends once and stops nothing; Stop stops the chat on this page",
+          after_double == [1, 0] and posted("/interrupt") == [{"conv": A}], (after_double, posted("/interrupt")))
+    check("Stop is said the moment it is tapped, before the server answers, and until the chat is seen stopped; then the page says it stopped, with its helpers (ADR 0055)",
+          said == ["Stopping", True, True, False, "stopping…", "Stopping…"] and waiting == said
+          and after[:4] == ["Send", False, False, True] and "ready" in after[4], (said, waiting, after))
+    # Its own turn over and helpers still out: they are what there is to stop, so Stop is offered.
+    state["stopped"] = False
+    state["helpers"] = {"agents": 6, "shells": 0}
+    state["rev"] += 1
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('helpers working') >= 0", timeout=8000)
     line = page.inner_text("#chatactx")
+    offered = page.evaluate(stop_view)
     page.wait_for_timeout(9000)
     check("with its own turn over and helpers still at it, the chat says they are still working and is not called cut off",
           line.startswith("6 helpers are still working") and page.is_visible("#chatact") and page.query_selector(".cutcard") is None
           and "dot working" in page.get_attribute("#dot", "class"), (line, page.inner_text("#chat")[-200:]))
+    stops = len(posted("/interrupt"))
+    state["stop_stops"] = True
+    page.evaluate("document.getElementById('toast').textContent = ''")
+    page.click("#send")
+    page.wait_for_function("document.getElementById('toast').textContent.indexOf('Stopped, with its 6 helpers') >= 0"
+                           " && document.getElementById('statetext').textContent.indexOf('stopping') < 0", timeout=8000)
+    state["stop_stops"] = False
+    check("Stop is offered while only its helpers are at work, and stops them (ADR 0055)",
+          offered[:4] == ["Stop", True, False, False] and len(posted("/interrupt")) == stops + 1 and "ready" in page.inner_text("#statetext"),
+          (offered, posted("/interrupt")[stops:], page.inner_text("#statetext")))
     del MSGS[A][had:]
     TAIL[A].clear(); TAIL[A].update(was)
     state["helpers"] = {"agents": 0, "shells": 2}
     state["rev"] += 1; state["gen"] += 1
     page.wait_for_function("(document.getElementById('chatactx') || {}).textContent.indexOf('2 commands it started are still running') >= 0", timeout=8000)
+    left = [page.inner_text("#chatactx"), page.inner_text("#statetext")]
+    check("a stopped chat with commands still running says it was stopped and that nothing more happens until he writes (ADR 0055)",
+          left[0].startswith("You stopped this. 2 commands it started are still running") and "until you write" in left[0] and left[1] == "stopped", left)
+    state["stopped"] = False
+    state["rev"] += 1
+    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('still running') >= 0", timeout=8000)
     state["helpers"] = None
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
     check("commands it left running are named too, and the line goes when nothing is left", not page.is_visible("#chatact") and page.query_selector(".cutcard") is None)

@@ -32,7 +32,7 @@ Endpoints (all JSON):
   POST /new                 start a fresh conversation in its own window
   POST /resume {id}         show another conversation: its running window, or a new one for it
   POST /dismiss {id}        leave a cut off chat as it is: not marked unfinished, not restarted
-  POST /interrupt           send ctrl-c to the live session
+  POST /interrupt           stop a chat: its turn, and the helper agents it has out (ADR 0055)
 
 A site studio that publishes one site also has, switched on by CONSOLE_FEATURES (comma separated):
   versions   GET /deploys /versions /undo-status, POST /undo {n} (runs CONSOLE_UNDO_CMD <n>)
@@ -452,8 +452,9 @@ def _set_sidecar(s, sid):
 
 
 def _windows(s):
-    """Every chat running in this admin's session: [{wid, conv, active}]."""
-    r = _tmux("list-windows", "-t", s, "-F", "#{window_id}\t#{window_active}\t#{@conv}", timeout=6)
+    """Every chat running in this admin's session: [{wid, conv, active, stopped}]. `stopped` is when
+    the admin stopped the chat, for as long as nothing has been written to it since (0 otherwise)."""
+    r = _tmux("list-windows", "-t", s, "-F", "#{window_id}\t#{window_active}\t#{@conv}\t#{@stopped}", timeout=6)
     if r.returncode == 124:
         raise TmuxSilent(s)
     if r.returncode != 0:
@@ -461,8 +462,9 @@ def _windows(s):
     out = []
     for line in r.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) == 3 and parts[0].startswith("@"):
-            out.append({"wid": parts[0], "active": parts[1] == "1", "conv": parts[2].strip()})
+        if len(parts) == 4 and parts[0].startswith("@"):
+            out.append({"wid": parts[0], "active": parts[1] == "1", "conv": parts[2].strip(),
+                        "stopped": int(parts[3]) if parts[3].strip().isdigit() else 0})
     if len(out) == 1 and not out[0]["conv"]:
         # A window started by a launcher from before windows carried their id: it is the session's
         # only chat, the one the sidecar names.
@@ -897,6 +899,12 @@ def _read(target, pane):
     if pane is None:
         return {"activity": "offline", "doing": "", "helpers": dict(_NO_HELPERS)}
     out = {"activity": _classify(pane), "doing": _last_line(pane), "helpers": _helpers(pane)}
+    if out["helpers"]["agents"]:
+        # Claude Code goes on listing a helper for about half a minute after the admin stopped it.
+        # Its own note of the helper says at once that it was stopped: those are not at work.
+        gone, since = _stopped_helpers(_conv_of(target))
+        if gone:
+            out["helpers"]["agents"] = min(out["helpers"]["agents"], max(out["helpers"]["agents"] - gone, since))
     if out["activity"] in ("idle", "error"):
         span, _, conv = _writing(target)
         if span >= MOVING_FOR and _open_tail(conv):
@@ -916,6 +924,12 @@ def _read(target, pane):
                 out.update(activity="idle", by="still")
                 _note_misread(conv, pane, "screen read as working after the chat had finished")
     return out
+
+
+def _conv_of(target):
+    """The conversation id of a window (or of a session's chat on screen), "" when tmux cannot say."""
+    r = _tmux("display-message", "-p", "-t", target, "#{@conv}", timeout=6)
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def _live_activity(s):
@@ -1857,9 +1871,17 @@ def _said(text, room=0):
 def _typed(o):
     """Whether a transcript `user` row is something the admin typed. Claude Code also records as
     `user` rows the summary it writes when it condenses a long chat, image notes and its own
-    reminders: those are for the agent, never the admin's words."""
+    reminders: those are for the agent, never the admin's words. So is what it tells the agent about
+    its helpers and background commands ("2 background agents were stopped by the user: ..."), which
+    it marks as coming from a task, in plain words with no tag around them."""
     return not (o.get("isMeta") or o.get("isCompactSummary") or o.get("isVisibleInTranscriptOnly")
-                or o.get("isSidechain"))
+                or o.get("isSidechain") or _from_a_job(o))
+
+
+def _from_a_job(o):
+    """Whether a `user` row is word from a helper or background command, not from a person."""
+    origin = o.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") not in (None, "human")
 
 
 def _at(o):
@@ -2121,23 +2143,51 @@ def _helper_notes(conv):
         return {}
     # Read again when the folder has changed, and in any case after a few seconds: a folder's time
     # moves in steps of a few milliseconds, and a note replaced inside one step would be missed.
+    return _helper_notes_read(d, seen)[1]
+
+
+def _helper_notes_read(d, seen):
     hit = _HELPER_NOTES.get(d)
     if not hit or hit[0] != seen or time.time() - hit[2] > 3:
-        found = {}
+        found, stopped, going = {}, [], []
         for name in os.listdir(d):
             if name.startswith("agent-") and name.endswith(".meta.json"):
                 try:
                     with open(os.path.join(d, name), encoding="utf-8") as f:
+                        at = os.fstat(f.fileno()).st_mtime
                         note = json.load(f)
                 except (OSError, ValueError):
                     continue
                 if isinstance(note, dict) and isinstance(note.get("toolUseId"), str):
                     found[note["toolUseId"]] = (name[len("agent-"):-len(".meta.json")], note.get("finished") is True,
                                                   _one_line(str(note.get("description") or ""), 120))
+                if isinstance(note, dict):
+                    if note.get("stoppedByUser") is True:
+                        stopped.append(at)
+                    elif note.get("finished") is not True:
+                        going.append(at)
         while len(_HELPER_NOTES) >= 24:
             _HELPER_NOTES.pop(next(iter(_HELPER_NOTES)))
-        hit = _HELPER_NOTES[d] = (seen, found, time.time())
-    return hit[1]
+        hit = _HELPER_NOTES[d] = (seen, found, time.time(), stopped, going)
+    return hit
+
+
+LINGER = 60  # seconds Claude Code may go on listing a helper the admin has stopped (about 30 were seen)
+
+
+def _stopped_helpers(conv, now=None):
+    """(how many of a chat's helpers the admin stopped within the last LINGER seconds, how many it has
+    started since the last of those and not finished). Read from Claude Code's notes of its helpers,
+    which say a helper was stopped the moment it is; its screen lists it for a while longer."""
+    d = os.path.join(_PROJ, conv, "subagents") if _transcript(conv) else ""
+    try:
+        seen = os.stat(d).st_mtime_ns
+    except OSError:
+        return 0, 0
+    now = time.time() if now is None else now
+    _, _, _, stopped, going = _helper_notes_read(d, seen)
+    lately = [at for at in stopped if now - at < LINGER]
+    return (len(lately), sum(1 for at in going if at > max(lately))) if lately else (0, 0)
 
 
 def _helper_of(conv, sid):
@@ -2513,11 +2563,13 @@ def _feed(st, o):
             txt = _clean_user(a.get("prompt") if isinstance(a.get("prompt"), str) else _text_of(a.get("prompt")))
             if txt:
                 out.append({"role": "user", "text": txt, "midturn": True, "at": _at(o)})
+                tail["typed"], tail["woke"] = _at(o) or tail.get("typed", 0), 0
         return
     if t == "user":
         raw = (_text_of(c) if isinstance(c, list) else c) or ""
         if raw.strip().startswith("[Request interrupted"):
             tail["open"] = tail["stopped"] = True
+            tail["woke"] = 0
         # A step's result is not a message. It says where the result is, and how the step went.
         if isinstance(c, list) and any(isinstance(p, dict) and p.get("type") == "tool_result" for p in c):
             for p in c:
@@ -2531,11 +2583,16 @@ def _feed(st, o):
                         step["card"]["took"] = took
             return
         if not _typed(o):
+            # Word from a helper or a background command starts a turn nobody asked for: `woke` is
+            # when, until that turn ends or a person writes (see stopped_step).
+            if _from_a_job(o) and not o.get("isSidechain") and raw.strip():
+                tail["woke"] = _at(o) or 1
             return
         txt = _clean_user(raw)
         if txt:
             out.append({"role": "user", "text": txt, "at": _at(o)})
             tail["open"], tail["stopped"], tail["failed"] = True, False, False
+            tail["typed"], tail["woke"] = _at(o) or tail.get("typed", 0), 0
             st["asked"] = True
     elif t == "assistant" and isinstance(c, list):
         failed = bool(o.get("isApiErrorMessage"))
@@ -2567,6 +2624,7 @@ def _feed(st, o):
             out.append({"role": "assistant", "blocks": blocks, "at": _at(o), **({"end": True} if ended else {})})
         if ended:
             tail["open"] = tail["stopped"] = False
+            tail["woke"] = 0
         elif st["asked"] or failed:
             tail["open"] = True
 
@@ -2909,6 +2967,12 @@ def send_text(s, text):
         return {"ok": False, "error": "waiting-on-approval"}
     if _bypass_notice(pane):
         return {"ok": False, "error": "notice"}
+    if _STOPPING:
+        wid = s if str(s).startswith("@") else _tmux("display-message", "-p", "-t", s, "#{window_id}", timeout=6).stdout.strip()
+        if time.time() < _STOPPING.get(wid, 0):
+            # Its helpers are being stopped with keys of their own: text typed between them would
+            # break them up. It is held, and goes in a moment later.
+            return {"ok": False, "error": "stopping"}
     if _starting(s, pane) or _box(pane or "") is None:
         # No input box on screen: an agent that is starting, or one that has just ended and is
         # being started again in its window. Text typed now is lost. It is held until the box is there.
@@ -2939,6 +3003,8 @@ def _send_typed(s, text):
             _tmux("send-keys", "-t", s, "Enter")
     except (OSError, subprocess.SubprocessError):
         pass
+    # Written to again: it is no longer a chat the admin stopped (see stopped_step).
+    _tmux("set-option", "-w", "-u", "-t", s, "@stopped")
     _site("sent", s, text)
     return {"ok": True}
 
@@ -3284,6 +3350,8 @@ def dispatcher_loop():
                 for w in wins:
                     with _guard("the dispatcher", s, w["conv"]):
                         _site("tick", s, w)
+                        if w.get("stopped"):
+                            stopped_step(s, w)
                         dispatch_step(s, w, states.setdefault((s, w["wid"], w["conv"]), {"idle_streak": 0, "waiting_since": 0.0}))
                         if n % 2 == 0 and NOTES and w["conv"] and _open_tail(w["conv"]):
                             notes_step(w)  # only while a request is being answered: what an old turn left on screen is not this turn's
@@ -3326,17 +3394,108 @@ def interrupt(s, conv=""):
                 _KEEPER.setdefault(w["conv"], {}).update(moved=time.time(), revive=False, saw=False, state="", froze=None)
                 _keeper_log(s, w["conv"], "stopped by the admin while not responding: agent started afresh")
             return {"ok": True, "restarted": True}
-        if la.get("activity") in ("idle", "error") and not _agents(la) and not _open_tail(w["conv"]):
+        agents = _agents(la)
+        own = la.get("activity") not in ("idle", "error") or _open_tail(w["conv"])
+        if not own and not agents:
             return {"ok": True, "idle": True}
         if time.time() - _STOP_KEY.get(w["wid"], 0) < 4:
             return {"ok": True}  # the key went in a moment ago; a second would end the agent
         if len(_STOP_KEY) > 64:
             _STOP_KEY.clear()
-        _STOP_KEY[w["wid"]] = time.time()
+        _STOP_KEY[w["wid"]] = now = time.time()
         conv = w["conv"]
+        # Stopped means stopped until the admin writes to it again: noted on its window, so that a
+        # turn it starts by itself (see stopped_step) is stopped too, and a restart of this service
+        # does not forget.
+        _tmux("set-option", "-w", "-t", w["wid"], "@stopped", str(int(now)))
         threading.Timer(2.0, lambda: (dismiss(s, conv), _KEEPER.get(conv, {}).update(saw=False, revive=False))).start()
+        if own:
+            _tmux("send-keys", "-t", w["wid"], "C-c")
+        if agents:
+            if len(_STOPPING) > 64:
+                _STOPPING.clear()
+            _STOPPING[w["wid"]] = now + 6
+            threading.Thread(target=_stop_helpers, args=(s, dict(w, stopped=int(now)), agents), daemon=True).start()
+            return {"ok": True, "helpers": agents}
+        return {"ok": True}
     _tmux("send-keys", "-t", w["wid"] if w else s, "C-c")
     return {"ok": True}
+
+
+# --- a stop stops all of it, and it stays stopped (ADR 0055) ------------------------------
+# The key that stops a turn leaves the chat's helper agents running, and Claude Code starts the chat
+# again by itself when one of them reports, or when a command it left in the background ends. On
+# 2026-12-18 the operator stopped a chat that had four helpers out: its turn ended within half a
+# second and the page went on saying "4 helpers are still working. It carries on by itself when they
+# report." So a stop also stops the helpers (Claude Code's own key for that, pressed twice), and a
+# chat the admin stopped does nothing more until the admin writes to it: a turn it starts by itself
+# in the meantime is stopped as it starts. Commands it left running are not touched; what they
+# report waits for the admin's next message.
+_STOPPING = {}  # window -> until when its helpers are being stopped: nothing is typed into it meanwhile
+_WOKE = {}      # window -> (the turn it started by itself, when that turn was last stopped, how many times)
+STOP_WATCH = 6  # seconds a chat is watched closely after its helpers are stopped, for the turn that starts
+
+
+def _stop_helpers(s, w, agents):
+    """Stop the helper agents of a chat the admin has just stopped, then the turn that Claude Code
+    starts to tell the agent so."""
+    wid, conv = w["wid"], w["conv"]
+    done = False
+    try:
+        before = _stopped_helpers(conv)[0], (_pane(wid) or "").count("All background agents stopped")
+        time.sleep(0.15)
+        for _ in range(3):
+            # The first press asks "again to stop background agents"; the second stops them.
+            _tmux("send-keys", "-t", wid, "C-x", "C-k")
+            time.sleep(0.25)
+            _tmux("send-keys", "-t", wid, "C-x", "C-k")
+            end = time.time() + 1.5
+            while time.time() < end and not done:
+                time.sleep(0.15)
+                pane = _pane(wid) or ""
+                done = _stopped_helpers(conv)[0] > before[0] or pane.count("All background agents stopped") > before[1] \
+                    or not _helpers(pane)["agents"]
+            if done:
+                break
+        _keeper_log(s, conv, "stopped by the admin with %d helper(s) out: %s" % (agents, "they were stopped too" if done else "they could not be stopped"))
+    finally:
+        _STOPPING.pop(wid, None)
+    end = time.time() + STOP_WATCH
+    while time.time() < end and not stopped_step(s, w):
+        time.sleep(0.2)
+
+
+def stopped_step(s, w, now=None):
+    """One look at a chat the admin stopped and has not written to since. If it has started a turn
+    by itself (on word from a helper or a background command) and is at work on it, that turn is
+    stopped. Returns True when the key was pressed."""
+    at, wid, conv = w.get("stopped") or 0, w["wid"], w.get("conv")
+    if not at or not conv:
+        return False
+    with _READ_LOCK:
+        r = _reader(_transcript(conv))
+        tail = dict(r["tail"]) if r else {}
+    if (tail.get("typed") or 0) > at:
+        # Written to since, from the terminal view: it is no longer a stopped chat.
+        _tmux("set-option", "-w", "-u", "-t", wid, "@stopped")
+        return False
+    woke = tail.get("woke") or 0
+    if woke < at - 1:
+        return False
+    now = time.time() if now is None else now
+    was = _WOKE.get(wid)
+    if was and was[0] == woke and (was[2] >= 3 or now - was[1] < 3):
+        return False
+    # Only on its own screen's word that a turn is running: the key does nothing to a turn, and
+    # pressed twice at a prompt it opens a list that stands in the way of the next message.
+    if _classify(_pane(wid) or "") != "working":
+        return False
+    _tmux("send-keys", "-t", wid, "Escape")
+    if len(_WOKE) > 64:
+        _WOKE.clear()
+    _WOKE[wid] = (woke, now, (was[2] if was and was[0] == woke else 0) + 1)
+    _keeper_log(s, conv, "stopped by the admin, it started again by itself on word from a helper or a background command: stopped again")
+    return True
 
 
 def _quiet_seconds(s, conv=""):
@@ -4222,7 +4381,35 @@ def _spent_keep(name, resets, now):
 def _held_back(now):
     """Not the time to go back to the console's own model: the reading held says it is within
     RESERVE of the end of its week on the sign-in in force, or that sign-in was found so before."""
-    return _near_end(_own_week(), now) or (login_now().get("name") or "") in _spent(now)
+    note = login_now()
+    w, name = _own_week(), note.get("name") or ""
+    if _near_end(w, now) or name not in _spent(now):
+        return _near_end(w, now)
+    # A reading of that week outranks the mark (ADR 0056: the week was started again early, or he put
+    # a fresh account in force under that name) when it was taken after the mark was written and after
+    # this sign-in was put in force (until this service starts again on it, the reading held is the
+    # last sign-in's), and is well clear of the line, so that a reading wavering at it moves nothing.
+    marks = _spent_file(now)
+    try:
+        marked = os.path.getmtime(SPENT_FILE) if name in marks else 0
+    except OSError:
+        marked = now
+    read = (w or {}).get("at") or 0
+    if not w or read <= max(marked, note.get("at") or 0) or w["used"] >= 1 - 2 * RESERVE:
+        return True
+    for e in _signins_held().get("signins", []):
+        r = e["windows"].get("fable")
+        if e["name"] == name and _near_end(r, now) and (r.get("at") or 0) >= read:
+            return True  # the sheet read it near the end later still
+    if name in marks:
+        marks.pop(name)
+        try:
+            with open(SPENT_FILE + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(marks, f)
+            os.replace(SPENT_FILE + ".tmp", SPENT_FILE)
+        except OSError:
+            return True
+    return False
 
 
 def _in_place(wid, model):
@@ -5279,6 +5466,8 @@ def status(s, conv=""):
         # Seconds its screen has read working without moving: a frozen agent, which the page names
         # and the keeper starts again at `restart_at`.
         "stuck": la.get("still", 0), "restart_in": _restart_in(conv, la),
+        # The admin stopped it and has not written to it since: it does nothing more until they do.
+        "stopped": bool(cur and cur.get("stopped")),
         # Helper agents at work and commands left running. With the chat's own turn over they are
         # why it is not finished, and the page says so.
         "helpers": la["helpers"],

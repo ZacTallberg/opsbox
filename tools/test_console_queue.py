@@ -203,6 +203,7 @@ c._PROJ = os.environ["HOME"]
 c._live_key = lambda s: "cccc-3333"
 rows[2]["message"]["stop_reason"] = "end_turn"
 rows[1]["message"]["stop_reason"] = "tool_use"
+chat_rows = rows
 def record(rs):
     with open(os.path.join(c._PROJ, "cccc-3333.jsonl"), "w", encoding="utf-8") as f:
         f.write("\n".join(json.dumps(r) for r in rs) + "\n")
@@ -1601,4 +1602,68 @@ ok = any_name and got == [True, True, True, True, False, False, False]
 print(("ok  " if ok else "FAIL"), "with its names set the service answers under them and as this machine, and under no other name:", got)
 bad = bad or not ok
 c._HOSTS.clear(); c._HOSTS.update(keeph)
+# --- a stop stops all of it (ADR 0055) ---------------------------------------------------------
+# Helpers the admin stopped are still listed for about half a minute. This is Claude Code 2.1.322's
+# own screen 1.5 seconds after its key for stopping them was pressed twice (a scratch chat,
+# 2026-12-18): both helpers stopped, both still listed, one command of the chat's own still running.
+import time
+LISTED = screen("helpers-stopped-still-listed")
+conv = "11111111-2222-4333-8444-555555555555"
+kept_proj, c._PROJ = c._PROJ, tempfile.mkdtemp()
+notes_dir = os.path.join(c._PROJ, conv, "subagents")
+os.makedirs(notes_dir)
+
+
+def helper_note(name, age, **more):
+    path = os.path.join(notes_dir, "agent-%s.meta.json" % name)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(dict({"agentType": "general-purpose", "toolUseId": "toolu_" + name}, **more), f)
+    os.utime(path, (time.time() - age, time.time() - age))
+
+
+def helpers_read(pane):
+    c._HELPER_NOTES.clear()
+    return c._read("@1", pane)["helpers"]
+
+
+c._conv_of = lambda t: conv
+c._writing = lambda t: (0.0, 1e9, conv)
+as_drawn = (c._classify(LISTED), c._helpers(LISTED))
+helper_note("one", 5, finished=True, stoppedByUser=True)
+helper_note("two", 5, finished=True, stoppedByUser=True)
+stopped = helpers_read(LISTED)
+helper_note("three", 0)
+one_more = helpers_read(LISTED.rstrip("\n") + "\n  ◯ general-purpose  A helper started since\n")
+helper_note("one", 300, finished=True, stoppedByUser=True)
+helper_note("two", 300, finished=True, stoppedByUser=True)
+long_ago = helpers_read(LISTED)
+os.remove(os.path.join(notes_dir, "agent-three.meta.json"))
+helper_note("one", 5, finished=True)
+helper_note("two", 5, finished=True)
+not_stopped = helpers_read(LISTED)
+ok = as_drawn == ("idle", {"agents": 2, "shells": 1}) and stopped == {"agents": 0, "shells": 1} and one_more == {"agents": 1, "shells": 1} \
+    and long_ago["agents"] == 2 and not_stopped["agents"] == 2
+bad += not ok
+print(("ok  " if ok else "FAIL"), "helpers the admin has just stopped are not counted as at work though Claude Code still lists them; one started since is, "
+      f"and a list nobody stopped is counted as drawn: {(as_drawn, stopped, one_more, long_ago, not_stopped)}")
+c._PROJ = kept_proj
+
+# What Claude Code tells the agent about its helpers is not something the admin typed, though it is
+# written as a `user` row in plain words. It starts a turn nobody asked for: the record says so
+# (`woke`) until that turn ends, is stopped, or a person writes.
+told = {"type": "user", "timestamp": "2026-12-18T18:43:54.000Z", "origin": {"kind": "task-notification"},
+        "message": {"content": '2 background agents were stopped by the user: "Sleep helper 1", "Sleep helper 2".'}}
+after = {"type": "assistant", "timestamp": "2026-12-18T18:43:55.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Both were stopped."}]}}
+halt = {"type": "user", "timestamp": "2026-12-18T18:43:56.000Z", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
+again = {"type": "user", "timestamp": "2026-12-18T18:50:00.000Z", "origin": {"kind": "human"}, "message": {"content": "carry on then"}}
+woke = record(chat_rows[:3] + [told])
+answered = record(chat_rows[:3] + [told, after])
+halted = record(chat_rows[:3] + [told, halt])
+spoke = record(chat_rows[:3] + [told, again])
+ok = [m.get("text") for m in woke["messages"] if m["role"] == "user"] == ["fix the chats"] and woke["tail"]["woke"] == 1797619434 \
+    and woke["tail"]["open"] is False and answered["tail"]["woke"] == 0 and halted["tail"]["woke"] == 0 and halted["tail"]["stopped"] is True \
+    and spoke["tail"]["woke"] == 0 and spoke["tail"]["typed"] == 1797619800 and spoke["messages"][-1]["text"] == "carry on then"
+bad += not ok
+print(("ok  " if ok else "FAIL"), "word from a helper is not shown as the admin's message, and the turn it starts is known as one nobody asked for until it ends or a person writes: "
+      f"{(woke['tail'], answered['tail'], halted['tail'], spoke['tail'])}")
 sys.exit(1 if bad else 0)
