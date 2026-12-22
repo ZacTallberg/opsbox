@@ -4422,11 +4422,23 @@ def _in_place(wid, model):
         box = _box(pane)
         if not box or _dialog(pane) or len(box[1]) != 1 or box[1][0].strip() != "❯":
             return False
-        if not _type(wid, "/model " + model):
+        typed = "/model " + model
+        if not _type(wid, typed):
             return False
-        time.sleep(0.05)
+        # A long chat redraws slowly: 0.05s after typing, the box of one at 188k tokens still read
+        # empty, the move was given up with the words left in the box, and with the box no longer
+        # empty it was never tried again (2026-12-21, two chats left on Fable with "/model" unsent).
+        # So wait for the words to show; and given up, take back what was typed.
+        seen = ""
+        for _ in range(40):
+            time.sleep(0.05)
+            seen = _in_box(_pane(wid))
+            if seen == typed:
+                break
         # A question that came up between the look and the typing would take the Enter as its yes.
-        if _in_box(_pane(wid)) != "/model " + model or _tmux("send-keys", "-t", wid, "Enter").returncode != 0:
+        if seen != typed or _tmux("send-keys", "-t", wid, "Enter").returncode != 0:
+            if seen and typed.startswith(seen):
+                _tmux("send-keys", "-t", wid, *(["BSpace"] * len(seen)))
             return False
     said = re.compile(r"Set model to " + re.escape(_short(model)))
     yes = False

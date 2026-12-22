@@ -693,6 +693,29 @@ for _ in range(100):
     time.sleep(0.1)
 check("with Fable back, a chat left on the stand-in that is not free (a command of its own still running) is moved to Fable where it stands",
       typed[:3] == ["/model claude-fable-5-2", "Enter", "Enter"] and marks == {("@1", "@model"): "claude-fable-5-2", ("@1", "@inplace"): "1"}, (typed, marks))
+# A long chat redraws slowly: its box shows the typing only some reads later. It is still moved; and
+# one whose box never shows it whole is given back an empty box, not left with "/model" unsent in it.
+slow, sent = {"reads": 0, "box": ""}, []
+def slow_pane(t, lines=0):
+    slow["reads"] += 1
+    if slow["box"] == "SET":
+        return SET
+    return put_in_box(IDLE, slow["box"] if (t == "@5" and slow["reads"] > 4) or t == "@6" else "")
+def slow_tmux(*a, **kw):
+    if a[0] == "send-keys":
+        keys = [k for k in a[3:] if k not in ("-l", "--")]
+        sent.extend(keys)
+        if keys == ["Enter"]:
+            slow["box"] = "SET"
+        elif keys[0] != "BSpace":
+            slow["box"] = keys[0] if a[1:3] == ("-t", "@5") else keys[0][:12]
+    return R()
+c._pane, c._tmux = slow_pane, slow_tmux
+moved5 = c._in_place("@5", "claude-fable-5-2")
+slow.update(reads=0, box=""); sent5, sent[:] = list(sent), []
+moved6 = c._in_place("@6", "claude-fable-5-2")
+check("a chat that redraws slowly is still moved where it stands; one whose box never shows the typing whole is left with an empty box",
+      moved5 and sent5 == ["/model claude-fable-5-2", "Enter"] and not moved6 and sent == ["/model claude-fable-5-2"] + ["BSpace"] * 12, (moved5, sent5, moved6, sent))
 c._pane, c._tmux = keep_pane, keep_tmux
 real = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(real)

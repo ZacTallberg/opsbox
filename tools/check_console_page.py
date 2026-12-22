@@ -1760,6 +1760,59 @@ with sync_playwright() as pw:
     check("a page that opens asks for a reading at once and draws it within seconds, never a blank meter",
           len([1 for p, b in state["posts"] if p == "/usage/now"]) == asked + 1 and took < 6, (took, state["posts"][-3:]))
     op.close()
+    # Speaking (ADR 0058): a pause ends a phrase, and on a phone the listening itself, which starts
+    # again. Words already heard stay; sending ends the recording.
+    vp = actx.new_page()
+    vp.route("**/*", handle)
+    VOICE_STAND_IN = """window.WebSocket = function () { this.readyState = 0; }; window.WebSocket.prototype.send = function () {}; window.WebSocket.prototype.close = function () {};
+      window.SpeechRecognition = function () { window.__sr = this; this.on = false; this.starts = 0; };
+      window.SpeechRecognition.prototype.start = function () { this.on = true; this.starts++; };
+      window.SpeechRecognition.prototype.stop = window.SpeechRecognition.prototype.abort = function () { this.on = false; var me = this; setTimeout(function () { me.onend && me.onend(); }, 0); };
+      window.__say = function (index, parts) { var r = parts.map(function (p) { var x = [{ transcript: p[0], confidence: p[2] }]; x.isFinal = p[1]; return x; }); window.__sr.onresult({ resultIndex: index, results: r }); };"""
+    vp.add_init_script(VOICE_STAND_IN)
+    vp.goto("http://console.test/studio/console/")
+    vp.wait_for_function("document.querySelectorAll('#chat .entry').length > 0", timeout=15000)
+    vp.fill("#msg", "typed first")
+    vp.click("#mic")
+    vp.evaluate("__say(0, [['move the rates', false]])")
+    vp.evaluate("__say(0, [['move the rates', true]])")
+    vp.evaluate("__say(1, [['move the rates', true], ['to their own', false]])")
+    one = vp.input_value("#msg")
+    vp.evaluate("(function(){ __sr.on = false; __sr.onend(); })()")
+    vp.evaluate("__say(0, [['page', false]])")
+    two = [vp.input_value("#msg"), vp.evaluate("__sr.starts")]
+    posts = len(posted("/submit"))
+    vp.click("#send")
+    vp.wait_for_function("document.getElementById('msg').value === ''", timeout=8000)
+    vp.evaluate("__say(0, [['page and more', true]])")
+    vp.wait_for_timeout(200)
+    after = [vp.input_value("#msg"), vp.evaluate("__sr.on"), vp.evaluate("document.getElementById('mic').classList.contains('rec')"), vp.evaluate("__sr.starts")]
+    sent = [b for b in posted("/submit")][posts:]
+    check("speaking keeps what was heard before a pause, and sending ends the recording",
+          one == "typed first move the rates to their own" and two == ["typed first move the rates to their own page", 2]
+          and after == ["", False, False, 2] and len(sent) == 1 and sent[0]["text"] == "typed first move the rates to their own page", (one, two, after, sent))
+    vp.close()
+    # Android Chrome calls a growing phrase finished (confidence 0) and repeats all it has heard.
+    dctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True,
+                               user_agent="Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36")
+    dp = dctx.new_page()
+    dp.route("**/*", handle)
+    dp.add_init_script(VOICE_STAND_IN)
+    dp.goto("http://console.test/studio/console/")
+    dp.wait_for_function("document.querySelectorAll('#chat .entry').length > 0", timeout=15000)
+    dp.fill("#msg", "")
+    dp.click("#mic")
+    dp.evaluate("__say(0, [['fix', true, 0]])")
+    dp.evaluate("__say(0, [['fix the', true, 0]])")
+    dp.evaluate("__say(0, [['fix the voice', true, 0.9]])")
+    dp.evaluate("__say(1, [['fix the voice', true, 0.9], ['fix the voice on', true, 0]])")
+    dp.evaluate("__say(1, [['fix the voice', true, 0.9], ['fix the voice on my phone', true, 0.9]])")
+    dp.evaluate("(function(){ __sr.on = false; __sr.onend(); })()")
+    dp.evaluate("__say(0, [['today', true, 0]])")
+    dp.evaluate("__say(0, [['today', true, 0.9]])")
+    said = dp.input_value("#msg")
+    check("on an Android phone, phrases that repeat what was heard are written once", said == "fix the voice on my phone today", said)
+    dctx.close()
     actx.close()
     browser.close()
 sys.exit(1 if bad else 0)

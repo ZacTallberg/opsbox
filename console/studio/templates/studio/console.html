@@ -1387,7 +1387,7 @@
     if (files.some(function (a) { return a.state === 'bad'; })) { toast('One file did not go up. Tap it to try again, or take it off'); return; }
     var text = preset || withFiles(msg.value.trim(), files); if (!text) return;
     haptic(); sentAt = Date.now();
-    if (!preset) { files.forEach(dropAtt); attBy[lastLiveId] = []; keepAtts(); paintAtts(); msg.value = ''; autosize(); keepDraft(); }
+    if (!preset) { voiceOff(); files.forEach(dropAtt); attBy[lastLiveId] = []; keepAtts(); paintAtts(); msg.value = ''; autosize(); keepDraft(); }
     if (welcomeOn) setWelcome(false);
     var bytes = new Uint8Array(9); crypto.getRandomValues(bytes);
     var entry = { cid: Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''), text: text, now: !!now, at: Date.now(), conv: conv || lastLiveId,
@@ -2506,15 +2506,33 @@
   if (!SR) { mic.style.display = 'none'; }
   else {
     var rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = 'en-US';
-    var base = '', listening = false;
-    rec.onresult = function (e) { var t = ''; for (var i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript;
-      msg.value = (base + ' ' + t).trim(); autosize(); keepDraft(); };
-    rec.onend = function () { if (listening) { try { rec.start(); } catch (e) {} } };
+    // What is kept is what the box held plus every phrase the browser has finished; only the
+    // phrase still being heard is rewritten. A pause ends a phrase (and on a phone the whole
+    // session, which onend starts again): neither may take back words already written.
+    // Android Chrome marks a phrase finished while it is still growing (confidence 0) and repeats
+    // all it has heard so far in each new one: there a phrase that begins with what this session
+    // already gave takes its place instead of following it.
+    var kept = '', sess = '', wrote = '', listening = false, taking = false;
+    var droid = /Android/.test(navigator.userAgent);
+    function grows(a, b) { return droid && a && b.toLowerCase().indexOf(a.toLowerCase()) === 0; }
+    function join(a, b) { return grows(a, b) ? b : (a + ' ' + b).trim(); }
+    rec.onresult = function (e) {
+      if (!taking) return;
+      if (msg.value !== wrote) { kept = msg.value; sess = ''; }   // he typed or cut something meanwhile: keep it
+      var soft = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var t = e.results[i][0].transcript.trim(); if (!t) continue;
+        if (e.results[i].isFinal && e.results[i][0].confidence !== 0) sess = join(sess, t); else soft = join(soft, t);
+      }
+      msg.value = wrote = join(kept, join(sess, soft)); autosize(); keepDraft(); };
+    rec.onend = function () { if (listening) { kept = wrote = msg.value; sess = ''; try { rec.start(); } catch (e) {} } else taking = false; };
     mic.onclick = function () { haptic();
       if (listening) { listening = false; mic.classList.remove('rec'); rec.stop(); msg.focus(); }
-      else { base = msg.value; listening = true; mic.classList.add('rec'); toast('Listening. Tap again to stop'); try { rec.start(); } catch (e) {} }
+      else { kept = wrote = msg.value; sess = ''; listening = taking = true; mic.classList.add('rec'); toast('Listening. Tap again to stop'); try { rec.start(); } catch (e) {} }
     };
   }
+  // Sending ends the recording, and nothing heard after it lands in the emptied box.
+  function voiceOff() { if (!SR || !listening) return; listening = taking = false; mic.classList.remove('rec'); try { rec.abort(); } catch (e) {} }
   // ---- voice out ----
   var canSpeak = 'speechSynthesis' in window;
   var speakOn = canSpeak && localStorage.getItem('con.speak') === '1';
