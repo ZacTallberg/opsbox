@@ -128,7 +128,7 @@ case "$cmd" in
     ;;
   verify)
     grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$TOKFILE" || die "no token in $TOKFILE yet: sudo install/30-agent.sh token"
-    model="${OPSBOX_MODEL:-claude-fable-5-2}"
+    model="${OPSBOX_MODEL:-claude-opus-5-6}"
     say "one real request: model $model, effort ${OPSBOX_EFFORT:-high}"
     # As nobody, in an empty folder, with nothing saved: the answer says only whether the token and model work.
     d=$(mktemp -d); chmod 755 "$d"; chown nobody "$d"

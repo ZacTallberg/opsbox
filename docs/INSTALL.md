@@ -43,7 +43,7 @@ up the second step (human step 5) → the first chat (below).
   cloud VPS with its own firewall, or a machine whose SSH you reach in an unusual way, confirm before
   running: a wrong guess locks the person out. `--firewall none` leaves it alone; `--ssh-from CIDR`
   narrows it; `--lan-cidr` also opens port 80 to the local network.
-- **Model.** The default is `claude-fable-5-2`. `30-agent.sh verify` proves the subscription can use it;
+- **Model.** The default is `claude-opus-5-6`. `30-agent.sh verify` proves the subscription can use it;
   if not, set `OPSBOX_MODEL` to what the plan has and verify again.
 - **Permission mode.** Human step 6. Leave the default unless the person chooses otherwise.
 
