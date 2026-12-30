@@ -1,5 +1,5 @@
 {% load static %}<!doctype html>
-<html lang="en"{% if embed %} class="embed"{% endif %}>
+<html lang="en"{% if embed %} class="embed"{% endif %} data-csrf-cookie="{{ csrf_cookie }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -70,6 +70,24 @@
   .asking { flex:0 0 auto; display:block; width:100%; padding:9px 14px; border:0; border-bottom:1px solid var(--line); background:var(--accent-soft);
     color:var(--ink); font:inherit; font-size:.84rem; line-height:1.35; text-align:left; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .asking[hidden] { display:none; } .asking b { font-weight:640; }
+  .crew { flex:0 0 auto; border-bottom:1px solid var(--line); background:var(--work-soft); }
+  .crew[hidden] { display:none; }
+  .crew-head { display:flex; align-items:baseline; gap:10px; width:100%; min-height:40px; padding:9px 14px; border:0; background:transparent;
+    color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
+  .crew-n { flex:0 0 auto; font-size:.84rem; font-weight:680; color:var(--work); }
+  .crew-now { flex:1 1 auto; min-width:0; font-size:.82rem; color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .crew-more { flex:0 0 auto; font-size:.72rem; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); }
+  .crew-list { display:none; max-height:42vh; overflow-y:auto; padding:0 6px 8px; }
+  .crew.open .crew-list { display:block; }
+  .crew-row { display:grid; grid-template-columns:1fr auto; column-gap:12px; row-gap:2px; width:100%; padding:9px 8px; border:0; border-radius:12px;
+    background:transparent; color:var(--ink); font:inherit; text-align:left; cursor:pointer; animation:rise .25s ease-out both; }
+  .crew-row:hover, .crew-row:active { background:var(--chip); }
+  .crew-row b { font-size:.9rem; font-weight:620; line-height:1.3; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .crew-row .t { font-size:.76rem; font-variant-numeric:tabular-nums; color:var(--work); white-space:nowrap; }
+  .crew-row .d { grid-column:1 / -1; font-size:.8rem; color:var(--ink2); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .crew-row.done b, .crew-row.done .d { color:var(--muted); font-weight:500; }
+  .crew-row.sub { width:calc(100% - 18px); margin-left:18px; border-left:2px solid var(--line); border-radius:0 12px 12px 0; }
+  .crew-row.done .t { color:var(--muted); }
   .pushask { flex:0 0 auto; display:flex; align-items:stretch; border-bottom:1px solid var(--line); background:var(--panel); }
   .pushask[hidden] { display:none; }
   .pushask button { border:0; background:transparent; color:var(--ink2); font:inherit; font-size:.82rem; line-height:1.35; min-height:44px; cursor:pointer; }
@@ -511,6 +529,7 @@
   /* ============ composer ============ */
   .composer { flex:0 0 auto; padding:6px 14px calc(14px + var(--safe-b)); background:linear-gradient(transparent,var(--bg) 40%); }
   .cbar { max-width:760px; margin:0 auto; }
+  .ailine { margin:5px 8px 0; text-align:center; font-size:11px; line-height:1.3; color:var(--muted); }
   .field { display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--line2); border-radius:20px;
     padding:4px 6px 6px; transition:border-color .18s,box-shadow .18s; box-shadow:0 10px 30px -18px rgba(0,0,0,.45); }
   .field:focus-within { border-color:color-mix(in srgb,var(--accent) 60%,var(--line2)); box-shadow:0 0 0 4px var(--accent-soft),0 10px 30px -18px rgba(0,0,0,.45); }
@@ -883,6 +902,10 @@
   </button>
 </header>
 <button type="button" class="asking" id="asking" hidden></button>
+<div class="crew" id="crew" hidden>
+  <button type="button" class="crew-head" id="crewhead" aria-expanded="false"><span class="crew-n" id="crewn"></span><span class="crew-now" id="crewnow"></span><span class="crew-more" id="crewmore">Show</span></button>
+  <div class="crew-list" id="crewlist"></div>
+</div>
 <div class="pushask" id="pushask" hidden>
   <button type="button" id="pushyes"><b>Get told</b> when a chat finishes or needs you · Turn on</button>
   <button type="button" id="pushno" aria-label="Not now">&times;</button>
@@ -936,6 +959,7 @@
         </button>
       </div>
     </div>
+    <p class="ailine" id="ailine">Claude can be wrong or out of date: check what matters.</p>
   </div>
 </div>
 
@@ -1055,9 +1079,20 @@
   var $ = function (id) { return document.getElementById(id); };
   var API = '/console-api';
   var EMBED = document.documentElement.classList.contains('embed');
-  var csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+  // The CSRF cookie by the exact name the server puts on the page (ADR 0072), the last of that name as
+  // the server reads it; a page served without the name looks for one ending in "csrftoken".
+  var CSRF_COOKIE = document.documentElement.getAttribute('data-csrf-cookie') || '';
+  function csrfCookie() {
+    var v = '';
+    document.cookie.split('; ').forEach(function (c) {
+      var n = c.slice(0, c.indexOf('='));
+      if (CSRF_COOKIE ? n === CSRF_COOKIE : /csrftoken$/.test(n)) v = c.slice(c.indexOf('=') + 1);
+    });
+    return v;
+  }
+  var csrf = csrfCookie();
   // The token is read when it is used: signing in again in another tab changes it.
-  function freshCsrf() { var m = document.cookie.match(/csrftoken=([^;]+)/); if (m) csrf = m[1]; return csrf; }
+  function freshCsrf() { var v = csrfCookie(); if (v) csrf = v; return csrf; }
   function api(path, body, ms, hold) {
     // A phone coming back from the background can leave a request hanging for minutes; give up on
     // it so the next one can go. A refusal means the sign-in ended.
@@ -1161,7 +1196,7 @@
   var rt = null;
   function relayout() {
     if (window.visualViewport) {
-      var used = document.querySelector('header').offsetHeight + $('asking').offsetHeight + $('pushask').offsetHeight
+      var used = document.querySelector('header').offsetHeight + $('asking').offsetHeight + $('pushask').offsetHeight + $('crew').offsetHeight
                + document.querySelector('.composer').offsetHeight;
       var h = Math.max(90, window.visualViewport.height - used - 4);
       $('termwrap').style.height = h + 'px'; $('previewwrap').style.height = h + 'px'; $('chatwrap').style.height = h + 'px';
@@ -2931,6 +2966,7 @@
       // Helper agents at work and commands left running, as the agent's own screen lists them.
       helpers = { agents: (s.helpers || {}).agents || 0, shells: (s.helpers || {}).shells || 0 };
       act.helpers = act.on ? helpers.agents : 0;
+      paintCrew(Array.isArray(s.crew) ? s.crew : []);
       if (act.on) {
         if ((s.step || '') !== act.step || (s.steps || 0) !== act.steps || !act.stepAt) act.stepAt = Date.now();
         act.phrase = s.phrase || ''; act.step = s.step || ''; act.quiet = s.quiet || 0; act.quietAt = Date.now();
@@ -3148,17 +3184,17 @@
     haptic();
     if (useArmed !== name) { useArmed = name; $('usageNote').textContent = ''; paintSignins(); return; }
     useArmed = ''; useBusy = name; $('usageNote').textContent = ''; paintSignins();
-    // The service is started again by the change it makes, so an answer that never comes back is
-    // not a failure: what is in force is looked at until it is this one.
+    // A switch answered ok is in force; an answer that never came back (a lost connection, an older
+    // service restarting itself) is not a failure: what is in force is looked at for a minute and a half.
     api('/usage/use', { name: name }, 60000).then(function (d) { return d; }, function () { return null; }).then(function (d) {
       (function look() {
         loadSignins(false).then(function () {
-          if (inForce(name)) {
+          if (inForce(name) || (d && d.ok === true)) {
             useBusy = ''; usageLogin = name; usage = { every: (usage || {}).every, windows: [] };
-            $('usageNote').textContent = 'Now on ' + name + '. Idle chats have moved; one at work moves when it finishes.';
+            $('usageNote').textContent = 'Now on ' + name + '. Idle chats move to it within a minute; a chat at work moves when its turn ends. Nothing is stopped.';
             fillUsage(); paintSignins(); poll(); return;
           }
-          if ((d && d.ok === false) || ++tries > 12) {
+          if ((d && d.ok === false) || ++tries > 60) {
             useBusy = ''; paintSignins();
             $('usageNote').textContent = d && d.error === 'busy' ? 'The console is moving sign-ins itself right now. Try again in a minute.' : 'That sign-in could not be put in force.';
             return;
@@ -3191,6 +3227,39 @@
   function esc(s) { return (s || '').replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
   function ago(ts) { var s = Date.now()/1000 - ts; if (s<60) return 'just now'; if (s<3600) return Math.round(s/60)+'m ago';
     if (s<86400) return Math.round(s/3600)+'h ago'; return Math.round(s/86400)+'d ago'; }
+  // The open chat's helpers (ADR 0059): a line at the top while any is at work, how many and what the
+  // newest is doing; opened, each with its task, its newest step and how long, and those that finished
+  // this turn greyed. A tap opens the helper's own steps in the step sheet. It rides the status poll.
+  var crew = { list: [], open: false, html: '' };
+  function paintCrew(list) {
+    crew.list = list;
+    var on = list.filter(function (h) { return h.state === 'working'; }), box = $('crew'), now = Date.now() / 1000;
+    if (!on.length) { if (!box.hidden) { box.hidden = true; crew.open = false; box.classList.remove('open'); crew.html = ''; relayout(); } return; }
+    var top = on.slice().sort(function (a, b) { return b.updated - a.updated; })[0];
+    $('crewn').textContent = plural(on.length, 'helper') + ' at work';
+    $('crewnow').textContent = crew.open ? '' : (top.doing || top.label);
+    $('crewmore').textContent = crew.open ? 'Hide' : 'Show';
+    $('crewhead').setAttribute('aria-expanded', crew.open ? 'true' : 'false');
+    var h = list.map(function (x) {
+      var w = x.state === 'working';
+      return '<button type="button" class="crew-row' + (w ? '' : ' done') + (x.under ? ' sub' : '') + '" data-cstep="' + esc2(x.step) + '" data-cagent="' + esc2(x.under || '') + '" data-clabel="' + esc2(x.label) + '">'
+        + '<b>' + esc2(x.label) + '</b><span class="t">' + (w ? esc2(fmtDur(now - x.started)) : 'done') + '</span>'
+        + '<span class="d">' + esc2(w ? (x.steps ? 'Step ' + x.steps + (x.doing ? ': ' + x.doing : '') : 'Starting') : 'Took ' + fmtDur(x.updated - x.started)) + '</span></button>';
+    }).join('');
+    if (h !== crew.html) { crew.html = h; $('crewlist').innerHTML = h; }
+    if (box.hidden) { box.hidden = false; relayout(); }
+  }
+  $('crewhead').onclick = function () {
+    haptic(); crew.open = !crew.open; $('crew').classList.toggle('open', crew.open); paintCrew(crew.list); relayout();
+  };
+  $('crewlist').onclick = function (e) {
+    var r = e.target.closest ? e.target.closest('[data-cstep]') : null;
+    if (!r) return;
+    haptic();
+    var o = { ext: true, conv: chatId, head: { label: 'Helper: ' + r.getAttribute('data-clabel'), tool: 'agent' } };
+    if (r.getAttribute('data-cagent')) o.agent = r.getAttribute('data-cagent');
+    openStep(r.getAttribute('data-cstep'), o);
+  };
   // Helpers (ADR 0052): what every chat's helpers are doing, from the header of any chat at any time.
   // The word there is warm and counts them while any is at work; the sheet lists those at work and
   // those that ended today, and a tap opens one's own steps, live, in the step sheet.
@@ -3206,7 +3275,7 @@
     var sub = h.state === 'working' ? (h.steps ? 'Step ' + h.steps + (h.doing ? ': ' + h.doing : '') : 'Starting')
       : h.state === 'done' ? 'Finished ' + ago(h.updated) + ', after ' + fmtDur(h.updated - h.started)
       : 'Stopped before it finished, ' + ago(h.updated);
-    return '<button type="button" class="hp-row ' + esc2(h.state) + '" style="animation-delay:' + Math.min(i, 8) * 30 + 'ms" data-hconv="' + esc2(h.conv) + '" data-hstep="' + esc2(h.step) + '" data-hlabel="' + esc2(h.label) + '">'
+    return '<button type="button" class="hp-row ' + esc2(h.state) + '" style="animation-delay:' + Math.min(i, 8) * 30 + 'ms" data-hconv="' + esc2(h.conv) + '" data-hstep="' + esc2(h.step) + '" data-hagent="' + esc2(h.under || '') + '" data-hlabel="' + esc2(h.label) + '">'
       + '<span class="hp-dot"></span><span class="hp-txt"><b>' + esc2(h.label) + '</b><span class="hp-sub">' + esc2(sub) + '</span>'
       + '<span class="hp-chat">' + (h.conv === chatId ? 'This chat' : esc2(h.chat)) + (h.state === 'working' ? ' · for ' + esc2(fmtDur(now - h.started)) : '') + '</span></span></button>';
   }
@@ -3240,7 +3309,9 @@
     var r = e.target.closest ? e.target.closest('[data-hstep]') : null;
     if (!r) return;
     haptic();
-    openStep(r.getAttribute('data-hstep'), { ext: true, conv: r.getAttribute('data-hconv'), head: { label: 'Helper: ' + r.getAttribute('data-hlabel'), tool: 'agent' } });
+    var o = { ext: true, conv: r.getAttribute('data-hconv'), head: { label: 'Helper: ' + r.getAttribute('data-hlabel'), tool: 'agent' } };
+    if (r.getAttribute('data-hagent')) o.agent = r.getAttribute('data-hagent');
+    openStep(r.getAttribute('data-hstep'), o);
   };
   // Escape closes the step sheet above it first (its own handler), then this sheet, and nothing behind.
   document.addEventListener('keydown', function (e) {
@@ -3268,7 +3339,7 @@
     lastLiveId = id; try { localStorage.setItem('con.view', id); } catch (e) {}
     if (emptied) moveAtts(emptied, id);
     pendingUsers = []; pendFrom = {}; lastChatKey = ''; openGroups = {}; openAsks = {}; hintTitle = title || '';
-    tail = null; idleStreak = 0; bgSince = 0; prevAct = ''; keeper = { state: '', tries: 0 }; helpers = { agents: 0, shells: 0 };
+    tail = null; idleStreak = 0; bgSince = 0; prevAct = ''; keeper = { state: '', tries: 0 }; helpers = { agents: 0, shells: 0 }; paintCrew([]);
     msgStamp = ''; msgGen = ''; msgFirst = 0; lastMsgs = []; chatId = ''; closedChat = ''; chatNotes = {};
     act.on = false; act.job = null; act.stuck = 0; act.at = 0; setSendMode(false);
     renderQueue([]); permAnswered = 0; showPermission(null);

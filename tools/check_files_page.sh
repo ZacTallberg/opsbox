@@ -23,7 +23,8 @@ if [ -n "${LOOK:-}" ]; then
   curl -s -m 10 -H "X-Console-User: ${CONSOLE_USER:-zac}" "http://127.0.0.1:${API_PORT:-7796}/conversations" -o "$tmp/share/conversations.json" || true
 fi
 mount=(); [ -z "$src" ] || mount=(-v "$src:/src:ro")
-sudo docker run -d --name "$srv" -e SECRET_KEY=check -e DEBUG=0 -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 \
+# Served over plain http, where no browser takes a __Host- cookie: the cookies go by their plain names (ADR 0072).
+sudo docker run -d --name "$srv" -e SECRET_KEY=check -e DEBUG=0 -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 -e COOKIE_PREFIX= \
   "${mount[@]}" -v "$tmp/data:/app/data" -v "$tmp/share:/share" "$img" sh -c '
 if [ -d /src ]; then cp -r /src /tmp/w && cd /tmp/w && python manage.py collectstatic --noinput >/dev/null 2>&1; else cd /app; fi
 python manage.py migrate --noinput >/dev/null 2>&1
@@ -39,6 +40,7 @@ u.is_superuser = u.is_staff = u.is_active = True; u.save()
 s = SessionStore()
 s[SESSION_KEY] = str(u.pk); s[BACKEND_SESSION_KEY] = "django.contrib.auth.backends.ModelBackend"; s[HASH_SESSION_KEY] = u.get_session_auth_hash()
 s.save()
+open("/share/session-name", "w").write(settings.SESSION_COOKIE_NAME)
 open("/share/session", "w").write(s.session_key)
 PY
 exec uvicorn project_site.asgi:application --host 127.0.0.1 --port 8000 --workers 1 --log-level warning' >/dev/null

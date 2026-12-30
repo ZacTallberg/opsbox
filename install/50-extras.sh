@@ -3,9 +3,19 @@
 #   the canary    every 15 minutes, checks that each deployed app still serves the build that was shipped
 #   the backup    nightly, when OPSBOX_BACKUP_DEST is set in /etc/opsbox/opsbox.env
 #   notifications optional: /etc/opsbox/ntfy.env (docs/RUNBOOK.md, "Notifications")
-#   the browser   optional: --browser pulls the image opsbox-shot and the console page check use (2 GB)
+#   the browser   optional: --browser makes the image opsbox-shot and the console page check use (about 4 GB):
+#                 Microsoft's Playwright image by its pinned digest (install/browser.Dockerfile, docs/ADR/K010)
+#   --image       the browser only, with no settings yet: for a machine image (10-base.sh --image)
 . "$(dirname "$0")/lib.sh"
 need_root
+BROWSER=0 IMAGE=0
+for a in "$@"; do
+  case "$a" in --browser) BROWSER=1 ;; --image) IMAGE=1 ;; *) die "unknown option $a" ;; esac
+done
+
+if [ "$IMAGE" = 1 ]; then
+  say "canary, backup and notifications: not yet (--image); run this again on each machine made from the image"
+else
 load_conf
 
 say "canary: /etc/cron.d/opsbox-canary"
@@ -33,11 +43,11 @@ if [ -s /etc/opsbox/ntfy.env ]; then
 else
   say "notifications: off (optional; docs/RUNBOOK.md 'Notifications')"
 fi
+fi
 
-if [ "${1:-}" = --browser ]; then
+if [ "$BROWSER" = 1 ]; then
   say "browser image for opsbox-shot and the page check"
-  docker image inspect opsbox-pagecheck:1.49.0 >/dev/null 2>&1 \
-    || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | docker build -q -t opsbox-pagecheck:1.49.0 - >/dev/null
-  note "ready"
+  img=$(browser_image) || die "the browser image could not be made"
+  note "$img: $(pin image-browser source) by its digest, Playwright $(pin image-browser version) by its sha256"
 fi
 say "extras done"

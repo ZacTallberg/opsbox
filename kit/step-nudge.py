@@ -12,6 +12,10 @@ may still be gaining calls.
 Before a helper is started, it also refuses a brief that sends the helper to read the operator's
 brief or the memory index: a helper is given both when it starts.
 
+Before a command that runs a whole test suite, it says in one line what such a run is for
+(ADR 0067, 0069): the rule in words alone was read past on 2026-12-23, when seven helpers each ran
+the same suite. It never refuses the run.
+
 Nothing else is decided here: any fault prints nothing and exits 0."""
 import fcntl
 import glob
@@ -37,6 +41,37 @@ REFUSE = ("A helper is given ~/work/CLAUDE.md and the memory index when it start
           "them again carries them twice through every later step. Take that instruction out of the "
           "brief and start the helper again. (A brief that is about that file, not an order to read "
           "it, can call it \"the operator's brief\" and leave the path out.)")
+
+SUITE = ("Testing (ADR 0067): this runs a whole suite. Name the failure it could catch that the test of "
+         "what you changed would not. If you cannot, run that one test file. A ship runs what the "
+         "change can break, once; a suite run by default, by each helper, or to be sure is waste.")
+WRAP = {"sudo", "nice", "npx", "exec", "time", "bash", "sh", "python3", "python"}
+
+
+def whole_suite(command):
+    """A command one of whose parts runs a test runner with no test named: the whole suite."""
+    for piece in PIECES.split(QUOTED.sub("Q", command or "")):
+        words = piece.split()
+        for i, x in enumerate(words):
+            if x[:1] in "<>&" or x[:2] in ("2>", "1>"):
+                words = words[:i]
+                break
+        while words and (words[0] in WRAP or "=" in words[0] or words[0].startswith("-") or words[0].isdigit()):
+            words = words[1:]
+        if not words:
+            continue
+        w, named = os.path.basename(words[0]), [x for x in words[1:] if not x.startswith("-")]
+        if w == "check-console.sh":
+            return True
+        if w == "vitest" and not [x for x in named if x != "run"]:
+            return True
+        if w == "pytest" and not named:
+            return True
+        if w == "npm" and named in (["test"], ["run", "test"]):
+            return True
+        if w == "node" and "--test" in words and all(x.endswith("/") or "." not in os.path.basename(x) for x in named):
+            return True
+    return False
 
 
 def reads_only(command):
@@ -149,6 +184,8 @@ def main():
         if tool in ("Agent", "Task") and (ti.get("subagent_type") or "general-purpose") in ("general-purpose", "fork") and brief_rereads(str(ti.get("prompt") or "")):
             sys.stderr.write(REFUSE + "\n")
             return 2
+        if tool == "Bash" and whole_suite(str(ti.get("command") or "")):
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": SUITE}}))
         return 0
     if event != "PostToolUse":
         return 0

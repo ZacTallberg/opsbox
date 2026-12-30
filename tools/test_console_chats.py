@@ -449,8 +449,8 @@ def fake_switch(verb, model):
     return got
 
 
-c._switch = fake_switch
-c._tok_now = lambda: tok["now"]
+real_switch, c._switch = c._switch, fake_switch
+real_tok_now, c._tok_now = c._tok_now, lambda: tok["now"]
 c._window_tok = lambda wid: {"@1": "aaaaaaaaaaaa", "@2": "aaaaaaaaaaaa"}.get(wid, "")
 c._window_model = lambda wid: "own-model"
 c._restart_chat = lambda w: restarted.append(w["wid"]) or True
@@ -588,6 +588,11 @@ c.MODEL, c.FALLBACK, c.RESERVE = "claude-fable-5-2", "claude-opus-5-5", 0.05
 c.USAGE_FILE, c.SPENT_FILE = os.path.join(c.LIVE_DIR, "usage.json"), os.path.join(c.LIVE_DIR, "model-spent.json")
 c.SIGNINS_FILE = os.path.join(c.LIVE_DIR, "usage-signins.json")
 c._SIGNINS["held"] = None
+c.MODEL = "claude-opus-5-5"
+on_opus = c._own_meter()
+c.MODEL = "claude-fable-5-2"
+check("a console on Opus is held by the week of every model, one on Fable by Fable's own week (ADR 0061)",
+      on_opus == "week" and c._own_meter() == "fable", on_opus)
 for p in (c.OVERRIDE, c.SPENT_FILE):
     if os.path.exists(p):
         os.remove(p)
@@ -761,4 +766,114 @@ row = {"used": 0.97, "resets": int(T0 + 5 * 86400), "at": int(T0 + 100)}
 older, newer = mark_then_read(T0 + 600, sheet=row), mark_then_read(T0 + 600, sheet=dict(row, at=int(T0 + 900)))
 check("a sheet row read before that reading does not hold the sign-in back, and one read after it does",
       older[0] is False and newer[0] is True, (older, newer))
+# --- the week and Fable spent together (ADR 0064) ----------------------------------------------
+# On Opus while the week has more left than Fable; on Fable once the two shares left meet, and back to
+# Opus when Fable's share left is BALANCE_BAND below the week's. recover_step leaves that stand-in alone.
+c.MODEL, c.FALLBACK, c.BALANCE_BAND = "claude-opus-5-5", "claude-fable-5-2", 0.05
+c.SPENT_FILE = os.path.join(c.LIVE_DIR, "model-spent-week.json")
+c._SIGNINS["held"] = {"signins": []}
+for p in (c.OVERRIDE, c.BALANCE_MARK, c.SPENT_FILE):
+    if os.path.exists(p):
+        os.remove(p)
+moves = []
+c._in_place_all = lambda m: moves.append(m)
+c._answers = lambda m: True
+def meters(week_left, fable_left):
+    c._METER["held"] = {"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")), "windows": {
+        "week": {"used": 1 - week_left, "resets": int(T0 + 86400), "at": int(T0)},
+        "fable": {"used": 1 - fable_left, "resets": int(T0 + 86400), "at": int(T0)}}}
+def look(t):
+    c._BAL["at"] = 0.0
+    return c.balance_step(T0 + t), c.model_now()
+meters(0.51, 0.38); a = look(10)
+meters(0.38, 0.38); b = look(20)
+c._FB.update(recheck=0.0); kept = c.recover_step(T0 + 99999)
+check("on Opus while the week has more left than Fable; on Fable once the two meet, and the keeper's way back leaves that alone",
+      a == (None, "claude-opus-5-5") and b == ("stand-in", "claude-fable-5-2") and os.path.exists(c.BALANCE_MARK)
+      and kept is None and c.model_now() == "claude-fable-5-2" and moves == ["claude-fable-5-2"], (a, b, kept, moves))
+meters(0.38, 0.35); d = look(30)
+meters(0.38, 0.32); e = look(40)
+check("on Fable until its share left is the band below the week's, then back to Opus with the mark gone",
+      d == (None, "claude-fable-5-2") and e == ("own", "claude-opus-5-5") and not os.path.exists(c.BALANCE_MARK)
+      and moves == ["claude-fable-5-2", "claude-opus-5-5"], (d, e, moves))
+# Fable spends the week too: near the week's end nothing moves to it (another sign-in is ahead_step's),
+# and a balance holding Fable lets recover_step act. At the week's start again it is kept, not bounced.
+meters(0.04, 0.38); f = look(50)
+meters(0.38, 0.38); look(60)
+meters(0.04, 0.30); near = c._balance_holds(T0 + 70)
+meters(0.38, 0.38); reset = c._balance_holds(T0 + 2 * 86400)
+check("near the week's end Fable is not put in force and a balance holding it lets go; at the week's start again it holds",
+      f == (None, "claude-opus-5-5") and near is False and reset is True, (f, near, reset))
+# A long reading (a helper's record of a hundred megabytes, read from its start after a restart) is
+# done with the records lock let go, so the page and every other record go on (2026-12-23: the lock
+# was held five minutes and the watchdog killed the service). It reads the same as a short one.
+with c._READ_LOCK:
+    c._READERS.clear()
+    small = len(c._reader(path)["out"])
+    c._READERS.clear()
+seen, feed, big = [], c._feed, c.BIG_READ
+c._feed = lambda st, j: (seen.append(c._READ_LOCK.locked()), feed(st, j))[1]
+c.BIG_READ = 1000
+with c._READ_LOCK:
+    long_read = len(c._reader(path)["out"])
+c._feed, c.BIG_READ = feed, big
+check("a long reading of a record lets the records lock go, and reads the same",
+      seen and not any(seen) and long_read == small, (any(seen), long_read, small))
+# A swap is seen without the service being restarted (ADR 0065), and no token comes into it.
+keep_note, keep_tok = c.SIGNIN_NOTE, os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+c.SIGNIN_NOTE = os.path.join(c.LIVE_DIR, "signin")
+seen_marks = []
+for mark in ("aaaaaaaaaaaa", "bbbbbbbbbbbb"):
+    with open(c.SIGNIN_NOTE, "w") as f:
+        f.write(json.dumps({"kind": "plan", "mark": mark, "at": time.time()}) + " " * len(seen_marks))
+    seen_marks.append(real_tok_now())
+check("the service sees a new sign-in put in force without a restart, and holds no token for it",
+      seen_marks == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"] and os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") == keep_tok, seen_marks)
+c.SIGNIN_NOTE = keep_note
+# A switch returns once live/signin names the new sign-in, so the next look does not ask on the old
+# one and move again; and the new sign-in's reading is not held off by the old one's failure.
+import threading
+fake_sw = os.path.join(tempfile.mkdtemp(), "sw.sh")
+with open(fake_sw, "w") as f:
+    f.write("#!/bin/sh\necho nov15\n")
+os.chmod(fake_sw, 0o755)
+keep_sw, keep_note = c.LOGIN_SWITCH, c.SIGNIN_NOTE
+c.SIGNIN_NOTE = os.path.join(c.LIVE_DIR, "signin")
+with open(c.SIGNIN_NOTE, "w") as f:
+    f.write(json.dumps({"kind": "plan", "mark": "0123456789ab", "at": time.time()}))
+def later():
+    time.sleep(1.5)
+    with open(c.SIGNIN_NOTE, "w") as f:
+        f.write(json.dumps({"kind": "plan", "mark": "ba9876543210", "at": time.time()}) + "  ")
+threading.Thread(target=later, daemon=True).start()
+c.LOGIN_SWITCH, c._tok_now = [fake_sw], real_tok_now
+c._METER.update(held={"tok": "0123456789ab", "windows": {}}, tried=time.time(), ok=False)
+name = real_switch("next", "claude-other-model")
+on_new = real_tok_now() == "ba9876543210"
+c._usage_held()
+check("a switch returns once the new sign-in is in force, and its reading is not held off by the old one's",
+      name == "nov15" and on_new and c._METER["tried"] == 0.0 and c._METER["ok"] is True, (name, on_new, c._METER["tried"]))
+c.LOGIN_SWITCH, c.SIGNIN_NOTE = keep_sw, keep_note
+# A chat still at work on an earlier sign-in follows that sign-in's own two meters (ADR 0068), not the
+# reading of the one in force: dec17-evening with 33% of its week and 43% of Fable left runs Fable.
+keep = (c._tok_now, c._signin_of, c._signins_held, c._own_meter, c.MODEL, c.FALLBACK)
+c.MODEL, c.FALLBACK = "claude-opus-5-5", "claude-fable-5-2"
+c._tok_now, c._own_meter = (lambda: "newnewnewnew"), (lambda: "week")
+c._signin_of = lambda tok: {"oldoldoldold": "evening"}.get(tok, "")
+T1 = time.time()
+def held_of(week_left, fable_left):
+    return lambda: {"signins": [{"name": "evening", "windows": {
+        "week": {"used": 1 - week_left, "resets": int(T1) + 86400, "at": int(T1)},
+        "fable": {"used": 1 - fable_left, "resets": int(T1) + 86400, "at": int(T1) - 10 * 3600}}}]}
+c._signins_held = held_of(0.33, 0.43)
+a = c._chat_model_for("oldoldoldold", c.MODEL, c.MODEL, T1)
+b = c._chat_model_for("newnewnewnew", c.MODEL, c.MODEL, T1)
+c._signins_held = held_of(0.33, 0.30)
+d = c._chat_model_for("oldoldoldold", c.MODEL, c.FALLBACK, T1)
+c._signins_held = held_of(0.33, 0.27)
+e = c._chat_model_for("oldoldoldold", c.MODEL, c.FALLBACK, T1)
+f = c._chat_model_for("unknownunkno", c.MODEL, c.FALLBACK, T1)
+check("a chat on an earlier sign-in runs by that sign-in's own balance; on the one in force, the model in force",
+      (a, b, d, e, f) == (c.FALLBACK, c.MODEL, c.FALLBACK, c.MODEL, None), (a, b, d, e, f))
+c._tok_now, c._signin_of, c._signins_held, c._own_meter, c.MODEL, c.FALLBACK = keep
 sys.exit(1 if bad else 0)

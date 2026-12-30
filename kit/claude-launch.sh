@@ -122,6 +122,16 @@ while true; do
   # terminal view is a way out by hand (on 2026-12-18 it answered "Set model to Fable" while Fable
   # was the model that had run out). Nothing picks that name by itself: helpers are pinned above.
   model="${CC_MODEL:-claude-fable-5-2}"; menv=(env -u ANTHROPIC_DEFAULT_OPUS_MODEL)
+  # The console's own model as its bring-up names it in $STATE/console-model (ADR 0061: Opus for
+  # everything, Zac 2026-12-23), which outranks the tmux unit's CC_MODEL and pins: changing that
+  # unit ends every conversation. Every model Claude Code would pick for itself follows it.
+  if [ -s "$STATE/console-model" ]; then
+    c="$(head -c 80 "$STATE/console-model" | tr -dc 'A-Za-z0-9._-')"
+    if [ -n "$c" ] && [ "$c" != "$model" ]; then
+      model="$c"
+      menv=(env -u ANTHROPIC_DEFAULT_OPUS_MODEL "ANTHROPIC_SMALL_FAST_MODEL=$c" "ANTHROPIC_DEFAULT_HAIKU_MODEL=$c" "ANTHROPIC_DEFAULT_SONNET_MODEL=$c" "CLAUDE_CODE_SUBAGENT_MODEL=$c")
+    fi
+  fi
   if [ -s "$LIVE/model-override" ]; then
     o="$(head -c 80 "$LIVE/model-override" | tr -dc 'A-Za-z0-9._-')"
     if [ -n "$o" ]; then
@@ -134,10 +144,21 @@ while true; do
   # What only one console does (another login to fall back to, switches for its own mode) lives there.
   if [ -n "${CC_LAUNCH_HOOK:-}" ] && [ -r "$CC_LAUNCH_HOOK" ]; then . "$CC_LAUNCH_HOOK"; fi
   [ -n "${TMUX_PANE:-}" ] && tmux set-option -w -t "$TMUX_PANE" @model "$model" 2>/dev/null
-  # Which sign-in this chat starts with (a hash, never the token): the control service starts an
-  # idle chat again when the sign-in in force is no longer this one.
-  if [ -n "${TMUX_PANE:-}" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    tmux set-option -w -t "$TMUX_PANE" @tok "$(printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | sha256sum | cut -c1-12)" 2>/dev/null
+  # Which sign-in this chat starts with (its mark, never the token): the control service starts an
+  # idle chat again when the sign-in in force is no longer this one. The one in this environment is
+  # the one Claude Code signs in with; with none here, live/signin names the one in force (ADR 0071).
+  if [ -n "${TMUX_PANE:-}" ]; then
+    m="${CLAUDE_CODE_OAUTH_TOKEN:-${ANTHROPIC_API_KEY:-}}"
+    if [ -n "$m" ]; then m="$(printf %s "$m" | sha256sum | cut -c1-12)"
+    else m="$(sed -n 's/.*"mark": *"\([0-9a-f]\{12\}\)".*/\1/p' "$LIVE/signin" 2>/dev/null | head -n 1)"; fi
+    if [ -n "$m" ]; then tmux set-option -w -t "$TMUX_PANE" @tok "$m" 2>/dev/null; else tmux set-option -wu -t "$TMUX_PANE" @tok 2>/dev/null; fi
+  fi
+  # The shells the agent starts hold neither sign-in (ADR 0071): bash reads the file BASH_ENV names
+  # before it runs anything, and this one takes both away, and itself, so that a shell started on
+  # purpose with a key of its own keeps it. Claude Code itself keeps the sign-in it starts with.
+  if printf 'unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY BASH_ENV\n' > "$LIVE/bash-env.$$" 2>/dev/null \
+    && mv -f "$LIVE/bash-env.$$" "$LIVE/bash-env"; then
+    menv+=("BASH_ENV=$LIVE/bash-env")
   fi
   # A chat's whole context is read again at every step, so a long chat's steps cost by its length
   # (ADR 0035): on 2026-12-18 chats grew to 960k tokens before Claude Code compacted them, and the
@@ -154,6 +175,18 @@ while true; do
   esac
   effort=(--effort "$e")
   [ -n "${effort[1]}" ] || effort=()
+  # Helpers work at the top effort whatever the chat's own is (ADR 0062, Zac 2026-12-23: helpers must
+  # be as capable as a main chat, the highest quality): without this they took the chat's, `medium`
+  # in the usage trial. live/subagent-effort, when it holds a level, is used in its place.
+  se="${CC_SUBAGENT_EFFORT-max}"
+  case "$(head -c 12 "$LIVE/subagent-effort" 2>/dev/null | tr -dc 'a-z')" in
+    low|medium|high|xhigh|max) se="$(head -c 12 "$LIVE/subagent-effort" | tr -dc 'a-z')" ;;
+  esac
+  if [ -n "$se" ]; then export CLAUDE_CODE_SUBAGENT_EFFORT="$se"; else unset CLAUDE_CODE_SUBAGENT_EFFORT; fi
+  # No ceiling on helpers he would meet (ADR 0066, Zac 2026-12-23: "I CERTAINLY don't want us to be
+  # limiting ourselves on helpers"): Claude Code allows 20 at once in a chat and helpers of helpers
+  # 3 deep; the Quarry chat stood at 20 that day.
+  export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${CC_MAX_HELPERS-500}" CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH="${CC_HELPER_DEPTH-10}"
   "${menv[@]}" "$CLAUDE" --model "$model" "${effort[@]}" ${CC_CLAUDE_FLAGS:---permission-mode auto} "${noask[@]}" "${note[@]}" "$@"
   code=$?
   dur=$(( $(date +%s) - start ))

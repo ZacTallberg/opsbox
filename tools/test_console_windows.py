@@ -3,6 +3,7 @@
 Run by check-console.sh:  test_console_windows.py <console_api.py> <claude-launch.sh>
 Nothing here touches the live console: its own tmux socket, HOME and state directory.
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -29,7 +30,7 @@ env = {
 }
 os.environ.update(env)
 # Nothing of the chat that runs this check reaches its scratch server: its own id least of all.
-for k in ("TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT"):
+for k in ("TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
     os.environ.pop(k, None)
 spec = importlib.util.spec_from_file_location("console_api", api_path)
 c = importlib.util.module_from_spec(spec)
@@ -793,6 +794,36 @@ try:
     check("a held message whose agent was not ready carries no mark from the try, and 'Send now' tapped twice types it once",
           marked == [None] and first.get("ok") and second.get("ok") is False and until(lambda: record(p3).count("held for a moment") == 1, 6)
           and not until(lambda: record(p3).count("held for a moment") > 1, 2), (marked, first, second, record(p3)[-3:]))
+    # --- which sign-in a chat starts on, and its agent's shells without it (ADR 0071) -----------
+    note = os.path.join(home, "state", "live", "signin")
+    with open(note, "w") as f:
+        f.write('{"kind": "plan", "mark": "0123456789ab", "at": 1}\n')
+    s1 = str(uuid.uuid4())
+    c.new_conversation(S, s1)
+    ready(s1)
+    from_file = c._window_tok((find(s1) or {}).get("wid", "@0"))
+    c._tmux("set-environment", "-g", "CLAUDE_CODE_OAUTH_TOKEN", "stand-in-plan-token")
+    c._tmux("set-environment", "-g", "ANTHROPIC_API_KEY", "stand-in-api-key")
+    s2 = str(uuid.uuid4())
+    c.new_conversation(S, s2)
+    ready(s2)
+    c.submit(S, "shell", conv=s2)
+    until(lambda: os.path.exists(os.path.join(home, "handed")), 8)
+    from_env = c._window_tok((find(s2) or {}).get("wid", "@0"))
+    c._tmux("set-environment", "-gu", "CLAUDE_CODE_OAUTH_TOKEN")
+    c._tmux("set-environment", "-gu", "ANTHROPIC_API_KEY")
+    os.remove(note)
+    try:
+        with open(os.path.join(home, "shell-env")) as f:
+            shell_env = f.read()
+        with open(os.path.join(home, "handed")) as f:
+            handed = f.read().strip()
+    except OSError as e:
+        shell_env, handed = "", str(e)
+    held = [l.split("=")[0] for l in shell_env.splitlines() if l.startswith(("CLAUDE_CODE_OAUTH_TOKEN=", "ANTHROPIC_API_KEY=", "BASH_ENV="))]
+    check("a chat is marked with the sign-in it starts on (live/signin's when it holds none), and its agent's shells hold neither sign-in",
+          from_file == "0123456789ab" and from_env == hashlib.sha256(b"stand-in-plan-token").hexdigest()[:12]
+          and "HOME=" in shell_env and not held and handed == "handed", (from_file, from_env, held, handed))
     # tmux itself puts that session back the instant it closes, while chats are there: nothing has to
     # be looking. And a deliberate stop of the server still stops it.
     c._HOOKED["at"] = 0

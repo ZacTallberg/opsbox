@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# opsbox-pin-requirements [requirements.txt] [--image python|browser]: writes requirements.lock beside a
+# requirements.txt (browser-requirements.lock beside browser-requirements.txt). In it, every package the
+# list needs, at the version pip chooses for the image's Python, with the sha256 of each of its Linux
+# wheels (x86_64 and aarch64), read from the wheel itself after downloading it and held against PyPI's.
+# The Dockerfile installs from the lock with --require-hashes, so a file that changes on PyPI afterwards
+# is refused instead of built in (docs/ADR/K010). Run it after every change to requirements.txt.
+set -euo pipefail
+kind=python req=requirements.txt
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --image) kind=$2; shift ;;
+    -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) req=$1 ;;
+  esac
+  shift
+done
+case "$kind" in python|browser) ;; *) echo "--image is python (an app's Dockerfile) or browser (install/browser.Dockerfile)" >&2; exit 2 ;; esac
+[ -f "$req" ] || { echo "there is no $req here" >&2; exit 2; }
+req=$(readlink -f "$req")
+for p in "$(dirname "$(readlink -f "$0")")/../install/pins.sh" /usr/local/share/opsbox/install/pins.sh; do [ -r "$p" ] && . "$p" && break; done
+command -v pin >/dev/null || { echo "install/pins.sh is missing (install/10-base.sh puts it in /usr/local/share/opsbox)" >&2; exit 1; }
+img=$(pin "image-$kind" image)
+t=$(mktemp -d); trap 'rm -rf "${t:?}"' EXIT
+chmod 755 "$t"; cp "$req" "$t/requirements.txt"; chmod 644 "$t/requirements.txt"
+# pip chooses the versions inside the image the lock is for, as nobody, with no privileges.
+opsbox_docker run --rm --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges -e HOME=/tmp \
+  -v "$t/requirements.txt:/in/requirements.txt:ro" "$img" sh -c 'python3 -c "import sys; print(\"%d%d\" % sys.version_info[:2])" &&
+    python3 -m pip install --quiet --no-cache-dir --dry-run --ignore-installed --only-binary=:all: --report - -r /in/requirements.txt' \
+  > "$t/resolved" 2> "$t/pip.err" || { tail -5 "$t/pip.err" >&2; echo "pip could not choose versions for $req" >&2; exit 1; }
+python3 -I - "$req" "${req%.txt}.lock" "$t/resolved" <<'PY'
+import datetime, hashlib, json, os, re, shutil, sys, tempfile, urllib.request
+
+req, lock, resolved = sys.argv[1:4]
+name_of_req = os.path.basename(req)
+first, _, body = open(resolved).read().partition("\n")
+py = first.strip()  # "312" for Python 3.12
+chosen = sorted({(i["metadata"]["name"], i["metadata"]["version"]) for i in json.loads(body)["install"]}, key=lambda p: p[0].lower())
+
+
+def canon(n):
+    return re.sub(r"[-_.]+", "-", n).lower()
+
+
+def machines(fn):
+    """The Linux machines a wheel installs on under this Python (none if it is for another)."""
+    py_t, abi_t, plat_t = fn[:-4].split("-")[-3:]
+    abis = abi_t.split(".")
+
+    def py_ok(t):
+        m = re.fullmatch(r"cp3(\d+)", t)
+        return t in ("py3", "py" + py, "cp" + py) or (bool(m) and "abi3" in abis and int(m.group(1)) <= int(py[1:]))
+
+    if not any(py_ok(t) for t in py_t.split(".")) or not any(a in ("none", "abi3", "cp" + py) for a in abis):
+        return set()
+    out = set()
+    for p in plat_t.split("."):
+        if p == "any":
+            out |= {"x86_64", "aarch64"}
+        m = re.fullmatch(r"manylinux(?:1|2010|2014|_\d+_\d+)_(x86_64|aarch64)", p)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+dl = tempfile.mkdtemp(prefix="opsbox-wheels-")
+rows, read = [], 0
+try:
+    for name, ver in chosen:
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{canon(name)}/{ver}/json", timeout=60) as r:
+            files = json.load(r)["urls"]
+        sums, cover = set(), set()
+        for f in files:
+            fn = os.path.basename(f["filename"])
+            if f["packagetype"] != "bdist_wheel" or not re.fullmatch(r"[A-Za-z0-9._+-]+\.whl", fn) or not machines(fn):
+                continue
+            if f.get("yanked"):
+                sys.exit(f"{name} {ver} was withdrawn from PyPI ({f.get('yanked_reason') or 'no reason given'}): choose another version in {name_of_req}")
+            if not f["url"].startswith("https://files.pythonhosted.org/"):
+                sys.exit(f"{fn} is served from {f['url']}, which is not PyPI's file host: refused")
+            path = os.path.join(dl, fn)
+            with urllib.request.urlopen(f["url"], timeout=300) as r, open(path, "wb") as o:
+                shutil.copyfileobj(r, o, 1 << 20)
+            h = hashlib.sha256()
+            with open(path, "rb") as i:
+                for chunk in iter(lambda: i.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() != f["digests"]["sha256"]:
+                sys.exit(f"{fn}: the file's sha256 is {h.hexdigest()} but PyPI says {f['digests']['sha256']}: refused")
+            read += os.path.getsize(path)
+            os.remove(path)
+            sums.add(h.hexdigest())
+            cover |= machines(fn)
+        missing = {"x86_64", "aarch64"} - cover
+        if missing:
+            sys.exit(f"{name} {ver} has no wheel for Python 3.{py[1:]} on Linux {' or '.join(sorted(missing))}, so the image would have to"
+                     f" compile it: choose another version in {name_of_req}")
+        rows.append((canon(name), ver, sorted(sums)))
+finally:
+    shutil.rmtree(dl, ignore_errors=True)
+
+out = [f"# Made by opsbox-pin-requirements from {name_of_req} on {datetime.date.today()}: every package it needs for Python",
+       f"# 3.{py[1:]} on Linux (x86_64 and aarch64), with the sha256 of each wheel, read from the wheel itself. The",
+       f"# Dockerfile installs nothing else (pip --require-hashes). Do not edit: change {name_of_req} and run",
+       "# opsbox-pin-requirements again (docs/ADR/K010). The line below is the list this was made from.",
+       f"# {name_of_req} sha256 {hashlib.sha256(open(req, 'rb').read()).hexdigest()}"]
+for name, ver, sums in rows:
+    out.append(f"{name}=={ver} \\")
+    out += [f"    --hash=sha256:{s}" + (" \\" if k < len(sums) - 1 else "") for k, s in enumerate(sums)]
+open(lock, "w").write("\n".join(out) + "\n")
+print(f"{lock}: {len(rows)} packages, {sum(len(r[2]) for r in rows)} wheels, {read // 2**20} MB read and hashed")
+PY

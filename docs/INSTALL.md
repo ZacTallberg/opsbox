@@ -72,6 +72,15 @@ agree before changing it. What each case means:
 - **A previous Claude Code login for the person's own account** is separate from the agent's token and
   is not touched.
 
+## An image for many machines
+
+`sudo install/10-base.sh --image` installs what every machine shares (packages, Docker, dokku, the
+`opsbox-*` commands) with no domain and no settings file, for a disk image to be made from;
+`install/50-extras.sh --image --browser` adds the browser image. Each machine made from it then runs
+`sudo install/10-base.sh --domain D --operator NAME`, which writes its settings, gives dokku its domain
+(until then dokku's name is `box.invalid`) and turns the firewall on, and the steps after it as usual.
+`--image` takes no settings and refuses a machine that already has `/etc/opsbox/opsbox.env`.
+
 ## Other systems
 
 The scripts were proven on Ubuntu 24.04, x86_64, with systemd. What they assume, so you can judge:

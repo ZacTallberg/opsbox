@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Step 3: the agent. The claude CLI, and the link to a Claude subscription.
 #
-#   sudo install/30-agent.sh install     Node.js and the claude CLI at the pinned version (OPSBOX_CLAUDE_VERSION)
+#   sudo install/30-agent.sh install     Node.js and the claude CLI at the versions pinned, with their sha256,
+#                                        in install/pins.lock (needs no settings: a machine image runs it too)
 #   sudo install/30-agent.sh token       HUMAN: store the long-lived token that `claude setup-token` printed.
 #                                        Asked for at the terminal, hidden; never on the command line, never echoed.
 #   sudo install/30-agent.sh another <name>   HUMAN: keep a second (third...) account's token as a spare: chats
@@ -19,9 +20,9 @@
 # services read it from /etc/opsbox/claude.env (root only). docs/HUMAN-STEPS.md step 3.
 . "$(dirname "$0")/lib.sh"
 need_root
-load_conf
-TOKFILE=/etc/opsbox/claude.env
 cmd="${1:-}"
+if [ "$cmd" != install ] || [ -e "$CONF" ]; then load_conf; fi
+TOKFILE=/etc/opsbox/claude.env
 
 # The sign-in is the one file $TOKFILE. The console follows a change to it by itself (a path unit runs
 # kit/login-apply.sh): the tmux server that holds the conversations is given the new token without
@@ -52,21 +53,46 @@ hand_over() {
 
 case "$cmd" in
   install)
-    want="${OPSBOX_CLAUDE_VERSION:-2.1.322}"
-    major=$(node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/' || true)
-    if [ -z "$major" ] || [ "$major" -lt 20 ]; then
-      say "Node.js 22 from NodeSource"
-      curl -fsSL https://deb.nodesource.com/setup_22.x | NEEDRESTART_SUSPEND=1 bash - >/dev/null 2>&1
-      DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq nodejs >/dev/null
+    # Each file is downloaded from the source pinned in install/pins.lock and checked against its sha256
+    # before anything is unpacked (docs/ADR/K010). The claude version is the pin's alone.
+    arch=$(dpkg --print-architecture)
+    want=$(pin claude-code version)
+    [ -z "${OPSBOX_CLAUDE_VERSION:-}" ] || [ "$OPSBOX_CLAUDE_VERSION" = "$want" ] \
+      || warn "OPSBOX_CLAUDE_VERSION=$OPSBOX_CLAUDE_VERSION in $CONF is no longer read: the version is the one in install/pins.lock, $want"
+    pin "node-$arch" >/dev/null && pin "claude-code-$arch" >/dev/null || die "Node.js and the claude CLI are pinned for amd64 and arm64; this machine is $arch"
+    if ! command -v curl >/dev/null || ! command -v xz >/dev/null; then
+      apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq ca-certificates curl xz-utils >/dev/null
     fi
-    note "node $(node --version)"
-    have=$(claude --version 2>/dev/null | awk '{print $1}' || true)
+    work=$(mktemp -d); chmod 755 "$work"
+    trap 'rm -rf "${work:?}"' EXIT
+    # A Node.js already here is kept if it is at least the pinned one's major version (the CLI's own
+    # package asks for 22 or later); otherwise the pinned one goes into /usr/local, ahead in PATH.
+    need=$(pin "node-$arch" version | cut -d. -f1)
+    major=$(node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/' || true)
+    if [ -z "$major" ] || [ "$major" -lt "$need" ]; then
+      say "Node.js $(pin "node-$arch") into /usr/local"
+      fetch_pinned "node-$arch" "$work/node.tar.xz" || exit 1
+      mkdir "$work/node"
+      tar -xJf "$work/node.tar.xz" -C "$work/node" --strip-components=1 --no-same-owner
+      cp -a "$work/node/bin" "$work/node/include" "$work/node/lib" "$work/node/share" /usr/local/
+      hash -r
+    fi
+    note "node $(node --version) at $(command -v node)"
+    have=$(/usr/bin/claude --version 2>/dev/null | awk '{print $1}' || true)
     if [ "$have" != "$want" ]; then
       say "claude CLI $want"
-      npm install -g --silent "@anthropic-ai/claude-code@$want" >/dev/null 2>&1 || die "npm could not install @anthropic-ai/claude-code@$want"
+      fetch_pinned claude-code "$work/claude-code.tgz" || exit 1
+      fetch_pinned "claude-code-$arch" "$work/claude-code-$arch.tgz" || exit 1
+      chmod 644 "$work/claude-code.tgz" "$work/claude-code-$arch.tgz"
+      # From the two files just checked and nothing else (--offline): the CLI, and beside it the package
+      # holding its program for this machine, which the CLI's own install step links into place.
+      # --prefix /usr keeps it at /usr/bin/claude, where the console's launcher looks.
+      npm install -g --prefix /usr --offline --no-audit --no-fund --omit=optional \
+        "$work/claude-code-$arch.tgz" "$work/claude-code.tgz" > "$work/npm.log" 2>&1 \
+        || { tail -5 "$work/npm.log" >&2; die "npm could not install the claude CLI from its pinned files"; }
     fi
-    note "claude $(claude --version) at $(command -v claude)"
-    [ "$(claude --version | awk '{print $1}')" = "$want" ] || warn "the CLI is not the pinned version $want"
+    note "claude $(/usr/bin/claude --version 2>&1 | head -1) at /usr/bin/claude"
+    [ "$(/usr/bin/claude --version 2>/dev/null | awk '{print $1}')" = "$want" ] || die "/usr/bin/claude is not the pinned version $want"
     ;;
   token)
     install -d -o root -g root -m 755 /etc/opsbox

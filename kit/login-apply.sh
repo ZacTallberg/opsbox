@@ -5,6 +5,9 @@
 #   login-apply.sh <account> <tmux socket> <unit>...
 # - the tmux backbone's environment is given the file's token, so every chat started from now on
 #   uses it. The backbone is not restarted and no conversation ends.
+# - live/signin beside this script, when there is a live/ folder here, then says which sign-in that
+#   is: its kind and its mark, never the token (ADR 0071). It is written only once the backbone
+#   holds it, so a chat started again because the mark changed starts on the new sign-in.
 # - each named service still holding another token is restarted (they read the file at start).
 # The control service then starts each idle chat again on the new sign-in by itself (login_step);
 # a chat at work is moved when it finishes. The token is never printed or put on a command line.
@@ -33,6 +36,16 @@ if as tmux -L "$SOCK" list-sessions >/dev/null 2>&1; then
   fi
 else
   echo "login: no $SOCK backbone is running; it reads the file when it starts"
+fi
+# Written as the account, into its own folder: root writing there could be led by a link it placed.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -d "$here/live" ] && ! grep -qs "^{\"kind\": \"plan\", \"mark\": \"$want\"," "$here/live/signin"; then
+  if printf '{"kind": "plan", "mark": "%s", "at": %d}\n' "$want" "$(date +%s)" \
+    | as sh -c 'cat > "$1.tmp" && chmod 644 "$1.tmp" && mv -f "$1.tmp" "$1"' - "$here/live/signin"; then
+    echo "login: live/signin now names sign-in $want"
+  else
+    echo "login: live/signin could not be written" >&2
+  fi
 fi
 for unit in "$@"; do
   pid="$(systemctl show -p MainPID --value "$unit" 2>/dev/null || true)"

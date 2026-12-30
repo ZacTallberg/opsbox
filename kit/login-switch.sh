@@ -15,6 +15,8 @@
 #     home <model>         put in force the first sign-in ahead of the one in force that answers; prints its name
 #     use <name>           put that one in force
 #     usage <model>        how much of each one's week is left: what Claude Code says of it with one answer
+#     ask <model>          one request with the one in force, as the agent, the question on standard input
+#                          (--system <file>: its instructions; --stream: only what `usage` passes on)
 #     add <name>           keep a new sign-in as the last choice; its token is read from standard input
 #     first <name>         make that one the first choice (it is not put in force by this)
 #     name <name> <new>    call one by another name
@@ -53,8 +55,6 @@ ORDER="$DIR/order"
 CLAUDE="${CLAUDE_BIN:-/usr/bin/claude}"
 umask 077
 mkdir -p "$DIR"
-exec 8>"$DIR/.lock"
-flock -w "$WAIT" 8 || { echo "login-switch: another switch is running" >&2; exit 75; }
 
 token() { sed -n 's/^CLAUDE_CODE_OAUTH_TOKEN=//p' "$1" 2>/dev/null | tail -n 1 | tr -d "\"'\r"; }
 mark() { printf %s "$1" | sha256sum | cut -c1-12; }
@@ -133,13 +133,49 @@ reading() {  # <name> <model> <a folder of its own to run in>
   ) 2>/dev/null </dev/null 8>&- | grep -a -E '^\{.*"type":"(rate_limit_event|result)"' | awk 'length($0) <= 6000' | head -n 6 || true
 }
 
+# One request with the sign-in in force, for a service that holds none itself (ADR 0071): a chat's
+# name, a notification's words, whether a model answers, a reading of the week. Asked as the agent
+# with the token in that one request's environment. The question is read from standard input (sudo
+# writes a command line whole to the system log) and only the answer is printed; its exit code is
+# Claude Code's. With no token in the file, the agent's own sign-in answers.
+ask() {  # <model> [--system <file>] [--stream]
+  local model="${1:-}" sys="" stream="" tok home
+  [ $# -gt 0 ] && shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --system) sys="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
+      --stream) stream=1; shift ;;
+      *) model=""; break ;;
+    esac
+  done
+  good_model "$model" && case "$sys" in ""|/*) true ;; *) false ;; esac \
+    || { echo "usage: login-switch.sh ask <model> [--system <full path>] [--stream]   (the question on standard input)" >&2; exit 2; }
+  tok="$(token "$ENVF" || true)"
+  home="$( [ -n "$AGENT" ] && getent passwd "$AGENT" | cut -d: -f6 || echo "${HOME:-/root}")"
+  (
+    cd "$(mktemp -d /tmp/login-switch.XXXXXX)" && chmod 755 . || exit 1
+    unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
+    if good_token "$tok"; then export CLAUDE_CODE_OAUTH_TOKEN="$tok"; fi
+    export HOME="$home" DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+      ANTHROPIC_SMALL_FAST_MODEL="$model" ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
+      ANTHROPIC_DEFAULT_OPUS_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
+    set -- "$CLAUDE" -p --model "$model" --effort low --tools "" --no-session-persistence --disable-slash-commands --strict-mcp-config
+    [ -z "$sys" ] || set -- "$@" --system-prompt-file "$sys"
+    [ -z "$stream" ] || set -- "$@" --output-format stream-json --verbose
+    rc=0
+    if [ -n "$AGENT" ] && [ "$(id -u)" = 0 ]; then timeout 90 runuser -u "$AGENT" -- "$@" || rc=$?; else timeout 90 "$@" || rc=$?; fi
+    d="$PWD"; cd /; rmdir "$d" 2>/dev/null || true
+    exit "$rc"
+  ) 2>/dev/null | if [ -n "$stream" ]; then { grep -a -E '^\{.*"type":"(rate_limit_event|result)"' || true; } | awk 'length($0) <= 6000' | head -n 6; else head -c 65536; fi
+}
+
 use() {  # <name> <why>
   [ -s "$DIR/$1.env" ] || { echo "login-switch: no sign-in named $1" >&2; exit 1; }
   good_token "$(token "$DIR/$1.env")" || { echo "login-switch: $1 holds no token" >&2; exit 1; }
   # The file is replaced in one step, with the owner and mode it had: every console's watch sees it change.
   install -m 600 -o root -g root "$DIR/$1.env" "$ENVF.new" 2>/dev/null || install -m 600 "$DIR/$1.env" "$ENVF.new"
-  # The note first: the change of file starts every console's follower, which restarts the service
-  # that called this, and a note written after it may never be written.
+  # The note first: the change of file starts every console's follower, which may restart the service
+  # that called this (a studio's still does), and a note written after it may never be written.
   note "$2" "$1"
   mv -f "$ENVF.new" "$ENVF"
 }
@@ -147,6 +183,10 @@ use() {  # <name> <why>
 # Housekeeping (add, first, drop) keeps why the one in force is in force: writing "added" over
 # "fallback" would switch the console's own way back off.
 why_now() { local w=""; [ -n "$NOTE" ] && [ -s "$NOTE" ] && w="$(sed -n 's/.*"why": "\([a-z]*\)".*/\1/p' "$NOTE")"; case "$w" in fallback|back|chosen) echo "$w" ;; *) echo "$1" ;; esac; }
+# A question changes nothing, and must not wait minutes behind a move: it is answered without the lock.
+if [ "$verb" = ask ]; then shift; ask "$@"; exit; fi
+exec 8>"$DIR/.lock"
+flock -w "$WAIT" 8 || { echo "login-switch: another switch is running" >&2; exit 75; }
 adopt
 case "$verb" in
   list)
@@ -221,5 +261,5 @@ case "$verb" in
     [ "$(in_force || true)" != "$arg" ] || { echo "login-switch: $arg is the one in force; put another in force first" >&2; exit 1; }
     { names | grep -vx "$arg" || true; } > "$ORDER.tmp"; mv -f "$ORDER.tmp" "$ORDER"
     rm -f "$DIR/$arg.env"; note "$(why_now dropped)"; echo "dropped $arg" ;;
-  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

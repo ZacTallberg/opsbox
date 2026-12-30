@@ -11,13 +11,19 @@ gq() { grep "$@" >/dev/null; }
 src="$1"; bad=0; t="$(mktemp -d)"; tag="opsbox-template-check:$$"; name="opsbox-template-check-$$"
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
 check() { if [ "$2" = ok ]; then echo "ok   $1"; else echo "FAIL $1 ${3:-}"; bad=1; fi; }
-trap 'D rm -f "$name" "$name-quiet" "$name-sso" >/dev/null 2>&1; D rmi -f "$tag" >/dev/null 2>&1; find "$t" -depth -delete 2>/dev/null' EXIT
+trap 'D rm -f "$name" "$name-quiet" "$name-sso" >/dev/null 2>&1; D rmi -f "$tag" "$tag-moved" >/dev/null 2>&1; find "$t" -depth -delete 2>/dev/null' EXIT
 cp -r "$src" "$t/app"
 find "$t/app" -type f \( -name '*.py' -o -name '*.md' -o -name '*.html' -o -name 'Dockerfile' \) -print0 \
   | xargs -0 sed -i -e 's|__APP_TITLE__|Demo|g' -e 's|__APP_UPPER__|DEMO|g' -e 's|__APP__|demo|g' -e 's|__DOMAIN__|check.test|g' -e 's|__ABOUT__|A demo.|g' \
       -e 's|__OPS_HOST__|ops.check.test|g' -e 's|__OPERATOR__|operator|g'
 echo abc1234 > "$t/app/app/build_sha.txt"
 out="$(D build -q -t "$tag" "$t/app" 2>&1)" || { echo "FAIL the template's image builds: $out"; exit 1; }
+# A package named in requirements.txt and not in its lock stops the build, rather than making an app
+# that starts without it (the image installs from the lock alone: docs/ADR/K010).
+cp -r "$t/app" "$t/moved" && echo 'requests' >> "$t/moved/requirements.txt"
+out="$(D build -q -t "$tag-moved" "$t/moved" 2>&1)"; rc=$?
+check "a package added to requirements.txt and not to its lock stops the build, which says how to make the lock" \
+  "$([ "$rc" != 0 ] && gq opsbox-pin-requirements <<<"$out" && echo ok)" "rc=$rc $(tail -3 <<<"$out")"
 check "the tests the template is born with pass in its image" "$(D run --rm -e DEBUG=1 "$tag" python manage.py test >"$t/tests.out" 2>&1 && echo ok)" "$(tail -5 "$t/tests.out" 2>/dev/null)"
 port=$((20000 + $$ % 20000))
 ask() { curl -s -m 5 -D - -H 'Host: demo.check.test' -H 'X-Forwarded-Proto: https' "http://127.0.0.1:$1$2"; }
@@ -53,10 +59,13 @@ with Box() as box:
     guest.goto("https://demo.check.test/")
     print("GUEST:", box.words(guest, 300))
     print("ADDRESS:", me.url)
+    print("COOKIES:", " ".join(sorted(c["name"] + ("" if c["domain"] == "demo.check.test" else "@" + c["domain"])
+                                      for c in me.context.cookies() if "session" in c["name"] or "csrf" in c["name"])))
 PY
   out="$(OPSBOX_TRY_DOMAIN=check.test OPSBOX_TRY_OPERATOR=operator OPSBOX_TRY_NGINX_PORT=$((port + 2)) OPSBOX_TRY_KEY_DEMO="$key" \
         bash "$try" "$t/try/arrive.py" --out "$t/try/out" 2>&1)"; code=$?
   check "opsbox-try: the operator arrives signed in at the app's own https address" "$([ "$code" = 0 ] && printf '%s' "$out" | gq 'OWNER:.*Signed in as operator' && printf '%s' "$out" | gq 'ADDRESS: https://demo.check.test/' && echo ok)" "$out"
+  check "opsbox-try: the app's sign-in is a __Host- cookie of its own host, which no other app can set (docs/ADR/K012)" "$(printf '%s' "$out" | grep '^COOKIES:' | gq -E '^COOKIES:( __Host-csrftoken)? __Host-sessionid$' && echo ok)" "$(printf '%s' "$out" | grep '^COOKIES:')"
   check "opsbox-try: somebody else is not signed in, and a picture is left to look at" "$(printf '%s' "$out" | grep 'GUEST:' | grep -vq 'Signed in' && [ -s "$t/try/out/01-owner.png" ] && echo ok)" "$out"
   cat > "$t/try/wrongkey.py" <<'PY'
 from box import Box

@@ -22,6 +22,11 @@ echo "   $n files, from upstream commit $(awk '/^commit /{print $2}' "$tmp/KIT-S
 echo "==> kit syntax"
 for f in "$tmp"/kit/*.sh "$tmp"/install/*.sh "$tmp"/bin/* "$tmp"/tools/*.sh; do bash -n "$f"; done
 for f in "$tmp"/kit/*.py; do python3 -m py_compile "$f"; done
+echo "==> what the kit carries and installs is what THIRD-PARTY.md names, with each licence's text (docs/ADR/K011)"
+python3 -I "$tmp/tools/check_third_party.py" "$tmp"
+bash "$tmp/tools/test_third_party.sh" "$tmp/tools/check_third_party.py" "$tmp"
+echo "==> the Claude Code checksum check, on a stand-in binary (docs/ADR/K011)"
+bash "$tmp/tools/test_claude_verify.sh" "$tmp/bin/opsbox-claude-verify"
 echo "==> one model for everything (docs/ADR/0005)"
 for v in CC_MODEL ANTHROPIC_SMALL_FAST_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL \
          ANTHROPIC_DEFAULT_OPUS_MODEL CLAUDE_CODE_SUBAGENT_MODEL; do
@@ -79,6 +84,7 @@ for f in bin/opsbox-site-capture bin/opsbox-site-compare bin/opsbox-shot; do
 done
 if grep -n 'CLAUDE_CODE_OAUTH_TOKEN="\$' "$tmp"/bin/* "$tmp"/install/*.sh | grep -v '^\S*:[0-9]*:\s*#'; then echo "FAIL: the Claude token would be on a command line, where every account can read it"; exit 1; fi
 bash "$tmp/tools/test_update.sh" "$tmp/bin/opsbox-update"
+bash "$tmp/tools/test_updates_key.sh" "$tmp/install/updates-key.sh"
 grep -q '/etc/claude-code/managed-settings.json' "$b" && grep -q 'env -u OPS_TOOL_LOG -u OPS_TOOL_LOG_DIR /usr/bin/python3 /usr/local/lib/opsbox/tool-log.py' "$b" \
   || { echo "FAIL: the action log's hook would be back in a file the agent's own account can change"; exit 1; }
 [ -s "$tmp/install/release-signers" ] && grep -q 'install/release-signers" /etc/opsbox/release-signers' "$tmp/install/40-console.sh" && grep -q 'verify-tag' "$tmp/bin/opsbox-update" \
@@ -94,9 +100,11 @@ grep -q 'install -o root -g root -m 755 box-state.py /usr/local/bin/opsbox-box' 
 grep -q 'Upholds=opsbox-termd.service opsbox-api.service' "$b" || { echo "FAIL: one failed run of the firewall unit at boot would leave the console down"; exit 1; }
 grep -q 'git archive HEAD kit bin template install' "$tmp/tools/ship-console.sh" && grep -q 'cp -r ../install /usr/local/share/opsbox/install' "$b" || { echo "FAIL: an update would leave the box with the setup scripts it was first installed with (opsbox-setup)"; exit 1; }
 grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }
+echo "==> every download by its own sha256, and a browser under 90 days old (docs/ADR/K010)"
+bash "$tmp/tools/test_pins.sh" "$tmp"
 echo "==> the screen fixtures were captured from the Claude Code this kit pins (docs/ADR/0006)"
-pin=$(grep '^OPSBOX_CLAUDE_VERSION=' "$tmp/install/opsbox.env.example" | cut -d= -f2)
-ls "$tmp"/tools/fixtures/claude-"$pin"-* >/dev/null 2>&1 || { echo "FAIL: install/opsbox.env.example pins Claude Code $pin and tools/fixtures has no screens from it"; exit 1; }
+pin=$(awk '$1 == "claude-code" { print $2; exit }' "$tmp/install/pins.lock")
+[ -n "$pin" ] && ls "$tmp"/tools/fixtures/claude-"$pin"-* >/dev/null 2>&1 || { echo "FAIL: install/pins.lock pins Claude Code ${pin:-(none)} and tools/fixtures has no screens from it"; exit 1; }
 [ -f "$tmp/tools/fixtures/claude-$pin-helpers-working.txt" ] || { echo "FAIL: tools/fixtures has no screen of Claude Code $pin at work with helper agents listed under its mode line (docs/ADR/0017). Start six helpers in a scratch chat, save 'tmux capture-pane -p' as tools/fixtures/claude-$pin-helpers-working.txt and point tools/test_console_queue.py at it."; exit 1; }
 have=$("${CLAUDE_BIN:-claude}" --version 2>/dev/null | awk '{print $1}' || true)
 if [ -n "$have" ]; then
@@ -135,17 +143,24 @@ bash "$tmp/tools/test_ship.sh" "$tmp/kit"
 echo "==> app image: sign-in, console, upload, outbox, single sign-on"
 sha=$(git -C "$repo" rev-parse --short=7 HEAD)
 echo "$sha" > "$tmp/console/app/build_sha.txt"
+mkdir -p "$tmp/console/notices" && cp "$tmp/THIRD-PARTY.md" "$tmp/console/notices/" && cp -R "$tmp/licenses" "$tmp/console/notices/"
 D build -q -t "$app:$sha" "$tmp/console" >/dev/null
-D run --rm -e SECRET_KEY=check -e DEBUG=0 -e APP_HOST=ops.check.test -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 \
+# With COOKIE_PREFIX=__Host-, as a box whose console takes cookies no neighbour can set (docs/ADR/K012).
+D run --rm -e SECRET_KEY=check -e DEBUG=0 -e APP_HOST=ops.check.test -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 -e COOKIE_PREFIX=__Host- \
   -e SSO_TARGETS=shop=https://shop.check.test/sso/ -w /app -v "$repo/tools/check_console_app.py:/check.py:ro" \
   "$app:$sha" sh -c 'PYTHONPATH=/app python /check.py'
+echo "==> the notices and licence texts, served to anyone from the image (docs/ADR/K011)"
+D run --rm -e SECRET_KEY=check -e DEBUG=0 -e APP_HOST=ops.check.test -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 \
+  -w /app -v "$tmp/tools/check_notices.py:/check.py:ro" "$app:$sha" sh -c 'PYTHONPATH=/app python /check.py'
 if [ "${SKIP_BROWSER:-0}" = 1 ]; then
   echo "==> console page in a browser: SKIPPED (SKIP_BROWSER=1)"
 else
   echo "==> console page in a browser at phone size"
-  CONSOLE_CHECK_SIGNIN=1 CONSOLE_MENU_ROWS=boxrow,files,secondstep,keys,signout "$repo/tools/check_console_page.sh" "$app:$sha"
+  CONSOLE_CHECK_SIGNIN=1 CONSOLE_MENU_ROWS=boxrow,files,secondstep,keys,notices,signout "$repo/tools/check_console_page.sh" "$app:$sha"
   echo "==> the Files page, run for real and driven in a browser (docs/ADR/0037)"
   "$repo/tools/check_files_page.sh" "$app:$sha"
+  echo "==> two boxes under one parent domain: the console takes none of a neighbour's cookies or forms (docs/ADR/K012)"
+  APP_HOST=ops.check.test "$repo/tools/check_two_boxes.sh" "$app:$sha"
   echo "==> an existing site is taken down, and a rebuild is held against it (docs/SITES.md)"
   bash "$tmp/tools/test_site_tools.sh" "$tmp/bin/opsbox-site-capture" "$tmp/bin/opsbox-site-compare"
 fi

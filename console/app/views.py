@@ -38,7 +38,8 @@ def home(request):
         return resp
     nonce = secrets.token_urlsafe(16)
     resp = render(request, "app/home.html", {"app_name": "ops", "csp_nonce": nonce, "console_name": settings.CONSOLE_NAME,
-                                             "back": "signin" in request.GET and landing_page() is not None})
+                                             "back": "signin" in request.GET and landing_page() is not None,
+                                             "csrf_cookie": settings.CSRF_COOKIE_NAME})
     # The sign-in form runs one script and talks to this site only; the one picture it may load is
     # this site's own (the console's icon, ADR 0030).
     resp["Content-Security-Policy"] = (

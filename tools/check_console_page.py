@@ -467,6 +467,13 @@ with sync_playwright() as pw:
     page.wait_for_function("document.getElementById('bgbadge').textContent === '1'", timeout=8000)
     check("status shows, and the chats button counts the other chat working",
           "1 more working" in page.get_attribute("#menu", "aria-label") and page.is_visible("#bgbadge"), page.get_attribute("#menu", "aria-label"))
+    # Anthropic's terms ask that whoever reads Claude's answers is told they can be wrong (ADR 0070).
+    ai = page.evaluate("""(() => { var a = document.getElementById('ailine'), m = document.getElementById('msg');
+      if (!a || !m) return null; var r = a.getBoundingClientRect(), cs = getComputedStyle(a);
+      return {text: a.textContent.trim(), top: r.top, bottom: r.bottom, msg: m.getBoundingClientRect().bottom,
+              shown: cs.display !== 'none' && cs.visibility === 'visible' && parseFloat(cs.opacity) > 0.5 && r.height > 0}; })()""")
+    check("the line that Claude can be wrong sits under the message box, in sight on a phone",
+          bool(ai) and ai["shown"] and "Claude" in ai["text"] and ai["top"] >= ai["msg"] and ai["bottom"] <= 844, ai)
     page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0", timeout=10000)
     page.screenshot(path="/out/console-header-390.png", clip={"x": 0, "y": 0, "width": 390, "height": 120})
     check("the header and the tab name the chat on screen", page.inner_text("#brandname") == "Open mic list" and page.title() == "Open mic list", (page.inner_text("#brandname"), page.title()))
@@ -685,8 +692,11 @@ with sync_playwright() as pw:
     n = len(posted("/submit"))
     page.fill("#msg", "goes when the server is back")
     page.click("#send")
-    page.wait_for_selector(".entry.pending .sentnote.owed", timeout=8000)
-    said = [page.inner_text(".entry.pending .sentnote"), page.is_visible(".entry.pending .sentnote"), page.input_value("#msg")]
+    # Read in one moment: on a slow machine the second try can land between separate reads.
+    said = page.wait_for_function("""(function(){var e=document.querySelector('.entry.pending .sentnote.owed');
+      if (!e) return null; var r=e.getBoundingClientRect(), s=getComputedStyle(e);
+      return [e.innerText, r.width > 0 && r.height > 0 && s.visibility !== 'hidden', document.getElementById('msg').value];})()""",
+      timeout=8000).json_value()
     page.wait_for_function("!document.querySelector('.entry.pending')", timeout=12000)
     again = posted("/submit")[n:]
     check("a message the server could not take says it is not sent yet, at phone width, and goes again by itself, once",
@@ -1750,15 +1760,17 @@ with sync_playwright() as pw:
     state["usage"] = {"every": 30, "windows": [{"key": "week", "left": 70, "resets": now + 86400, "at": now - 540}, {"key": "fable", "left": 40, "resets": now + 86400, "at": now - 540}]}
     state["usage_now"] = {"every": 30, "windows": [{"key": "week", "left": 69, "resets": now + 86400, "at": now}, {"key": "fable", "left": 38, "resets": now + 86400, "at": now}]}
     state["features"], state["down"], state["signed_out"] = ["usage"], False, False
-    asked = len([1 for p, b in state["posts"] if p == "/usage/now"])
+    # Only this page's own asks are counted: another page still open takes its minute's reading too.
     op = browser.new_page(viewport={"width": 390, "height": 844})
+    mine = []
+    op.on("request", lambda q: mine.append(q.url) if q.method == "POST" and __import__("urllib.parse").parse.urlsplit(q.url).path.rstrip("/").endswith("/usage/now") else None)
     op.route("**/*", handle)
     t0 = time.time()
     op.goto("http://console.test/studio/console/")
     op.wait_for_function("(document.getElementById('usagebtn').getAttribute('aria-label') || '').indexOf('38% of Fable') >= 0", timeout=10000)
     took = time.time() - t0
     check("a page that opens asks for a reading at once and draws it within seconds, never a blank meter",
-          len([1 for p, b in state["posts"] if p == "/usage/now"]) == asked + 1 and took < 6, (took, state["posts"][-3:]))
+          len(mine) == 1 and took < 6, (took, mine))
     op.close()
     # Speaking (ADR 0058): a pause ends a phrase, and on a phone the listening itself, which starts
     # again. Words already heard stay; sending ends the recording.

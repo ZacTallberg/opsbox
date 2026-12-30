@@ -71,5 +71,12 @@ for brief in ("You have ~/work/CLAUDE.md; do not re-read it.", "There is no need
               "Read the repository's own `CLAUDE.md` and `README.md` first.", "Fix the typo in /home/zacops/work/ops/CLAUDE.md."):
     assert hook("PreToolUse", "Agent", {"prompt": brief})[0] == 0, brief
 
+# A whole suite is spoken to before it runs and never refused; a named test file is not (ADR 0067).
+for cmd in ("cd /x && npx vitest run 2>&1 | tail -5", "node --test tools/sim/test/ > /tmp/o 2>&1", "nice -n 10 tools/check-console.sh"):
+    code, out, _ = hook("PreToolUse", "Bash", {"command": cmd})
+    assert code == 0 and "ADR 0067" in out, cmd
+for cmd in ("npx vitest run src/table.test.ts", "node --test tools/sim/test/grow.test.mjs", "grep -n vitest package.json", "tools/ship-console.sh kit"):
+    assert hook("PreToolUse", "Bash", {"command": cmd})[:2] == (0, ""), cmd
+
 assert hook("", raw="not json")[:2] == (0, "") and hook("PostToolUse", path="/no/such/record")[:2] == (0, "")
 print("ok: the step hook speaks once for three lone reads, not for shared steps or work, and refuses a brief that re-reads the brief")

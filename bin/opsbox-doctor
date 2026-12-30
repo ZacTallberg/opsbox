@@ -3,12 +3,13 @@
 # and what is waiting on a person. Read-only. Exit status 0 only when nothing is wrong (things
 # waiting on a person do not fail it unless --strict).
 #   sudo opsbox-doctor            the checks that cost nothing
-#   sudo opsbox-doctor --live     also one real request to Claude with the stored token and model, and whether upstream has improvements
+#   sudo opsbox-doctor --live     also one real request to Claude with the stored token and model, whether the claude CLI is
+#                                 the binary Anthropic published, and whether upstream has improvements
 #   sudo opsbox-doctor --strict   a pending human step counts as a failure
 set -u
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 LIVE=0 STRICT=0
-for a in "$@"; do case "$a" in --live) LIVE=1 ;; --strict) STRICT=1 ;; -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac; done
+for a in "$@"; do case "$a" in --live) LIVE=1 ;; --strict) STRICT=1 ;; -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac; done
 bad=0 pending=0
 ok()   { printf '  ok       %s\n' "$*"; }
 fail() { printf '  WRONG    %s\n' "$*"; bad=$((bad + 1)); }
@@ -50,9 +51,21 @@ if id "$U" >/dev/null 2>&1; then
 else
   fail "account $U does not exist (install/40-console.sh)"
 fi
-if command -v claude >/dev/null 2>&1; then
-  v=$(claude --version 2>/dev/null | awk '{print $1}')
-  if [ "$v" = "${OPSBOX_CLAUDE_VERSION:-$v}" ]; then ok "claude CLI $v (the pinned version)"; else fail "claude CLI is $v but OPSBOX_CLAUDE_VERSION is ${OPSBOX_CLAUDE_VERSION}: run the checks, then update the setting (docs/RUNBOOK.md)"; fi
+cb=/usr/bin/claude; [ -x "$cb" ] || cb=$(command -v claude || true)   # the one the console runs (kit/bringup.sh)
+if [ -n "$cb" ]; then
+  v=$("$cb" --version 2>/dev/null | awk '{print $1}')
+  want=$(awk '$1 == "claude-code" { print $2; exit }' /usr/local/share/opsbox/install/pins.lock 2>/dev/null || true)
+  if [ -z "$want" ]; then ok "claude CLI $v (this box's kit pins no version: install/pins.lock is missing)"
+  elif [ "$v" = "$want" ]; then ok "claude CLI $v (the pinned version)"
+  else fail "claude CLI is $v but install/pins.lock pins $want: sudo opsbox-setup agent install puts the pinned one in (docs/RUNBOOK.md)"; fi
+  if [ "$LIVE" = 1 ]; then
+    vr=$(PATH="$(dirname "$cb"):$PATH" "$(dirname "$(readlink -f "$0")")/opsbox-claude-verify" 2>&1); rc=$?
+    case $rc in
+      0) ok "claude CLI is the binary Anthropic published (its sha256 is the one in Anthropic's release manifest)" ;;
+      3) info "could not reach Anthropic's release manifest to check the claude CLI: ${vr#UNKNOWN: }" ;;
+      *) fail "${vr#FAIL: } (reinstall it: install/30-agent.sh install)" ;;
+    esac
+  fi
 else
   fail "the claude CLI is not installed (install/30-agent.sh install)"
 fi

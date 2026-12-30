@@ -98,6 +98,6 @@ Claude Code's own judgement back in; a stricter guard is yours to add.
 The console depends on details of Claude Code that can change with a release: its status line
 ("esc to interrupt"), the layout of its approval dialog, the shape of the conversation record, and the
 flags `--session-id`, `--resume`, `--disallowedTools`, `--append-system-prompt`, `--add-dir`. The CLI
-version is pinned (`OPSBOX_CLAUDE_VERSION`), auto-update is off in the units, and `tools/fixtures/` holds
+version is pinned with the sha256 of its files (`install/pins.lock`), auto-update is off in the units, and `tools/fixtures/` holds
 real screens from the pinned version that the tests read. Moving the pin is a small job with a procedure
 ([RUNBOOK.md](RUNBOOK.md)), not something to let happen.

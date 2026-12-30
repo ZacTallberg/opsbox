@@ -1,0 +1,4 @@
+# The Python package the capture tools import inside the browser image (install/browser.Dockerfile).
+# Its version is the image's own (install/pins.lock, image-browser). After a change, run:
+#   bin/opsbox-pin-requirements --image browser install/browser-requirements.txt
+playwright==1.66.1

@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# opsbox-claude-verify: is the claude CLI on this box the binary Anthropic published for its version?
+# Its sha256 and size are compared with Anthropic's release manifest
+# (downloads.claude.ai/claude-code-releases/<version>/manifest.json), the list Anthropic's own
+# installer checks a download against. docs/ADR/K011.
+#   opsbox-claude-verify                    the claude on the PATH
+#   opsbox-claude-verify --release <kit>    before a release: the files install/pins.lock pins for the
+#                                           CLI hold Anthropic's binary for linux-x64 and linux-arm64
+#   --binary F --version V --manifest M     one file against a saved manifest (tools/test_claude_verify.sh)
+# Exit 0 when it is, 1 when it is not, 3 when Anthropic or npm could not be reached.
+set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+exec python3 -I - "$@" <<'PY'
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.error
+import urllib.request
+
+MANIFEST = "https://downloads.claude.ai/claude-code-releases/%s/manifest.json"
+MAIN = "@anthropic-ai/claude-code"
+SHIPPED = {"linux-x64": "claude-code-amd64", "linux-arm64": "claude-code-arm64"}
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def done(code, msg):
+    print({0: "ok: ", 1: "FAIL: "}.get(code, "UNKNOWN: ") + msg)
+    sys.exit(code)
+
+
+def get(url):
+    try:
+        return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "opsbox-claude-verify"}), timeout=60)
+    except urllib.error.HTTPError as e:
+        done(1 if e.code == 404 else 3, "%s answered %s" % (url, e.code))
+    except OSError as e:
+        done(3, "could not fetch %s (%s)" % (url, e))
+
+
+def published(version, saved=None):
+    """What Anthropic's manifest for this version lists, by platform."""
+    raw = open(saved, "rb").read() if saved else get(MANIFEST % version).read(4 << 20)
+    try:
+        m = json.loads(raw)
+    except ValueError:
+        done(1, "the manifest for %s is not JSON" % version)
+    if not isinstance(m, dict) or m.get("version") != version:
+        done(1, "the manifest is for %r, not %s" % (m.get("version") if isinstance(m, dict) else None, version))
+    return m.get("platforms") or {}
+
+
+def listed(plats, version, plat):
+    p = plats.get(plat)
+    if not isinstance(p, dict) or not SHA256.fullmatch(str(p.get("checksum", ""))):
+        done(1, "Anthropic's manifest for %s lists no %s binary" % (version, plat))
+    return p["checksum"], p.get("size")
+
+
+def sha256_of(f):
+    h, n = hashlib.sha256(), 0
+    while True:
+        b = f.read(1 << 20)
+        if not b:
+            return h.hexdigest(), n
+        h.update(b)
+        n += len(b)
+
+
+def same(got, want):
+    return got[0] == want[0] and (want[1] is None or got[1] == want[1])
+
+
+def this_platform():
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    if platform.system() != "Linux" or not arch:
+        done(1, "Anthropic publishes no Claude Code binary for %s %s" % (platform.system(), platform.machine()))
+    musl = any(os.path.exists(p) for p in ("/lib/libc.musl-x86_64.so.1", "/lib/libc.musl-aarch64.so.1"))
+    return "linux-%s%s" % (arch, "-musl" if musl else "")
+
+
+def version_of(binary):
+    """The version npm installed (package.json beside the binary), else what the binary says."""
+    d = os.path.dirname(binary)
+    for _ in range(4):
+        try:
+            with open(os.path.join(d, "package.json"), encoding="utf-8") as f:
+                j = json.load(f)
+            if str(j.get("name", "")).startswith(MAIN):
+                return str(j["version"])
+        except (OSError, ValueError, KeyError):
+            pass
+        d = os.path.dirname(d)
+    r = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=60)
+    return (r.stdout.split() or ["?"])[0]
+
+
+class Hashed:
+    """A download read once and hashed as it goes: the pinned sha256 is of the whole tarball."""
+    def __init__(self, f):
+        self.f, self.h = f, hashlib.sha256()
+
+    def read(self, n=-1):
+        b = self.f.read(n)
+        self.h.update(b)
+        return b
+
+
+def pinned(kit):
+    """The CLI's lines in install/pins.lock (docs/ADR/K010): name -> (version, sha256, source)."""
+    want = ["claude-code"] + sorted(SHIPPED.values())
+    got = {}
+    with open(os.path.join(kit, "install", "pins.lock"), encoding="utf-8") as f:
+        for line in f:
+            w = line.split()
+            if len(w) >= 4 and w[0] in want:
+                got[w[0]] = (w[1], w[2], w[3])
+    if sorted(got) != sorted(want) or len({v[0] for v in got.values()}) != 1:
+        done(1, "install/pins.lock should pin %s, all at one version; it has %s"
+             % (", ".join(want), ", ".join("%s %s" % (k, v[0]) for k, v in sorted(got.items())) or "none of them"))
+    for name, (_, sha, source) in got.items():
+        if not SHA256.fullmatch(sha) or not source.startswith("https://"):
+            done(1, "install/pins.lock gives %s no sha256 or no https address" % name)
+    return got
+
+
+def release(kit):
+    lock = pinned(kit)
+    version = lock["claude-code"][0]
+    plats = published(version)
+    for plat, name in sorted(SHIPPED.items()):
+        want = listed(plats, version, plat)
+        _, sha, source = lock[name]
+        stream, got = Hashed(get(source)), None
+        with tarfile.open(fileobj=stream, mode="r|gz") as t:
+            for m in t:
+                if m.name == "package/claude" and m.isfile():
+                    got = sha256_of(t.extractfile(m))
+        while stream.read(1 << 20):
+            pass
+        if stream.h.hexdigest() != sha:
+            done(1, "%s is not the file install/pins.lock pins for %s: sha256 %s, pinned %s" % (source, name, stream.h.hexdigest(), sha))
+        if not got:
+            done(1, "%s carries no package/claude" % source)
+        if not same(got, want):
+            done(1, "the binary in %s %s is not the one Anthropic published for %s: sha256 %s, %d bytes; published %s, %s bytes"
+                 % (name, version, plat, got[0], got[1], want[0], want[1]))
+        print("ok: %s: %s %s holds the binary Anthropic published (sha256 %s, %d bytes)"
+              % (plat, name, version, got[0][:16], got[1]))
+    done(0, "Claude Code %s, in the files install/pins.lock pins, is Anthropic's published binary for %s"
+         % (version, " and ".join(sorted(SHIPPED))))
+
+
+ap = argparse.ArgumentParser(prog="opsbox-claude-verify")
+ap.add_argument("--release", metavar="KIT")
+ap.add_argument("--binary")
+ap.add_argument("--version")
+ap.add_argument("--manifest")
+a = ap.parse_args()
+if a.release:
+    release(a.release)
+binary = a.binary or shutil.which("claude")
+if not binary:
+    done(1, "the claude CLI is not installed")
+binary = os.path.realpath(binary)
+version = a.version or version_of(binary)
+plat = this_platform()
+want = listed(published(version, a.manifest), version, plat)
+with open(binary, "rb") as f:
+    got = sha256_of(f)
+if not same(got, want):
+    done(1, "%s (claude %s) is not the binary Anthropic published for %s: sha256 %s, %d bytes; published %s, %s bytes"
+         % (binary, version, plat, got[0], got[1], want[0], want[1]))
+done(0, "claude %s at %s is the binary Anthropic published for %s (sha256 %s)" % (version, binary, plat, got[0][:16]))
+PY

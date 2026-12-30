@@ -14,21 +14,31 @@
 # What each of these needs from a person, click by click, is in docs/HUMAN-STEPS.md step 2.
 . "$(dirname "$0")/lib.sh"
 need_root
-load_conf
+cmd="${1:-}"; shift || true
+# `install` needs no settings, so a machine image can carry cloudflared (10-base.sh --image).
+if [ "$cmd" != install ] || [ -e "$CONF" ]; then load_conf; fi
 CF=/etc/cloudflared
 NAME="${OPSBOX_TUNNEL_NAME:-opsbox}"
 # cloudflared keeps the account certificate where its login put it; as root that is /root/.cloudflared.
 export TUNNEL_ORIGIN_CERT="${TUNNEL_ORIGIN_CERT:-/root/.cloudflared/cert.pem}"
-cmd="${1:-}"; shift || true
 
+# The .deb pinned in install/pins.lock, by its sha256: installed when cloudflared is missing or older
+# than the pin, never moved back to an older one (docs/ADR/K010).
 install_cloudflared() {
-  if command -v cloudflared >/dev/null 2>&1; then note "cloudflared: $(cloudflared --version)"; return; fi
-  say "installing cloudflared from Cloudflare's package repository"
-  install -d -m 755 /usr/share/keyrings
-  curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
-  echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" > /etc/apt/sources.list.d/cloudflared.list
-  apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq cloudflared >/dev/null
+  local arch want have t
+  arch=$(dpkg --print-architecture)
+  want=$(pin "cloudflared-$arch" version) || die "there is no cloudflared pinned for $arch"
+  have=$(cloudflared --version 2>/dev/null | awk '{print $3}' || true)
+  if [ -n "$have" ] && ! dpkg --compare-versions "$have" lt "$want"; then note "cloudflared: $(cloudflared --version)"; return; fi
+  say "installing cloudflared $want, checked against its sha256"
+  t=$(mktemp -d); chmod 755 "$t"
+  fetch_pinned "cloudflared-$arch" "$t/cloudflared.deb" || exit 1
+  chmod 644 "$t/cloudflared.deb"
+  DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "$t/cloudflared.deb" >/dev/null
+  rm -rf "${t:?}"
   note "cloudflared: $(cloudflared --version)"
+  [ -z "$have" ] || ! systemctl is-active -q cloudflared 2>/dev/null \
+    || note "the tunnel running now keeps cloudflared $have until: sudo systemctl restart cloudflared"
 }
 
 write_unit() {

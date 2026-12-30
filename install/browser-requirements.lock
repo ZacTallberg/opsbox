@@ -1,0 +1,11 @@
+# Made by opsbox-pin-requirements from browser-requirements.txt on 2026-12-23: every package it needs for Python
+# 3.12 on Linux (x86_64 and aarch64), with the sha256 of each wheel, read from the wheel itself. The
+# Dockerfile installs nothing else (pip --require-hashes). Do not edit: change browser-requirements.txt and run
+# opsbox-pin-requirements again (docs/ADR/K010). The line below is the list this was made from.
+# browser-requirements.txt sha256 ed4de3ba83dbe1238b59ee432171676f5a999423400b990b312889eb2c363052
+greenlet==3.5.6 \
+    --hash=sha256:975736b002ed080d124cf81a79cb7e05cb26d6b3f5c7a7b651c0fcce70353aa1 \
+    --hash=sha256:e85880b538e59a59f55117b81f208a6660ad5ac328aad9305f812d9b8bc67a0f
+playwright==1.66.1 \
+    --hash=sha256:097918a80904f811c6a7c1f192b6e43c08a9dbd1aa9e9a1c47c0e281659ddc46 \
+    --hash=sha256:e7914239af3b60589b8f6c19ee6fb04a9d65ee094d1be30e7e839f5e71440aa7

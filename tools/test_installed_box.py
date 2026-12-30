@@ -13,11 +13,13 @@ DOMAIN = conf["OPSBOX_DOMAIN"].strip('"'); APP = conf.get("OPSBOX_OPS_APP", "ops
 HOSTN = conf.get("OPSBOX_OPS_HOST", APP + "." + DOMAIN).strip('"'); OPERATOR = conf.get("OPSBOX_OPERATOR", "operator").strip('"')
 AGENT = conf.get("OPSBOX_AGENT_USER", "opsagent").strip('"'); MEDIA = f"/var/lib/dokku/data/storage/{APP}/media"
 PW = os.environ["PW"]; jar = {}
+CSRF = ("__Host-ops_csrf", "csrftoken")  # the console's form token with COOKIE_PREFIX=__Host- and without
 def req(method, path, body=None, headers=None, origin=True, cookies=True, raw=False, files=None):
     h = {"Host": HOSTN, "X-Forwarded-Proto": "https"}
     if origin: h["Origin"] = "https://" + HOSTN; h["Referer"] = "https://" + HOSTN + "/"
     if cookies and jar: h["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
-    if "csrftoken" in jar and cookies: h["X-CSRFToken"] = jar["csrftoken"]
+    tok = next((jar[n] for n in CSRF if n in jar), None)
+    if tok and cookies: h["X-CSRFToken"] = tok
     data = None
     if files:
         b = "xBOUNDARYx"; data = (f'--{b}\r\nContent-Disposition: form-data; name="files"; filename="note.txt"\r\nContent-Type: text/plain\r\n\r\n{files}\r\n--{b}--\r\n').encode()
@@ -36,7 +38,7 @@ bad = 0
 def check(name, ok, detail=""):
     global bad; bad += not ok; print(("ok  " if ok else "FAIL"), name, "" if ok else "-> " + str(detail)[:300])
 s, page = req("GET", "/", raw=True)
-check("front page carries the build stamp and a CSRF cookie", s == 200 and b"build-" in page and "csrftoken" in jar)
+check("front page carries the build stamp and a CSRF cookie", s == 200 and b"build-" in page and any(n in jar for n in CSRF))
 s, d = req("POST", "/studio/login", {"username": OPERATOR, "password": "nope"}); check("a wrong password is refused", s == 400, (s, d))
 s, d = req("POST", "/studio/login", {"username": OPERATOR, "password": PW}); check("the right password signs in", s == 200 and d.get("ok"), (s, d))
 s, page = req("GET", "/studio/console/", raw=True); check("the console page renders", s == 200 and b'id="msg"' in page, s)

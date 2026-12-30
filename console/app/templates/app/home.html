@@ -1,5 +1,5 @@
 {% load static %}<!doctype html>
-<html lang="en">
+<html lang="en" data-csrf-cookie="{{ csrf_cookie }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -108,7 +108,12 @@
     s.addEventListener("pointerdown", function (ev) { ev.preventDefault(); });
     s.addEventListener("click", function () { reveal(f.password.type === "password"); });
   });
-  function csrf() { var m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/); return m ? decodeURIComponent(m[1]) : ""; }
+  // The CSRF cookie by the exact name the server gives the page (ADR 0072).
+  function csrf() {
+    var name = document.documentElement.getAttribute("data-csrf-cookie") || "csrftoken", v = "";
+    document.cookie.split("; ").forEach(function (c) { if (c.slice(0, c.indexOf("=")) === name) v = c.slice(c.indexOf("=") + 1); });
+    return decodeURIComponent(v);
+  }
   f.addEventListener("submit", function (ev) {
     ev.preventDefault();
     if (choosing && f.new_password.value !== f.new2.value) { e.textContent = "The two passwords are not the same."; f.new2.focus(); return; }

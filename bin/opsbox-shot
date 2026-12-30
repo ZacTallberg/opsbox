@@ -19,8 +19,9 @@ case "$url" in http://*|https://*) ;; *) url="https://$url" ;; esac
 # shellcheck disable=SC1091
 . /etc/opsbox/opsbox.env 2>/dev/null || true
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
-img=opsbox-pagecheck:1.49.0
-D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+# The browser image: Playwright's by its pinned digest, its Python package by hash (docs/ADR/K010).
+for p in "$(dirname "$(readlink -f "$0")")/../install/pins.sh" /usr/local/share/opsbox/install/pins.sh; do [ -r "$p" ] && . "$p" && break; done
+img=$(browser_image) || { echo "the browser image is not here and could not be made (install/pins.sh)" >&2; exit 1; }
 host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')
 if [ -z "$out" ]; then
   # Inside the agent's work folder, so looking at the picture needs no permission to read elsewhere.

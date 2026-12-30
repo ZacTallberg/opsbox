@@ -39,8 +39,9 @@ domain="${OPSBOX_TRY_DOMAIN:-${OPSBOX_DOMAIN:-}}"
 [ -n "$domain" ] || { echo "opsbox-try: this box has no domain set (/etc/opsbox/opsbox.env)" >&2; exit 1; }
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
 DOKKU() { if [ "$(id -u)" = 0 ]; then dokku "$@"; else sudo dokku "$@"; fi; }
-img=opsbox-pagecheck:1.49.0
-D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+# The browser image: Playwright's by its pinned digest, its Python package by hash (docs/ADR/K010).
+for p in "$(dirname "$(readlink -f "$0")")/../install/pins.sh" /usr/local/share/opsbox/install/pins.sh; do [ -r "$p" ] && . "$p" && break; done
+img=$(browser_image) || { echo "the browser image is not here and could not be made (install/pins.sh)" >&2; exit 1; }
 script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
 name=$(basename "$script" .py)
 [ -n "$out" ] || out="${SHOT_DIR:-${OPSBOX_WORK:-$HOME/work}/.shots}/$name"

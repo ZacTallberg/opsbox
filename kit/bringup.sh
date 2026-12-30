@@ -48,7 +48,9 @@ echo "==> packages"
 need=()
 for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync e2fsprogs smartmontools; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ "${#need[@]}" -gt 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${need[@]}" >/dev/null; fi
-CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$(command -v claude || true)}"
+# The pinned CLI is the one install/30-agent.sh puts at /usr/bin/claude (docs/ADR/K010). Another claude
+# earlier in PATH (an `npm install -g` whose prefix is /usr/local) is not the one the console runs.
+CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$( [ -x /usr/bin/claude ] && echo /usr/bin/claude || command -v claude || true)}"
 [ -x "$CLAUDE_BIN" ] || { echo "FATAL: the claude CLI is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
 echo "   claude: $CLAUDE_BIN ($("$CLAUDE_BIN" --version 2>/dev/null || echo '?'))"
 
@@ -390,6 +392,10 @@ $pin
 Environment=\"CC_CLAUDE_FLAGS=$FLAGS\"
 Restart=always
 RestartSec=3"
+# Only the backbone holds the sign-in to Claude (docs/ADR/00XX): the bridge and the control service
+# hold none, so nothing they start can read it. What the control service asks of Claude goes through
+# the switch, which reads the one in force as root, and live/signin names it, never the token.
+services="$(printf '%s\n' "$common" | grep -vx 'EnvironmentFile=-/etc/opsbox/claude.env')"
 # Every chat and every command the agents run lives in the tmux unit. OPSBOX_MEMORY_MAX is the room
 # they all share. If the kernel has to kill something, it takes that one process and the rest carry
 # on (OOMPolicy=continue); the default would stop the unit, and with it every conversation.
@@ -420,7 +426,7 @@ Requires=opsbox-firewall.service
 
 [Service]
 Type=simple
-$common
+$services
 Environment=TERM_PORT=$TERM_PORT
 Environment=CONSOLE_SIGNOUT_MARK=$SIGNOUT_MARK
 ExecStart=/usr/bin/python3 $CTRL/term_server.py
@@ -436,7 +442,7 @@ Requires=opsbox-firewall.service
 
 [Service]
 Type=simple
-$common
+$services
 Environment=API_PORT=$API_PORT
 Environment=HEALTH_HOST=$HOST APP_SLUG=$APP CONSOLE_MAX_LIVE=$MAX_LIVE
 Environment=CONSOLE_SIGNOUT_MARK=$SIGNOUT_MARK
@@ -517,15 +523,16 @@ WantedBy=multi-user.target
 UNIT
 
 # The sign-in to Claude is the one file /etc/opsbox/claude.env. When it changes, the backbone's
-# environment and the two services follow by themselves (login-apply.sh), and the control service
-# moves each chat over once it is idle. Nobody has to restart anything by hand.
+# environment follows by itself (login-apply.sh), live/signin then names the new one, and the control
+# service moves each chat over once it is idle. Nobody has to restart anything by hand. No service is
+# named to it: the two that used to hold the sign-in hold none (docs/ADR/00XX).
 cat > /etc/systemd/system/opsbox-login.service <<UNIT
 [Unit]
 Description=Operator console: follow a changed sign-in to Claude
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash $CTRL/login-apply.sh $U ops opsbox-api.service opsbox-termd.service
+ExecStart=/bin/bash $CTRL/login-apply.sh $U ops
 UNIT
 cat > /etc/systemd/system/opsbox-login.path <<UNIT
 [Unit]
@@ -617,8 +624,8 @@ fi
 sleep 2
 systemctl restart opsbox-termd.service opsbox-api.service
 systemctl enable -q --now opsbox-login.path
-# The two services were started a moment ago and read the file then: only the backbone is looked at.
-# A sign-in file this cannot use is said, and is not a reason to leave the console half installed.
+# Only the backbone holds the sign-in; this also writes live/signin, which names it to the control
+# service. A sign-in file this cannot use is said, and is not a reason to leave the console half installed.
 bash "$CTRL/login-apply.sh" "$U" ops 2>&1 | sed 's/^/   /' \
   || echo "   WARN: the sign-in to Claude was not applied (the line above says why); the rest is installed"
 sleep 2

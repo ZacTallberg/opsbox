@@ -113,6 +113,27 @@ check "nothing the browser wrote is left owned by another account, and the run l
   "$([ -z "$(find "$t/cap" ! -user "$(id -un)" | head -1)" ] && echo ok)" "$(find "$t/cap" ! -user "$(id -un)" | head -3)"
 check "the report says it in words" "$(grep -q 'Forms' "$t/cap/REPORT.md" && grep -q '/specials.html' "$t/cap/REPORT.md" && grep -q 'send visitors on' "$t/cap/REPORT.md" && echo ok)"
 
+# The browser that read the site (docs/ADR/K010): Playwright's own image by the digest pinned, its Python
+# package that image's own version, and the browser ran as nobody, with no capabilities and none to gain.
+pins="$(dirname "$capture")/../install/pins.sh"; [ -r "$pins" ] || pins=/usr/local/share/opsbox/install/pins.sh
+want=$( . "$pins" 2>/dev/null && pin image-browser version); base=$( . "$pins" 2>/dev/null && pin image-browser image)
+ran() { python3 - "$m" "$1" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1])).get("run") or {}
+ok = (r.get("uid") == 65534 and int(str(r.get("cap_eff") or "1"), 16) == 0 and r.get("no_new_privs") is True
+      and r.get("playwright") == sys.argv[2] and str(r.get("browser", "")).startswith("chromium "))
+print("ok" if ok else "no: %s" % r)
+PY
+}
+said="$(ran "${want:-none}" 2>&1)"
+check "the browser that read it is the pinned one, run as nobody with no capabilities and none to gain" "$said" "$said; pinned: ${want:-none}"
+layers() { ( . "$pins" && opsbox_docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}' "$1" ) 2>/dev/null; }
+img=$( . "$pins" 2>/dev/null && browser_image 2>/dev/null)
+[ -z "$base" ] || [ -n "$(layers "$base")" ] || ( . "$pins" && opsbox_docker pull -q "$base" ) >/dev/null 2>&1
+base_layers="$(layers "$base")"; img_layers="$(layers "$img")"
+check "its image is built on Playwright's own, by the digest pinned" \
+  "$([ -n "$base_layers" ] && [ "$(head -n "$(grep -c . <<<"$base_layers")" <<<"$img_layers")" = "$base_layers" ] && echo ok)" "image: ${img:-none}, pinned: ${base:-none}"
+
 out="$("$compare" "$t/cap" "http://127.0.0.1:$WHOLE" --local --out "$t/cmp-whole" 2>&1)"; rc=$?
 check "a rebuild with everything passes" "$([ "$rc" = 0 ] && grep -q '5 of 5 addresses are whole' <<<"$out" && echo ok)" "rc=$rc $out"
 check "its report shows old and new side by side and runs no script" "$(grep -q 'data:image/jpeg' "$t/cmp-whole/report.html" && ! grep -qi '<script' "$t/cmp-whole/report.html" && echo ok)"

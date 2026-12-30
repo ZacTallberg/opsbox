@@ -67,6 +67,17 @@ away the easy ways (a planted instructions file, an internal address, a wall of 
 of the report). They do not make it safe to point a root agent at a site built to attack it. Rebuild
 sites you own or know.
 
+## What an app's visitors send is theirs
+
+An app made from the template takes messages, and can take files, from anybody (docs/ADR/K011):
+- **Messages reach the agent through one command**, `python manage.py inbox`: under a heading that
+  says everything below was typed by visitors, one line a message, every value in quotes and cut
+  short, with control and invisible characters taken out. The briefs send the agent there.
+- **Uploads are kept under names of the app's own** (`app/storage.py`): a file sent as `CLAUDE.md`,
+  a hidden file or a script is kept under another name, so none is loaded as instructions or settings.
+
+As with sites, this takes away the easy ways; an agent reading a message can still be misled by it.
+
 ## Keys to other services
 
 Typed on the console's **Keys** page, never in a chat. Kept in `/etc/console-keys`, root only; the
@@ -98,13 +109,12 @@ Found by the review of 2026-12-18 and not yet closed:
 
 - **A release is as trustworthy as the machine that signs it.** The signing key lives with the
   makers' own console, whose agent has root there.
-- **The browser the tools use is Playwright 1.49's Chromium**, from late 2024. It is confined as
-  described; it should also be current, and pinned by digest.
 - **The Claude token is in the environment of the agent's process**, so code it runs (an install
   script, a test suite) can read it. Claude Code can scrub it from what it starts, but only inside its
   own sandbox, which would also confine the agent's root work; not turned on.
-- **Downloads at install are pinned by version, not by hash**: Node's and dokku's installers, the
-  base image, Python packages.
+- **A database for an app** (`opsbox-app-deploy --postgres` or `--redis`) installs dokku's plugin
+  from its GitHub repository as it is that day, and the plugin starts its service from an image by
+  tag. Everything the install itself downloads is checked against its own sha256 or digest.
 - **nginx listens on every interface**; the firewall keeps port 80 closed. With `--firewall none` on a
   rented server the console would answer in plain HTTP past Cloudflare; the installer warns.
 - **The backup holds the keys to the box** (the Claude token, the tunnel's credentials, sign-in data,
@@ -114,7 +124,10 @@ Closed since the review: another account answering on a console port; an open te
 sign-out or a password change; a changed password leaving old sign-ins open; the control service
 answering under any name; the tunnel token and app secrets on command lines (`opsbox-app-secret`);
 the action log's hook in a file the agent owns (it is in root's managed settings now); uninstalling
-by hand (`opsbox-uninstall`).
+by hand (`opsbox-uninstall`); downloads pinned by version alone and a browser from 2024 (every file
+the install downloads is checked against the sha256 in `install/pins.lock`, every image is named by
+its digest, every Python package by its hash, and the browser is Playwright's current one, refused
+by a release once it is 90 days old: [K010](ADR/K010-every-download-by-its-own-sha256.md)).
 
 None of what is open is a way in from the internet by itself. Each is a second step for someone who
 already has a first: an account on the box, a hostile page, a stolen login somewhere else.

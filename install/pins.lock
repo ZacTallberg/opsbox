@@ -1,0 +1,24 @@
+# Everything the install downloads, named by the sha256 of the thing itself (docs/ADR/K010).
+# install/pins.sh reads this file: `fetch_pinned <name> <file>` downloads the source and refuses it
+# unless its sha256 is the one here, and an image is only ever used as <source>@sha256:<digest>.
+#
+#   name  version  sha256  source  [made]
+#
+# sha256   a file's own, read from the file after downloading it into an empty folder, never copied
+#          from a web page. For an image, the digest of its index, which names each architecture's
+#          layers by their own digests. "apt" for a package from a repository whose signing key is
+#          pinned here: apt checks every package against that key.
+# made     the day an image was built (its own "created" date). tools/test_pins.sh --release refuses
+#          a browser older than 90 days. docs/RUNBOOK.md, "Moving a pin", says how to move one.
+node-amd64         22.24.0    d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz
+node-arm64         22.24.0    2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152  https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz
+claude-code        2.1.322    39f9d22aa2938cf276494d46b0c2bb593b4ef923323d02bf3cc5805b9d9a71c9  https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.322.tgz
+claude-code-amd64  2.1.322    3cc175d82980c20ab66057d345bd2d913244f8cf1791d10722a1225214b57219  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.322.tgz
+claude-code-arm64  2.1.322    74da2ac1f318733a976390a48486756ed8fd99dcc4bdb0b484e3cfd63f61ae5c  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.322.tgz
+cloudflared-amd64  2026.12.2  a260a36f2ca67f64f71c8cdfda0e1c7a5c8bc32c6da0bb186f4a3e4481a11ac9  https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64.deb
+cloudflared-arm64  2026.12.2  4965447dd47f3a30d3a98cc6b2f17e3bdacf2576d7a987a934b38986397caa33  https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64.deb
+docker-apt-key     9DC858229FC7DD38854AE2D88D81803C0EBFCD88  1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570  https://download.docker.com/linux/ubuntu/gpg
+dokku-apt-key      0027A6FCE4DEB304104D2D13F1FF6851288B3315  2fe8a4ab484717b600c3564d5fefe30f829b1544a8481a0efb96096e9d515735  https://packagecloud.io/dokku/dokku/gpgkey
+dokku              0.38.17    apt  https://packagecloud.io/dokku/dokku
+image-python       3.12-slim  d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14  docker.io/library/python:3.12-slim  2026-12-19
+image-browser      1.66.1     1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2  mcr.microsoft.com/playwright/python:v1.66.1-noble  2026-12-18

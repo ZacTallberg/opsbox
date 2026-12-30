@@ -122,6 +122,17 @@ def health(request):
     return JsonResponse({"status": "ok", "app": settings.APP_NAME, "build": "build-" + _sha()})
 
 
+def no_referrer(view):
+    """Every answer of the view tells the page after it nothing of this address (the pass is in it)."""
+    @wraps(view)
+    def answer(request, *args, **kwargs):
+        resp = view(request, *args, **kwargs)
+        resp["Referrer-Policy"] = "no-referrer"
+        return resp
+    return answer
+
+
+@no_referrer
 def sso(request):
     """Arrive signed in from the console. The console hands whoever is signed in there (its operator,
     or a member) a pass signed with a key only it and this app hold, good for two minutes, once. Each

@@ -79,24 +79,52 @@ carry on, others resume when opened. `sudo opsbox-setup agent verify` first, so 
 
 ## Updating Claude Code
 
-The console reads the CLI's own screen, so the version is pinned and moved on purpose.
+The console reads the CLI's own screen, so the version is pinned, with the sha256 of each of its files,
+in `install/pins.lock`, and moved on purpose.
 
-1. Install the new version beside nothing live: `sudo npm install -g @anthropic-ai/claude-code@<version>`.
-   (Running chats keep the old process until they restart.)
+1. Move the three `claude-code` lines of `install/pins.lock` to the new version ("Moving a pin",
+   below), then `sudo install/30-agent.sh install` from the checkout: it installs that version at
+   `/usr/bin/claude` from the files it has checked. (Running chats keep the old process until they restart.)
 2. `tools/probe-claude.sh` from the opsbox checkout. It starts the real CLI in a scratch terminal,
    checks the console's reading of its idle, working and asking screens, and saves the approval dialog
    as `tools/fixtures/claude-<version>-bash-approval.txt`. If a screen is not recognised, the patterns
    at the top of `kit/console_api.py` (`_RUN`, `_DIALOG_*`, `_SPIN`) are what to adjust; the script
    prints the screen it saw.
-3. Point the tests at the new fixture where they name the old one, set `OPSBOX_CLAUDE_VERSION` in
-   `install/opsbox.env.example` and in `/etc/opsbox/opsbox.env`, and run `tools/check-console.sh`.
-4. Commit, push, `tools/ship-console.sh kit`.
+3. Point the tests at the new fixture where they name the old one, and run `tools/check-console.sh`.
+4. Commit, push, `tools/ship-console.sh kit`. Another box gets the new pins with its next kit, and
+   `sudo opsbox-setup agent install` puts in the version they name (`opsbox-doctor` says when they differ).
 5. Start a chat on a long step and watch `sudo -u <agent> tmux -L ops list-windows -a -F '#{@conv} #{window_activity}'`
    for a minute: the working chat's number must move every second or two. The console restarts an
    agent whose screen says working and has stopped moving ([ADR 0023](ADR/0023-a-chat-that-says-working-must-be-moving.md)),
    so a version that draws less often would be restarted while it works.
 
-If step 2 or 3 fails and you need the console now: `sudo npm install -g @anthropic-ai/claude-code@<old version>`.
+If step 2 or 3 fails and you need the console now: put the old lines back (`git checkout install/pins.lock`)
+and run `sudo install/30-agent.sh install` again. It installs the pinned version whichever way that moves.
+
+## Moving a pin
+
+Everything the install downloads is named in `install/pins.lock` with the sha256 of the file itself,
+and a file one byte different is refused ([K010](ADR/K010-every-download-by-its-own-sha256.md)). A sum
+is read from the file, never copied from a web page alone.
+
+- **A file** (Node.js, the claude CLI's three packages, cloudflared, a signing key): download the new
+  one into an empty folder, `sha256sum` it, and write the version, the sum and the address on its line.
+  Where the maker publishes sums too (Node's `SHASUMS256.txt`, the npm registry's `dist.integrity`),
+  they must agree. The amd64 and arm64 lines move together.
+- **dokku** is a version alone (`apt`): apt checks its packages against the pinned signing key.
+- **An image:** `docker pull <name>:<tag>`, then
+  `docker image inspect -f '{{index .RepoDigests 0}} {{.Created}}' <name>:<tag>` gives its digest and
+  the day it was made. Write both on its line, and the same `<name>:<tag>@sha256:<digest>` in the `FROM`
+  of `console/Dockerfile` and `template/app/Dockerfile` (`image-python`) or of
+  `install/browser.Dockerfile` (`image-browser`).
+- **The browser** moves at least every 90 days: a release refuses an older one. Its Python package is the
+  image's own version: set it in `install/browser-requirements.txt`, then
+  `bin/opsbox-pin-requirements install/browser-requirements.txt --image browser`.
+- **Python packages:** after a change to a `requirements.txt`, or a new `image-python`,
+  `bin/opsbox-pin-requirements <that requirements.txt>` writes the lock beside it.
+
+Then `tools/test_pins.sh`, and `tools/test_pins.sh --release` before a release (it also holds the
+browser's day to the one its image gives).
 
 ## Changing the console itself
 
@@ -110,7 +138,9 @@ installed from this box is, lists the changes, names the changed files that run 
 the exact version. `opsbox-update --to <that version>` merges it into the box's own copy, runs every
 check and ships the app and the kit; each ship puts the previous one back if it fails, and the merge is
 taken back out with it. Code taken this way runs as root on your box: it comes only over https or ssh,
-and a version that does not continue the last one taken is refused ([SECURITY.md](SECURITY.md)). In a
+and a version that does not continue the last one taken is refused ([SECURITY.md](SECURITY.md)). If the
+repository is private, `sudo opsbox-setup updates key` gives the box a key of its own and points its
+upstream at it over ssh; add the key it prints to the repository as a read-only deploy key (K009). In a
 chat, "update yourself from upstream" does the same. Changes you or your agent made are kept. Where one
 of them and an upstream change touch the same lines, nothing is merged and the files are named: ask
 the agent to settle them by reading both. The files in `KIT-SOURCE` are made upstream; the checks

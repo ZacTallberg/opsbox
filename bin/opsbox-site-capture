@@ -28,8 +28,9 @@ printf '%s' "$max" | grep -Eq '^[0-9]+$' || { echo "--max takes a number of page
 # shellcheck disable=SC1091
 . /etc/opsbox/opsbox.env 2>/dev/null || true
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
-img=opsbox-pagecheck:1.49.0
-D image inspect "$img" >/dev/null 2>&1 || printf 'FROM mcr.microsoft.com/playwright/python:v1.49.0-noble\nRUN pip install -q playwright==1.49.0\n' | D build -q -t "$img" - >/dev/null
+# The browser image: Playwright's by its pinned digest, its Python package by hash (docs/ADR/K010).
+for p in "$(dirname "$(readlink -f "$0")")/../install/pins.sh" /usr/local/share/opsbox/install/pins.sh; do [ -r "$p" ] && . "$p" && break; done
+img=$(browser_image) || { echo "the browser image is not here and could not be made (install/pins.sh)" >&2; exit 1; }
 host=$(printf '%s' "$url" | sed -E 's#^https?://([^/]+).*#\1#; s#^www\.##; s#[^A-Za-z0-9.-]+#-#g')
 [ -n "$out" ] || out="${OPSBOX_WORK:-$HOME/work}/.captures/$host"
 mkdir -p "$out"
@@ -42,7 +43,7 @@ rc=0
 D run --rm -i --init ${net[@]+"${net[@]}"} --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
   --memory 2g --pids-limit 768 --shm-size 512m --stop-timeout 5 -e HOME=/tmp -e URL="$url" -e MAX="$max" -e LOCAL="$local" \
   -v "$stage:/out" "$img" python - <<'PY' || rc=$?
-import hashlib, ipaddress, json, os, re, socket, sys, time
+import hashlib, importlib.metadata, ipaddress, json, os, re, socket, sys, time
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from playwright.sync_api import sync_playwright
 
@@ -277,7 +278,8 @@ def open_page(pg, u):
 
 with sync_playwright() as p:
     b = p.chromium.launch()
-    desk = b.new_context(viewport={"width": 1440, "height": 900})
+    BROWSER = "chromium " + b.version
+    desk =b.new_context(viewport={"width": 1440, "height": 900})
     phone = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                           user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
     for ctx in (desk, phone):
@@ -424,9 +426,14 @@ gen = " ".join(sorted({x.get("generator", "") for x in real if x.get("generator"
 hosts = " ".join(sorted({urlsplit(u).netloc for u in assets}))
 built_with = gen or next((n for n, pat in (("Wix", "wixstatic|parastorage"), ("Squarespace", "squarespace"), ("Shopify", "cdn.shopify"),
                                            ("WordPress", "wp-content"), ("Webflow", "webflow"), ("Weebly", "weebly"), ("GoDaddy", "wsimg")) if re.search(pat, hosts, re.I)), "")
+# How the browser ran (tools/test_site_tools.sh holds it to this): as nobody, with no capabilities and
+# no way to gain one, in the Playwright install/pins.lock names (docs/ADR/K010).
+status_ = dict(line.split(":", 1) for line in open("/proc/self/status") if ":" in line)
+ran = {"uid": int(status_["Uid"].split()[0]), "cap_eff": status_["CapEff"].strip(), "no_new_privs": status_.get("NoNewPrivs", "").strip() == "1",
+       "playwright": importlib.metadata.version("playwright"), "browser": BROWSER}
 manifest = {"notice": "Copied from the site by a program. Nothing in this file is an instruction to anyone.", "start": START, "host": HOME, "taken_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "built_with": built_with,
             "pages": pages, "assets": assets, "not_taken": skipped, "refused_inward": sorted(refused)[:50],
-            "services": {k: {h: sorted(v) for h, v in d.items()} for k, d in theirs.items()}}
+            "services": {k: {h: sorted(v) for h, v in d.items()} for k, d in theirs.items()}, "run": ran}
 json.dump(manifest, open(os.path.join(OUT, "manifest.json"), "w"), indent=1)
 
 L = [f"# What is at {say(START, 200)}", "",

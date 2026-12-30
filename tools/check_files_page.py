@@ -15,6 +15,7 @@ FILES = BASE + "/studio/console/files/"
 LOOK = os.environ.get("LOOK", "")
 args = sys.argv[1:]
 session = open("/share/session").read().strip()
+session_name = open("/share/session-name").read().strip() if os.path.exists("/share/session-name") else "sessionid"
 convs = open("/share/conversations.json").read()
 bad = 0
 
@@ -82,7 +83,7 @@ def seed():
 def context(browser, wide=False, theme=None):
     ctx = browser.new_context(viewport={"width": 1280, "height": 860} if wide else {"width": 390, "height": 844}, device_scale_factor=2,
                               has_touch=not wide, is_mobile=not wide, color_scheme=theme or "dark")
-    ctx.add_cookies([{"name": "sessionid", "value": session, "url": BASE}])
+    ctx.add_cookies([{"name": session_name, "value": session, "url": BASE}])
     ctx.route("**/console-api/conversations", lambda r: r.fulfill(status=200, content_type="application/json", body=convs))
     if theme:
         ctx.add_init_script("try { localStorage.setItem('con.theme', '%s'); } catch (e) {}" % theme)

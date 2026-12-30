@@ -137,6 +137,15 @@ if [ -n "$BACKUP_ROOT" ]; then
   fi
 fi
 
+# --- work in progress, copied every ten minutes (work-offbox.sh, ADR 0066) ---
+if [ -f "$STATE/work-offbox.result" ]; then
+  read -r w_level w_at w_words < "$STATE/work-offbox.result" || true
+  w_age=$(( (now - ${w_at:-0}) / 60 ))
+  if [ "$w_level" != ok ]; then report work-copy bad "Work in progress is not reaching the NAS: $w_words"
+  elif [ "$w_age" -gt 40 ]; then report work-copy warn "Work in progress was last copied to the NAS $w_age minutes ago."
+  else report work-copy ok "Work in progress copied to the NAS $w_age minutes ago."; fi
+fi
+
 # --- does that copy read back (backup-verify.sh, nightly after the copy) ---
 if [ -f "$STATE/backup-verify.result" ]; then
   read -r v_level v_at v_words < "$STATE/backup-verify.result" || true

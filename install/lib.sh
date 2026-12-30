@@ -2,6 +2,8 @@
 set -euo pipefail
 OPSBOX_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONF=/etc/opsbox/opsbox.env
+# pin, fetch_pinned, browser_image: every download is checked against its sha256 (docs/ADR/K010).
+. "$OPSBOX_REPO/install/pins.sh"
 say()  { printf '==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }

@@ -38,6 +38,17 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# Outside DEBUG the cookies are "__Host-sessionid" and "__Host-csrftoken": a browser takes a cookie of
+# that name only when it is Secure, for path / and names no Domain, so no other app under the same
+# parent domain can set this app's sign-in or form token. `COOKIE_PREFIX=` keeps Django's own names.
+COOKIE_PREFIX = os.environ.get("COOKIE_PREFIX", "" if DEBUG else "__Host-")
+if COOKIE_PREFIX not in ("", "__Host-"):
+    raise RuntimeError("COOKIE_PREFIX is either empty or __Host-")
+SESSION_COOKIE_NAME = COOKIE_PREFIX + "sessionid"
+CSRF_COOKIE_NAME = COOKIE_PREFIX + "csrftoken"
+if COOKIE_PREFIX:
+    SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
+
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -93,7 +104,7 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": {"BACKEND": "app.storage.PlainNames"},
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

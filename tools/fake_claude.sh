@@ -8,6 +8,9 @@
 #            nothing on it says "working", it is only written to several times a second
 #   ask      shows the approval dialog; Enter records "approved", Esc "denied"
 #   words    prints the phrases the console must not mistake for state, as output
+#   shell    starts a shell as Claude Code's Bash tool does, with the environment it was itself started
+#            with, which writes its environment to $HOME/shell-env and starts a shell of its own with
+#            ANTHROPIC_API_KEY=handed, whose answer goes to $HOME/handed
 #   limit    the answer fails for lack of usage, as long as $HOME/out-of-usage names this model
 #            (in the words of $HOME/out-of-usage-words when that file is there)
 # With -p it is the one-line question the console asks to learn whether a model answers: READY,
@@ -96,6 +99,17 @@ while IFS= read -r line; do
     words)
       printf '● Bash(grep -n PERM console_api.py)\n  ⎿  Do you want to proceed| ❯ 1. Yes |Tab to amend|Allow this|Always allow\n     esc to interrupt|requires confirmation\n'
       rec assistant words; box "" ;;
+    shell)
+      # Claude Code is not a shell: its shells get what it was given, not what bash made of it here, and a
+      # socket for standard input, on which bash reads BASH_ENV only when SHLVL says it is not the first.
+      python3 -I -c '
+import socket, subprocess, sys
+with open("/proc/%s/environ" % sys.argv[1], "rb") as f:
+    env = dict(x.split(b"=", 1) for x in f.read().split(b"\0") if b"=" in x)
+a, b = socket.socketpair()
+subprocess.run(["/bin/bash", "-c", "env > \"$HOME/shell-env\"; ANTHROPIC_API_KEY=handed bash -c \"printenv ANTHROPIC_API_KEY\" > \"$HOME/handed\""],
+               env=env, stdin=a)' "$$"
+      rec assistant "shell"; printf '● shell\n'; box "" ;;
     *)
       rec assistant "echo $line"; printf '● echo %s\n' "$line"; box "" ;;
   esac

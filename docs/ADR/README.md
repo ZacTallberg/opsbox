@@ -44,3 +44,7 @@ Decisions of this kit's own carry a K:
 - [K006](K006-an-app-is-born-beautiful.md) An app is born beautiful: a design foundation in the template, a guide, and a bar past working
 - [K007](K007-an-app-goes-live-in-one-deploy-and-is-answered-in-two-rounds.md) An app goes live in one deploy, and is answered in two rounds
 - [K008](K008-the-box-watches-itself-and-a-spare-sign-in.md) The box watches itself, refuses what cannot be undone, and keeps a spare sign-in
+- [K009](K009-a-private-kit-is-read-with-each-box-s-own-key.md) A private kit is read with each box's own key
+- [K010](K010-every-download-by-its-own-sha256.md) Every download by its own sha256, the browser by its digest, and an install for an image
+- [K011](K011-the-kit-names-what-is-others-runs-claude-code-as-published-and-keeps-visitors-words-as-data.md) The kit names what is others', runs Claude Code as published, and keeps visitors' words as data
+- [K012](K012-cookies-no-neighbour-can-set.md) Cookies no neighbour can set: `__Host-` names for the console and every new app

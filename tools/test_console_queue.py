@@ -15,6 +15,7 @@ spec = importlib.util.spec_from_file_location("console_api", sys.argv[1])
 c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
 c.LIVE_DIR = os.path.join(os.environ["HOME"], "claude-control", "live")
+real_asks = {"name": c._name_it, "note": c._note_words}
 
 PROMPT = "\n".join(["", "❯ earlier question", "", "● answer line"] + [f"line {i}" for i in range(8)])
 RULE = "─" * 60
@@ -1327,6 +1328,24 @@ with_it = c.status("u-test").get("usage")
 ok = not without and bool(with_it) and [(w["key"], w["left"]) for w in with_it["windows"]] == [("week", 64), ("fable", 27)]
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"only a console that has the meter is sent the figures: {with_it}")
+# A service that holds no sign-in itself (ADR 0071) knows the one in force from live/signin, its kind
+# and mark: the reading held is that sign-in's, and the page is told which kind the chats are on.
+note = os.path.join(c.LIVE_DIR, "signin")
+with open(note, "w", encoding="utf-8") as f:
+    f.write('{"kind": "key", "mark": "%s", "at": 1}\n' % tok)
+os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "held-by-nobody-now"
+c._METER.update(tried=0.0, held=None)
+st = c.status("u-test")
+noted = (c._tok_now(), st.get("signin_kind"), [w["key"] for w in (st.get("usage") or {}).get("windows", [])])
+os.remove(note)
+c._METER.update(tried=0.0, held=None)
+st = c.status("u-test")
+unnoted = (c._tok_now(), st.get("signin_kind"), (st.get("usage") or {}).get("windows"), "held-by-nobody" in json.dumps(st))
+os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "first-sign-in"
+c._METER.update(tried=0.0, held=None)
+ok = noted == (tok, "key", ["week", "fable"]) and unnoted == (c._tok_hash("held-by-nobody-now"), "plan", [], False)
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"live/signin names the sign-in in force, its reading and its kind, and without it the service's own stands: {noted} {unnoted}")
 c._site_health, c._windows, c._pane, c._read, c._sidecar, c._subs = keeps
 c._one_word, c.USAGE_FILE, c.FEATURES, c.model_now = keepu[:4]
 c._METER.clear()
@@ -1335,6 +1354,56 @@ if keepu[5] is None:
     os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
 else:
     os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = keepu[5]
+
+# A service that holds no sign-in itself (ADR 0071) asks through the switch: the words on standard
+# input (sudo writes a command line whole to the system log), the instructions in a file, a reading
+# as Claude Code's own lines. One that holds a sign-in asks as it always has.
+keepr = (c.LOGIN_SWITCH, c.subprocess.run, os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("CLAUDE_BIN"))
+ran = []
+
+
+class Ran:
+    def __init__(self, out):
+        self.stdout, self.stderr, self.returncode = out, "", 0
+
+
+def asked_of(cmd, **kw):
+    told = ""
+    if "--system" in cmd:
+        with open(cmd[cmd.index("--system") + 1], encoding="utf-8") as f:
+            told = f.read()
+    ran.append((list(cmd), kw.get("input"), told))
+    return Ran("Header fix" if told else "READY")
+
+
+c.LOGIN_SWITCH, c.subprocess.run = ["sudo", "-n", "/srv/ctl/login-switch.sh", "--agent", "someone"], asked_of
+os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+os.environ.pop("ANTHROPIC_API_KEY", None)
+os.environ["CLAUDE_BIN"] = "/nowhere/stand-in-claude"
+try:
+    named = real_asks["name"]({"first": "fix the header on the private page", "ask": "", "answer": ""})
+    real_asks["note"]("fix the header on the private page", "It is fixed.")
+    answered = c._answers("claude-fable-5-2")
+    c._one_word("claude-fable-5-2", "--output-format", "stream-json", "--verbose")
+    switched = [(cmd[len(c.LOGIN_SWITCH):], given, told) for cmd, given, told in ran]
+    ran.clear()
+    os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = "held-here"
+    c._one_word("claude-fable-5-2")
+    direct = ran[0][0] if ran else []
+finally:
+    c.LOGIN_SWITCH, c.subprocess.run = keepr[:2]
+    for k, v in zip(("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_BIN"), keepr[2:]):
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+shapes = [s[0][:2] + [a for a in s[0][2:] if a.startswith("--")] for s in switched]
+mine = os.environ.get("CC_MODEL") or "claude-fable-5-2"
+ok = named == "Header fix" and answered and shapes == [["ask", mine, "--system"]] * 2 + [["ask", "claude-fable-5-2"], ["ask", "claude-fable-5-2", "--stream"]] \
+    and [s[2] for s in switched] == [c._TITLE_ASK, c._NOTE_ASK, "", ""] and all("private page" in s[1] and "private page" not in " ".join(s[0]) for s in switched[:2]) \
+    and switched[2][1] == "Reply with the single word READY." and direct[:2] == ["/nowhere/stand-in-claude", "-p"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"with no sign-in of its own the service asks through the switch, the words on standard input and the instructions in a file; with one it asks itself: {shapes} {direct[:2]}")
 
 # --- every kept sign-in's week (ADR 0033, amendment) ---
 # SIGNINS is what `login-switch.sh usage` printed on the operator's box on 2026-12-18, an hour after
@@ -1642,10 +1711,10 @@ helper_note("one", 5, finished=True)
 helper_note("two", 5, finished=True)
 not_stopped = helpers_read(LISTED)
 ok = as_drawn == ("idle", {"agents": 2, "shells": 1}) and stopped == {"agents": 0, "shells": 1} and one_more == {"agents": 1, "shells": 1} \
-    and long_ago["agents"] == 2 and not_stopped["agents"] == 2
+    and long_ago["agents"] == 1 and not_stopped["agents"] == 0
 bad += not ok
-print(("ok  " if ok else "FAIL"), "helpers the admin has just stopped are not counted as at work though Claude Code still lists them; one started since is, "
-      f"and a list nobody stopped is counted as drawn: {(as_drawn, stopped, one_more, long_ago, not_stopped)}")
+print(("ok  " if ok else "FAIL"), "helpers the admin has stopped are not counted as at work though Claude Code still lists them; one started since is, "
+      f"and helpers whose notes say finished are not (ADR 0059): {(as_drawn, stopped, one_more, long_ago, not_stopped)}")
 c._PROJ = kept_proj
 
 # What Claude Code tells the agent about its helpers is not something the admin typed, though it is

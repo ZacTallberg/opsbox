@@ -118,7 +118,7 @@ def console(request):
         "console_name": settings.CONSOLE_NAME, "console_title": settings.CONSOLE_NAME + " console",
         "profile_name": request.user.get_username(), "csp_nonce": nonce, "console_version": CONSOLE_VERSION,
         "embed": request.GET.get("embed") == "1", "second_on": second.is_on(request.user),
-        "is_operator": is_operator(request.user),
+        "is_operator": is_operator(request.user), "csrf_cookie": settings.CSRF_COOKIE_NAME,
     })
     resp = _secure(HttpResponse(html))
     resp["Content-Security-Policy"] = (
@@ -172,7 +172,7 @@ LOGIN_WINDOW = 30 * 60
 ALL_TRIES = 40
 ALL_WINDOW = 60 * 60
 ALL_KEY = "studio-login-all"
-KNOWN = "ops_known"
+KNOWN = getattr(settings, "COOKIE_PREFIX", "") + "ops_known"
 KNOWN_AGE = 60 * 60 * 24 * 400
 
 
@@ -220,12 +220,16 @@ def known_device(request):
     return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
+def set_known(resp, mark):
+    resp.set_cookie(KNOWN, mark, max_age=KNOWN_AGE, samesite="Lax", secure=KNOWN.startswith("__Host-") or not settings.DEBUG,
+                    httponly=True)
+    return resp
+
+
 def mark_known(resp):
     from django.core import signing
-    resp.set_cookie(KNOWN, signing.dumps({"u": settings.OPERATOR_USERNAME, "g": known_gen(), "k": secrets.token_urlsafe(8)},
-                                         salt="ops.known-device"),
-                    max_age=KNOWN_AGE, samesite="Lax", secure=not settings.DEBUG, httponly=True)
-    return resp
+    return set_known(resp, signing.dumps({"u": settings.OPERATOR_USERNAME, "g": known_gen(), "k": secrets.token_urlsafe(8)},
+                                         salt="ops.known-device"))
 
 
 _COUNT_LOCK = threading.Lock()
@@ -326,7 +330,8 @@ def site_login(request):
     login(request, user)
     uncount(whole=True)
     resp = _secure(JsonResponse({"ok": True, "next": "/studio/console/"}))
-    resp.set_cookie(HINT, "1", max_age=60 * 60 * 24 * 30, samesite="Lax", secure=not settings.DEBUG, httponly=False)
+    resp.set_cookie(HINT, "1", max_age=60 * 60 * 24 * 30, samesite="Lax", secure=HINT.startswith("__Host-") or not settings.DEBUG,
+                    httponly=False)
     # Only the operator's browsers are marked as known: a mark has its own count of tries (ADR 0011).
     return mark_known(resp) if is_operator(user) else resp
 
