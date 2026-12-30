@@ -4483,15 +4483,19 @@ def keeper_step(s, w, k, now=None):
     born = born if born >= tail["at"] + 1 else 0
     if born:
         k["moved"] = max(k.get("moved", 0), born)
+    swapped = 0
     if failed and _relayed(w["wid"]):
         # On the relay a swap made since the refusal has moved the chat already (ADR 0076): it only
-        # has to be told to carry on.
-        try:
-            over = os.path.getmtime(OVERRIDE)
-        except OSError:
-            over = 0
-        swapped = max(float(login_now().get("at") or 0), over)
-        if swapped >= tail["at"] + 1:
+        # has to be told to carry on. A sign-in put in by hand (the first one, or a new one for one that
+        # ran out) is a swap too: only live/signin tells of it, and it changes when the sign-in does.
+        swapped = float(login_now().get("at") or 0)
+        for f in (OVERRIDE, SIGNIN_NOTE):
+            try:
+                swapped = max(swapped, os.path.getmtime(f))
+            except OSError:
+                pass
+        swapped = swapped if swapped >= tail["at"] + 1 else 0
+        if swapped:
             k["moved"] = max(k.get("moved", 0), swapped)
     behind = failed and (_off_model(w["wid"]) or bool(_tok_now() and _window_tok(w["wid"]) not in ("", _tok_now())))
     if k.get("cut") != tail["at"]:
@@ -4499,7 +4503,7 @@ def keeper_step(s, w, k, now=None):
         # A refused answer is never something the admin chose: it is the keeper's for six hours,
         # whoever saw it happen (a service started since then saw nothing).
         k["mine"] = bool(k.get("saw") or k.get("revive") or k.get("tries") or age <= 180 or bool(born)
-                         or (failed and age <= 21600 and (tail.get("err") == "rate_limit" or behind)))
+                         or (failed and age <= 21600 and (tail.get("err") == "rate_limit" or behind or swapped)))
     if not k.get("mine"):
         k["state"] = ""
         return ""

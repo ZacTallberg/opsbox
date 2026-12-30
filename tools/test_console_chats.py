@@ -568,6 +568,27 @@ waited = [c.keeper_step(S, wins[0], kw) for _ in range(5)]
 (c._reader, c._pane, c._live_activity, c._fall_back, c._off_model, c._in_force_answers, c._agent_quiet, c._window_born, c._relayed, c.send_text) = keep
 check("a refused chat whose move to the model in force could not be made yet is not told to continue on the model that ran out",
       waited == [""] * 5 and not told and kw.get("state") == "will", (waited, told, kw.get("state")))
+# Refused because the box had no sign-in, on the relay, and one is put in by hand (setting the console up):
+# nothing restarts the chat and no switch is noted, so live/signin alone says it can go on (ADR 0076). The
+# service itself may have started since, so it never saw the chat at work.
+none_tail = dict(spent_tail, why="Not logged in · Please run /login", err="authentication_failed", at=int(time.time()) - 900)
+keep = (c._reader, c._pane, c._live_activity, c._off_model, c._relayed, c.login_now, c.send_text, c.SIGNIN_NOTE, c.OVERRIDE, c._agent_quiet, c._window_born)
+told = []
+c._reader, c._pane, c._live_activity = (lambda path: {"tail": dict(none_tail), "out": []}), (lambda t, lines=0: IDLE), (lambda wid: {"activity": "idle"})
+c._off_model, c._relayed, c.login_now = (lambda wid: False), (lambda wid: True), (lambda: {})
+c.send_text = lambda t, text, claim=None: told.append(text) or {"ok": True}
+c._agent_quiet, c._window_born = (lambda wid: 999.0), (lambda wid: 0)
+c.SIGNIN_NOTE, c.OVERRIDE = os.path.join(c.LIVE_DIR, "signin-by-hand"), os.path.join(c.LIVE_DIR, "no-override")
+open(c.SIGNIN_NOTE, "w").write('{"kind": "plan", "mark": "bbbbbbbbbbbb"}')
+os.utime(c.SIGNIN_NOTE, (none_tail["at"] - 60,) * 2)
+before = ([c.keeper_step(S, wins[0], {}) for _ in range(2)], list(told))
+os.utime(c.SIGNIN_NOTE, (time.time() - 5,) * 2)
+kh = {}
+for _ in range(6):
+    c.keeper_step(S, wins[0], kh)
+os.remove(c.SIGNIN_NOTE)
+(c._reader, c._pane, c._live_activity, c._off_model, c._relayed, c.login_now, c.send_text, c.SIGNIN_NOTE, c.OVERRIDE, c._agent_quiet, c._window_born) = keep
+check("a chat refused for want of a sign-in goes on by itself once one is put in, on the relay too", before[1] == [] and told, (before, told, kh))
 # Told once for each change, from the note the switch leaves; and the way back is asked for every half hour.
 with open(c.LOGIN_NOTE, "w") as f:
     json.dump({"name": "second", "place": 2, "of": 3, "at": 111, "why": "chosen"}, f)
