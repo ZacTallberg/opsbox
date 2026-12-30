@@ -73,11 +73,19 @@ if grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat' /etc/opsbox/claude.env; then
   perm=$(stat -c '%a %U' /etc/opsbox/claude.env)
   [ "$perm" = "600 root" ] && ok "subscription token stored, root only" || fail "/etc/opsbox/claude.env is '$perm', want '600 root'"
   if [ "$LIVE" = 1 ]; then
-    d=$(mktemp -d); chown nobody "$d"
-    out=$(cd "$d" && set -a && . /etc/opsbox/claude.env && set +a && runuser -u nobody -- env HOME="$d" DISABLE_AUTOUPDATER=1 \
-      timeout 120 claude -p "Reply with the single word READY." --model "${OPSBOX_MODEL:-fable}" --effort low --tools "" --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
-    rm -rf "${d:?}"
-    if printf '%s' "$out" | grep -q READY; then ok "Claude answered with ${OPSBOX_MODEL}"; else fail "Claude did not answer: $(printf '%s' "$out" | tail -1 | cut -c1-160)"; fi
+    ask() {
+      local d; d=$(mktemp -d); chown nobody "$d"
+      (cd "$d" && set -a && . /etc/opsbox/claude.env && set +a && runuser -u nobody -- env HOME="$d" DISABLE_AUTOUPDATER=1 \
+        timeout 120 claude -p "Reply with the single word READY." --model "$1" --effort low --tools "" --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
+      rm -rf "${d:?}"
+    }
+    m="${OPSBOX_MODEL:-claude-fable-5-2}"; spare="${OPSBOX_FALLBACK_MODEL:-}"
+    out=$(ask "$m"); why=$(printf '%s' "$out" | tail -1 | cut -c1-160)
+    if [[ "$out" == *READY* ]]; then ok "Claude answered with $m"
+    elif [ -n "$spare" ] && [ "$spare" != "$m" ] && [[ "$(ask "$spare")" == *READY* ]]; then
+      # What the chats do as well: the stand-in carries them while the first model is spent (docs/ADR/K013).
+      ok "Claude answered with $spare, which chats run on while $m does not answer ($why)"
+    else fail "Claude did not answer: $why"; fi
   else
     info "not asked of Claude (run with --live for one real request)"
   fi
@@ -93,7 +101,7 @@ c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TP/healthz");
 c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AP/status"); [ "$c" = 403 ] && ok "control plane refuses a request with no signed-in operator (:$AP)" || fail "control plane answered ${c:-nothing} to an anonymous request (want 403)"
 if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ":($TP|$AP|$RP)$" | grep -vq '^127\.0\.0\.1:'; then fail "a console port listens beyond loopback"; else ok "console ports listen on loopback only"; fi
 if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$AP/" 2>/dev/null; then fail "another account on the box can reach the console's ports (opsbox-firewall.service)"; else ok "other accounts on the box are refused the console's ports"; fi
-if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$RP/" 2>/dev/null; then fail "another account on the box can use your Claude sign-in through the relay on :$RP (opsbox-firewall.service)"; else ok "other accounts on the box are refused the relay to Claude (:$RP)"; fi
+if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$RP/" 2>/dev/null; then fail "another account on the box can use your Claude sign-in through the relay on :$RP (opsbox-claude-relay.service)"; else ok "other accounts on the box are refused the relay to Claude (:$RP)"; fi
 # One file a month; an install from before that has the single file.
 ALOG=/var/log/opsbox/actions-$(date -u +%Y-%m).jsonl; [ -e "$ALOG" ] || ALOG=/var/log/opsbox/actions.jsonl
 if [ -e "$ALOG" ]; then
