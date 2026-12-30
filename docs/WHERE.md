@@ -13,7 +13,7 @@ doing the install; the person's part is a sentence or two of it, said by the age
 | Windows 11 with 16 GB or more | the same, made from inside Windows' own Ubuntu (WSL) | `bash install/place.sh vm`, then `awake` | not on a real one |
 | Windows 10, or a small Windows laptop | another machine; or, with its cost said, straight into WSL | `ssh`, or `here` | not on a real one |
 | A spare PC or a server with Ubuntu 24.04, and they are signed in to it | that machine | `bash install/place.sh here` | yes |
-| A spare PC, a mini PC, a Raspberry Pi 5 or a server elsewhere in the house | that machine, over SSH | `bash install/place.sh ssh user@host` | yes, x86_64 |
+| A spare PC, a mini PC, a Raspberry Pi 5 or a server elsewhere in the house | that machine, over SSH | `bash install/place.sh ssh user@host` | yes; ARM in parts ([below](#what-was-proven)) |
 | Nothing that stays on | a rented Ubuntu 24.04 server, 4 GB or more | `bash install/place.sh ssh root@address` | yes |
 
 ## Choosing
@@ -115,9 +115,11 @@ December 2026. Each line says what was done, so you know what is new ground on t
   `on-box --send`, and `install/40-console.sh` put it in.
 - **Over SSH**, to a machine signed in to as root, as a rented one is: the kit, its key and its settings
   arrived and the preflight ran. A sign-in that was refused printed what the person should type.
-- **ARM** (what an Apple-chip Mac's machine and a Raspberry Pi are), in an emulated Ubuntu machine: Docker,
-  dokku, the tunnel's program, Node, Claude Code and the console's own services installed from the pinned
-  downloads and ran. Building the console's app there was still under way when this was written.
+- **ARM** (what an Apple-chip Mac's machine and a Raspberry Pi are), in an emulated Ubuntu machine, over
+  the SSH route: Docker, dokku, the tunnel's program, Node, Claude Code and the console's own services
+  installed from the pinned downloads and ran, and the images of the console's app and of a new app built
+  and ran. The installer's last step was not carried to its end there: the emulation is some thirty
+  times slower than a real machine, and two of the kit's checks have a stopwatch in them.
 - **A Mac's own shell tools:** every script that runs on the person's computer was run under bash 3.2, the
   version macOS has, and the first paste under zsh.
 - **New ground:** a real Mac, and a real Windows computer (`awake` with it). The settings for both are
