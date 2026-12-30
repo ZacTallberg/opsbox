@@ -17,7 +17,7 @@ for a in "$@"; do case "$a" in --remove) remove=1 ;; --and-agent-home) home=1 ;;
 U="${OPSBOX_AGENT_USER:-opsagent}"; APP="${OPSBOX_OPS_APP:-ops}"
 units=$(ls /etc/systemd/system 2>/dev/null | grep -E '^opsbox-.*\.(service|timer|path)$' || true)
 files="/etc/opsbox /etc/console-keys /etc/sudoers.d/$U /etc/cron.d/opsbox-canary /etc/cron.d/opsbox-backup /etc/needrestart/conf.d/50-opsbox-backbone.conf
-/usr/local/bin/ship /usr/local/bin/chatwork /usr/local/share/opsbox /usr/local/lib/opsbox /var/lib/opsbox /etc/cloudflared /root/.cloudflared
+/etc/sudoers.d/opsbox-install /usr/local/bin/outbox /usr/local/bin/ship /usr/local/bin/chatwork /usr/local/share/opsbox /usr/local/lib/opsbox /var/lib/opsbox /etc/cloudflared /root/.cloudflared
 /etc/systemd/system/cloudflared.service /home/dokku/$APP/nginx.conf.d/console.conf"
 say() { printf '%s\n' "$*"; }
 say "This takes the opsbox kit off $(hostname)."

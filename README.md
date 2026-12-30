@@ -139,43 +139,42 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 
 ## What it was proven on
 
-On a fresh Ubuntu 24.04 VM (4 CPUs, 6 GB), from this repository as it stands:
+This version, on fresh Ubuntu 24.04 machines (4 CPUs), December 2026:
 
-- The installer ran end to end in about 8 minutes, and `opsbox-doctor` reported nothing wrong. It was
-  run in both orders the guide allows: the Claude token before the console, and after it.
-- The console's own checks (`tools/check-console.sh`, run before every ship) passed on that machine:
-  336 assertions, the page in a real browser at phone size among them.
-- Signed in through nginx like a browser, one sentence each to three real Claude chats at the same
-  time had a private habit tracker, a public sign-up sheet and an hourly price chart live in 6 to 12
-  minutes with no question asked, and a second sentence changed each with its entries kept
-  ([above](#what-one-sentence-makes)). The apps were then used from outside the chats, in a
-  phone-sized browser on their own https addresses, as a stranger and as the owner signing in to the
-  console and tapping through: what the chats had said held. Every chat said plainly that the public
-  address could not be checked without a tunnel.
-- Three more apps were made after the kit gained `opsbox-try` and `opsbox-notify`: each chat used its
-  live app in a browser as the signed-in owner and as a stranger, at the app's own address, and the
-  one asked to tell the owner's phone did it with one call and installed nothing on the box.
-- `opsbox-update` took the machine from the previous published version to this one: it ran the checks,
-  shipped the app and the kit, and kept every open chat.
-- A real chat on a step 200 seconds long was left alone by the watch for frozen agents.
-- A wrong Claude token, put in on purpose and then taken back, was followed by every open chat within
-  half a minute each way, with nothing restarted by hand and every conversation kept.
+- The first block of [PROMPT.md](PROMPT.md) was pasted into a terminal as it stands, by an account whose
+  `sudo` asks for a password, and pasted a second time to see that it can be. The installer then ran to the
+  end in about 20 minutes on a busy host, and `opsbox-doctor` found nothing wrong.
+- The console's own checks (`tools/check-console.sh`, run before every ship) passed: 924 assertions, the
+  page in a real browser at phone size among them.
+- One sentence to a real chat, signed in through nginx as a browser would be, had a small app live on the
+  machine in under 6 minutes with no question asked. The first model was out of usage at the time: the chat
+  was on the stand-in within half a minute, by itself.
+- A sign-in to Claude that was refused, and then a good one put in: the chat that was waiting went on by
+  itself 21 seconds later.
+- Other accounts on the machine (the web server's, an app's, a second person's) cannot reach the service
+  that holds the Claude sign-in, before or after a restart of the machine.
+- `opsbox-update` took a machine from the previous release to this one: its checks run (all but the browser), the app and the kit
+  shipped. That update restarts the conversations' backbone once; both open chats came back by themselves,
+  one of them still knowing what it had been told before. A chat opened after a restart of the machine worked.
+- `opsbox-uninstall` took the kit off again and left the app that had been made there.
 
+Earlier versions, on machines of the same kind:
+
+- Three real chats at the same time, one sentence each, had a private habit tracker, a public sign-up
+  sheet and an hourly price chart live in 6 to 12 minutes, and a second sentence changed each with its
+  entries kept ([above](#what-one-sentence-makes)). The apps were then used from outside the chats, in a
+  phone-sized browser, as a stranger and as the owner: what the chats had said held.
 - "Rebuild https://… here so I can maintain it", said to a real chat about a real 20-page
   small-business site: 31 minutes later the site was live as an app at the same addresses, with its
   facts in one file, its own pictures and typeface, a working contact form and an inbox for it, and
   the comparison passing on all 20 pages. "We have a new phone number, change it everywhere" then
-  took under 3 minutes and one edited file. The chat also found and fixed a fault in the comparison
-  tool on the way ([docs/ADR/K002](docs/ADR/K002-the-comparison-asks-this-box-by-name-links-included.md)).
+  took under 3 minutes and one edited file.
+- On a 2-CPU, 4 GB machine (the size of a $5 server) the install took 7 and a half minutes; the console
+  opened only after the second sign-in step was set up; a key saved on the Keys page was usable by the
+  agent and never shown to it; a release was taken with one tap on **Your box**, every chat kept; and
+  `opsbox-uninstall` took it all off and said what only the owner can revoke.
 
-- On a fresh 2-CPU, 4 GB machine (the size of a $5 server): the install took 7 and a half minutes; a
-  new buyer's sign-in went straight to setting up the second step, and the console opened only after
-  it; a key saved on the Keys page was usable by the agent and never shown to it. An older install then
-  took a signed release by name, and the next release was taken with one tap on **Your box**, all
-  checks run, every chat kept. `opsbox-uninstall` took it all off and said what only the owner can
-  revoke.
-
-Not proven by that run, because they need your accounts: the Cloudflare login and DNS record
+Not proven, because they need your accounts: the Cloudflare login and DNS record
 (`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
 and anything other than Ubuntu 24.04 on x86_64. [docs/INSTALL.md](docs/INSTALL.md) says how the agent
 should treat a machine that is different or already in use.
