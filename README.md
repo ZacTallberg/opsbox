@@ -303,6 +303,9 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 
 On fresh Ubuntu 24.04 machines (4 CPUs), December 2026, this version or the one just before it:
 
+- The first step on this page (`install/start.sh`), on a new Ubuntu 24.04 as somebody whose `sudo` asks for a password:
+  answering no changed nothing, answering yes installed Claude Code and opened it, and running it again was safe. It
+  also runs in the version of bash that macOS has.
 - The installer ran to the end in about 20 minutes on a busy host, and `opsbox-doctor` found nothing wrong.
 - The console's own checks (`tools/check-console.sh`, run before every ship) passed: 924 assertions, the
   page in a real browser at phone size among them.
