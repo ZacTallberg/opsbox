@@ -117,9 +117,10 @@ December 2026. Each line says what was done, so you know what is new ground on t
   arrived and the preflight ran. A sign-in that was refused printed what the person should type.
 - **ARM** (what an Apple-chip Mac's machine and a Raspberry Pi are), in an emulated Ubuntu machine, over
   the SSH route: Docker, dokku, the tunnel's program, Node, Claude Code and the console's own services
-  installed from the pinned downloads and ran, and the images of the console's app and of a new app built
-  and ran. The installer's last step was not carried to its end there: the emulation is some thirty
-  times slower than a real machine, and two of the kit's checks have a stopwatch in them.
+  installed from the pinned downloads and ran. The image of the console's app built and answered its
+  checks, but for one with a stopwatch in it: the emulation is some thirty times slower than a real machine.
+  The same thing stopped the installer in its last step, so that step was not carried to its end, and a
+  new app was not run there.
 - **A Mac's own shell tools:** every script that runs on the person's computer was run under bash 3.2, the
   version macOS has, and the first paste under zsh.
 - **New ground:** a real Mac, and a real Windows computer (`awake` with it). The settings for both are
