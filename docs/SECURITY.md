@@ -4,7 +4,8 @@ This kit puts an agent with root on your server behind one sign-in on the intern
 product, and it is also the risk. This page says plainly what stands between a stranger and that
 root shell, what each protection can and cannot promise, and what an independent review found.
 
-Report a weakness to the address in the repository's profile, not in a public issue.
+Report a weakness [privately on GitHub](https://github.com/ZacTallberg/opsbox/security/advisories/new), not in a
+public issue.
 
 ## The one boundary
 

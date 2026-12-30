@@ -51,5 +51,6 @@ Decisions of this kit's own carry a K:
 - [K011](K011-the-kit-names-what-is-others-runs-claude-code-as-published-and-keeps-visitors-words-as-data.md) The kit names what is others', runs Claude Code as published, and keeps visitors' words as data
 - [K012](K012-cookies-no-neighbour-can-set.md) Cookies no neighbour can set: `__Host-` names for the console and every new app
 - [K013](K013-every-agent-reaches-claude-through-a-relay.md) Every agent reaches Claude through a relay; Fable first, Opus while it is spent
-- [K014](K014-an-invitation-is-a-key-of-its-own.md) An invitation is a key of its own
+- [K014](K014-an-invitation-is-a-key-of-its-own.md) An invitation is a key of its own (superseded by K016)
 - [K015](K015-the-box-goes-where-the-person-can-have-it.md) The box goes where the person can have it: a sealed machine in a laptop, or another machine
+- [K016](K016-the-kit-is-public-and-says-what-it-does.md) The kit is public, and says what it does before it does it

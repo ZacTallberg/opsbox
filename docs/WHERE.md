@@ -62,7 +62,7 @@ sleeping when the display is off", with the power adapter in. A closed lid still
 
 **Windows.** The kit needs Linux, and Windows has one: in PowerShell, `wsl --install -d Ubuntu-24.04`,
 restart if it asks, open **Ubuntu** from Start and choose a name and a password. Everything after that
-happens in that Ubuntu window, the first paste included.
+happens in that Ubuntu window, the first two lines of the README included.
 
 - *Sealed machine inside it (the one to want).* Windows 11 lends WSL its virtualisation, so `vm` works
   there as on Linux. WSL gets half the computer's memory; if `place.sh` says that is too little, put
@@ -113,7 +113,7 @@ December 2026. Each line says what was done, so you know what is new ground on t
   box's ports answered. After the laptop's account was ended and started again the machine came up by
   itself, and the doctor was clean about two minutes later. A later version then reached it with
   `on-box --send`, and `install/40-console.sh` put it in.
-- **Over SSH**, to a machine signed in to as root, as a rented one is: the kit, its key and its settings
+- **Over SSH**, to a machine signed in to as root, as a rented one is: the kit and its settings
   arrived and the preflight ran. A sign-in that was refused printed what the person should type.
 - **ARM** (what an Apple-chip Mac's machine and a Raspberry Pi are), in an emulated Ubuntu machine, over
   the SSH route: Docker, dokku, the tunnel's program, Node, Claude Code and the console's own services
@@ -122,7 +122,7 @@ December 2026. Each line says what was done, so you know what is new ground on t
   The same thing stopped the installer in its last step, so that step was not carried to its end, and a
   new app was not run there.
 - **A Mac's own shell tools:** every script that runs on the person's computer was run under bash 3.2, the
-  version macOS has, and the first paste under zsh.
+  version macOS has, `install/start.sh` with it.
 - **New ground:** a real Mac, and a real Windows computer (`awake` with it). The settings for both are
   written from Lima's and Microsoft's own documents. If you are on one, check each result as you go and
   tell the person they are early.

@@ -17,8 +17,8 @@ one inside this computer, or a server elsewhere.
 
 ## The order
 
-You need `sudo` that asks for no password: a command you run has no terminal to type one in. The
-invitation's first paste sees to it (`/etc/sudoers.d/opsbox-install`). If `00-preflight.sh` says it is
+You need `sudo` that asks for no password: a command you run has no terminal to type one in. On a
+server or in WSL `install/start.sh` asked the person for it (`/etc/sudoers.d/opsbox-install`), and they may have said no. If `00-preflight.sh` says it is
 not so, have the person run this in their own terminal on the box, and remove the file when the install is done:
 `echo "$(id -un) ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/opsbox-install`
 

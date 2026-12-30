@@ -24,9 +24,9 @@ for a way in which a person's own agent builds the box according to what they ha
 - **On Windows the first choice is the same sealed machine, inside WSL.** The kit straight in WSL works
   without that but is no wall: root there can open the computer's drives. The agent says so before it is
   chosen.
-- The kit travels to the box as a git bundle, with the invitation's key and its settings, so changes the
+- The kit travels to the box as a git bundle, with its settings, so changes the
   agent makes for this computer reach the box as commits, and the box reads later releases itself.
-- The first paste asks for `sudo` without a password only where the box may be that machine or WSL: not on a
+- The first step (`install/start.sh`, K016) asks for `sudo` without a password only where the box may be that machine or WSL: not on a
   Mac, and not on a Linux with a desktop.
 
 ## Costs

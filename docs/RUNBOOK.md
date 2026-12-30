@@ -144,8 +144,7 @@ check and ships the app and the kit; each ship puts the previous one back if it 
 taken back out with it. Code taken this way runs as root on your box: it comes only over https or ssh,
 and a version that does not continue the last one taken is refused ([SECURITY.md](SECURITY.md)). If the
 repository is private, `sudo opsbox-setup updates key` gives the box a key of its own and points its
-upstream at it over ssh; add the key it prints to the repository as a read-only deploy key (K009). A
-box installed from an invitation has its key already (K014). In a
+upstream at it over ssh; add the key it prints to the repository as a read-only deploy key (K009). In a
 chat, "update yourself from upstream" does the same. Changes you or your agent made are kept. Where one
 of them and an upstream change touch the same lines, nothing is merged and the files are named: ask
 the agent to settle them by reading both. The files in `KIT-SOURCE` are made upstream; the checks

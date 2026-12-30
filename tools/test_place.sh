@@ -33,7 +33,12 @@ set=(X=1); out=$(place ssh -oProxyCommand=x); rc=$?
 check "a machine's name that is an ssh option is refused" "$([ "$rc" != 0 ] && grep -q "not a machine's name" <<<"$out" && echo ok)" "$out"
 out=$(HOME="$t" "$sh" "$root/install/on-box" true 2>&1); rc=$?
 check "on-box says to choose a place first" "$([ "$rc" = 2 ] && grep -q 'install/place.sh' <<<"$out" && echo ok)" "$out"
-# The first paste, read by the two shells it lands in (a Mac's Terminal is zsh).
-awk '/^```$/ { if (n++) exit; next } n' "$root/PROMPT.md" > "$t/paste"
-check "the first paste is read whole by bash$(command -v zsh >/dev/null && echo ' and zsh')" "$(grep -q INVITATION-KEY "$t/paste" && "$sh" -n "$t/paste" 2>"$t/e" && { ! command -v zsh >/dev/null || zsh -n "$t/paste" 2>>"$t/e"; } && echo ok)" "$(cat "$t/e")"
+# The start (docs/ADR/K016): two lines anybody can read, and a script that changes nothing unasked.
+awk '/^```$/ { if (n++) exit; next } n' "$root/README.md" > "$t/paste"
+check "the first paste is a download and a script, with no key in it" "$([ "$(wc -l < "$t/paste")" = 2 ] && grep -qx 'git clone https://github.com/ZacTallberg/opsbox.git ~/opsbox' "$t/paste" && grep -qx 'bash ~/opsbox/install/start.sh' "$t/paste" && echo ok)" "$(cat "$t/paste")"
+before=$(find "$t" | sort); start() { env PATH="$t/bin:/usr/bin:/bin" HOME="$t" "$sh" "$root/install/start.sh" "$@" </dev/null 2>&1; }
+out=$(start --look); rc=$?
+check "start.sh --look says what it would do on a Mac and changes nothing" "$([ "$rc" = 0 ] && grep -q '^1. Claude Code is' <<<"$out" && grep -q 'administrator rights stay as they are' <<<"$out" && [ "$before" = "$(find "$t" | sort)" ] && echo ok)" "$out"
+out=$(start); rc=$?
+check "start.sh does nothing where nobody can answer it" "$([ "$rc" = 2 ] && grep -q 'terminal window' <<<"$out" && [ "$before" = "$(find "$t" | sort)" ] && echo ok)" "$out"
 exit $bad

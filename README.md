@@ -1,34 +1,200 @@
 # opsbox
 
-A computer you already have, or one that stays on, a domain on Cloudflare, and a Claude subscription, turned into
-this:
+**Ask for an app in plain words, from your browser or your phone, and have it live on your own domain.**
 
-- **A console in your browser** (and on your phone) where you ask an agent for anything on that box:
-  "start a notes app and put it live", "the contact form stopped sending mail, find out why". It runs
-  Claude Code with root on the box, keeps working when you close the page, and tells you when it is done.
-- **An app from one sentence.** "Make me a habit tracker I can use on my phone, just for me." Then it
-  is live at `https://habits.<your domain>`: private to you, with its own tests, and
-  used in a phone-sized browser by the agent before it says so. "My partner wants to use it too" is
-  the next sentence, and what you had entered is still there after it
-  ([what one sentence makes](#what-one-sentence-makes)).
-- **Apps on your own domain in one command.** Every app is `https://<app>.<your domain>` through a
-  Cloudflare tunnel: no ports opened, no address published, no DNS step per app. `ship <app>` builds a
-  commit, puts it live, and passes only when the live page serves that exact build; otherwise it puts
-  the previous build back.
-- **Your existing site, rebuilt so you can maintain it.** "Rebuild https://example.com here": the agent
-  takes down every page of the old site, rebuilds it as an app on your box at the same addresses, and
-  is not done until a page-by-page comparison finds every word, picture, link and form. From then on a
-  change is a sentence ([docs/SITES.md](docs/SITES.md)).
-- **A box that checks itself.** A canary re-checks every shipped build every 15 minutes, a nightly backup
-  copies what cannot be rebuilt, every action the agent takes is written to a log it cannot rewrite, and
-  `opsbox-doctor` says in plain words what is right, wrong, or waiting on you.
+opsbox turns a computer you already have, or one that stays on, into a place where Claude builds, runs and
+looks after your apps. You open a private web page, type "make me a habit tracker I can use on my phone",
+and a few minutes later it is at `https://habits.<your domain>`.
 
-It was extracted from a homelab that runs about twenty apps this way.
+<table>
+<tr>
+<td width="33%"><img src="docs/img/habits.png" alt="A habit tracker: three habits, two ticked today, each with its days in a row"></td>
+<td width="33%"><img src="docs/img/potluck.png" alt="A sign-up sheet for a street potluck, with three dishes on it and Remove buttons for the organiser"></td>
+<td width="33%"><img src="docs/img/prices.png" alt="The price of bitcoin with a chart of the last seven days"></td>
+</tr>
+</table>
+
+*Each of these was made from one sentence. [The sentences, and how long each took](#what-one-sentence-makes).*
+
+**On this page:** [Get it](#get-it) · [What happens on your computer](#what-happens-on-your-computer) ·
+[What you are asked for, and where it goes](#what-you-are-asked-for-and-where-it-goes) ·
+[Who can see what](#who-can-see-what) · [Before you rely on it](#before-you-rely-on-it) ·
+[Taking it off](#taking-it-off) · [What it does](#what-the-console-does) · [What was tested](#what-was-tested)
+
+## Get it
+
+Have these three things first:
+
+- **A computer.** A Mac, a Windows 11 or Linux laptop, a spare PC, or a rented server. On a laptop: 8 GB of
+  memory (16 on Windows) and 30 GB of free disk. Your apps are online while that computer is awake.
+- **A domain name you own**, with its DNS on Cloudflare. Cloudflare's free plan is enough, and Claude walks you
+  through moving the domain there.
+- **A paid Claude plan** (Pro, Max or Team). opsbox runs on your plan.
+
+### 1. Download it, in a terminal
+
+- **Mac:** open **Terminal**. If it offers to install Apple's command line tools, accept, let that finish and
+  paste again.
+- **Windows:** open **PowerShell**, run `wsl --install -d Ubuntu-24.04`, restart if it asks, then open **Ubuntu** from
+  the Start menu and choose a name and a password. Paste in that Ubuntu window.
+- **Linux, or a server you are signed in to:** any terminal. If it says `git` is missing: `sudo apt install -y git`.
+
+```
+git clone https://github.com/ZacTallberg/opsbox.git ~/opsbox
+bash ~/opsbox/install/start.sh
+```
+
+The first line downloads this repository into a folder called `opsbox` in your home folder. The second runs
+[a short script](install/start.sh) that says what it will do, asks before it changes anything, and starts Claude
+Code. To see what it would do and change nothing, add `--look` to the end of the second line.
+
+**There is no key, token or password in these lines.** The repository is public and downloads without an account.
+If somebody sends you a version of these steps with a key in it, use the ones here.
+
+(GitHub's "Download ZIP" is fine for reading. The install needs `git clone`, because updates continue its history.)
+
+### 2. Paste this into Claude Code
+
+Put your domain and the name you want to sign in with where the CAPITALS are, and paste the whole of it.
+
+```
+Set up an "opsbox" for me, starting from this computer: a self-hosted app platform with a browser console where I can ask
+a Claude agent to build, change and deploy apps on my own domain. Everything you need is in the
+repository in this folder, ~/opsbox. Work from it.
+
+My domain is MY-DOMAIN (its DNS is on Cloudflare, or will be: check, and walk me through moving it if
+not). I want to sign in to the console as MY-USERNAME. If either of those is still in capitals, ask me.
+
+How to work:
+
+1. Read README.md, docs/WHERE.md, docs/INSTALL.md and docs/HUMAN-STEPS.md in full before running
+   anything. They are written for you. docs/WHERE.md is where the box can live, docs/INSTALL.md the
+   order of work and the decisions to make; the scripts in install/ do the work and are safe to run again.
+
+2. Start with `bash install/place.sh`. It changes nothing: it says what this computer is and where the
+   box fits, inside it or on another machine. Tell me in a few plain sentences what you found, where you
+   would put it and what that means for me (is it offline when this computer sleeps?), ask me the one
+   question docs/WHERE.md gives you, and go with my answer. If this computer is one the kit does not
+   describe, work out what fits it and say what you would do differently. From then on every install step
+   runs on the box, through `install/on-box`.
+   If that machine already runs things (a web server on port 80 or 443, Docker containers, a
+   cloudflared tunnel, an existing dokku), stop and show me: docs/INSTALL.md "A machine that is
+   already in use" says how to fit around them, and I decide.
+
+3. Before each stage, tell me in a sentence what it is about to change and on which machine. Then carry
+   the install through to the end without handing me choices you can make yourself.
+   Install every piece that makes sense here and tell me which you left out and why.
+
+4. Some steps need me and only me: authorizing Cloudflare, linking my Claude subscription, choosing
+   the console password, setting up the second sign-in step. docs/HUMAN-STEPS.md has each one. When
+   you reach one, stop, tell me exactly what to click or type and what I should see, and wait. Never
+   ask me to paste a password or token into this chat: the scripts read them from the terminal, hidden.
+   A step that takes a secret (the Claude token, the console password) I run in a second terminal
+   window: give me the whole `~/opsbox/install/on-box '...'` line to type there. Never through this chat
+   and never as `! <command>`: what runs that way is kept in this conversation.
+
+5. Before you call anything done, check it yourself and show me the evidence: `sudo opsbox-doctor
+   --live` at the end, and the public URL of the console answering through Cloudflare. If something
+   fails, read what it says, fix the cause, and run it again; do not work around a failed check.
+
+6. When the console is up and I have signed in, prove the whole thing once: from the console (not from
+   here) I will ask the agent to start a small app and put it live. Tell me what to type.
+
+7. If /etc/sudoers.d/opsbox-install is there, on this computer or on the box, it let you use sudo
+   without my password during the install: remove that file as the last thing you do with sudo.
+
+8. Finish with: what is installed and where the box is, what is live and at which addresses, how it
+   comes back after a restart, what is still waiting on me (backups, notifications), and the three
+   commands I am most likely to need.
+
+Care: this box will hold an agent with root that takes instructions through a web page. Do not weaken
+anything docs/ARCHITECTURE.md "What protects it" describes to get past a problem; tell me instead.
+```
+
+Claude does the rest, and stops for the few steps that have to be you. Expect under an hour, most of it the
+machine working. [Every one of your steps, click by click](docs/HUMAN-STEPS.md).
+
+## What happens on your computer
+
+In order, with where to read the code for each:
+
+| | What happens | What it changes | Code |
+|---|---|---|---|
+| 1 | You download the repository | one folder, `~/opsbox` | |
+| 2 | `start.sh` gets this computer ready | installs Claude Code if it is missing, after asking. On a server or in Windows' Ubuntu it also asks to let your account use `sudo` without a password during the install; Claude removes that at the end | [`start.sh`](install/start.sh) |
+| 3 | Claude looks at the computer and recommends where the box should live. You decide | nothing | [`place.sh`](install/place.sh), [guide](docs/WHERE.md) |
+| 4 | The box is made | **on a laptop:** a sealed virtual machine in `~/.opsbox`, which cannot see your files. **On a server or spare PC:** that machine itself becomes the box | [`place.sh`](install/place.sh) |
+| 5 | The parts are installed on the box | Docker, dokku and nginx to run apps; Cloudflare's tunnel program; Claude Code; the console; a firewall | [`install/`](install) |
+| 6 | Your domain is connected | a tunnel and one DNS record (`*.<your domain>`) in your Cloudflare account, after you press Authorize | [`20-tunnel.sh`](install/20-tunnel.sh) |
+| 7 | You sign in to the console and ask for your first app | | |
+
+On a Linux laptop the virtual machine also needs `qemu`, a system package. Windows has one more choice, putting the
+box straight into Windows' Ubuntu, and that one gives **no** wall between the box and your files:
+[WHERE.md](docs/WHERE.md) says when it is worth it, and Claude tells you before you choose.
+
+What the installer downloads for the box is pinned to an exact version and checked against a fingerprint before it is
+used ([`pins.lock`](install/pins.lock)). System packages come from Ubuntu, Docker and dokku, checked by their signing keys.
+
+## What you are asked for, and where it goes
+
+| You give | Where you type it | Where it is kept | What it is for |
+|---|---|---|---|
+| Your domain, and a sign-in name | the prompt above | the box's settings | the addresses of your apps, and signing in |
+| Your computer's password, if `sudo` asks | your own terminal | nowhere: only `sudo` sees it | installing system packages |
+| Permission on Cloudflare | Cloudflare's own page: pick the domain, press **Authorize** | a certificate on the box that only root can read | making the tunnel and its DNS record, for that one domain |
+| A Claude token | a second terminal window; what you paste stays hidden | a file on the box that only root can read | running the console's agent on your Claude plan |
+| A console password, 14 characters or more | a second terminal window, hidden | the box, scrambled (hashed) | signing in to the console |
+| A code from an authenticator app | the console's sign-in page | the box | the second half of signing in |
+| Keys to other services, only if a job needs one | the console's **Keys** page | the box, readable by root only | that job |
+
+**Passwords, tokens and keys are never typed into a chat.** If anything asks you to paste one into a conversation
+with Claude, stop: that is not how this kit works. The nightly backup, once you choose a place for it, holds copies of
+these, so that place must be as private as the box.
+
+## Who can see what
+
+- **The author of this kit receives nothing.** It has no analytics and does not report back. GitHub shows a
+  repository's owner how many times it was downloaded, not by whom.
+- **Anthropic** receives what you ask Claude and what Claude reads to answer, as with any use of Claude Code, under
+  your own plan and its terms.
+- **Cloudflare** carries the traffic between your visitors and your box, and can technically see it, as with any
+  site behind Cloudflare.
+- **GitHub** is where your box looks for new versions. A new version goes in only when you choose it, and only if it
+  carries the author's signature ([how updates are checked](docs/SECURITY.md#updates-run-as-root)).
+- **Notifications**, if you turn them on, travel encrypted through your browser maker's service (Google, Apple or Mozilla).
+- **Programs come from their makers:** Ubuntu, Docker, dokku, Node.js, npm, Python's package index, Microsoft's browser image,
+  Cloudflare, Anthropic and Lima. [The full list, with licences](THIRD-PARTY.md).
+
+Your apps, their data and your conversations are stored on your box.
+
+## Before you rely on it
+
+- **The agent has full control of the box.** Whoever signs in to your console can do anything on that machine, by
+  asking. A long password and the second step stand in the way; the console stays shut until both are set up. On a
+  laptop, use the sealed machine. [What protects it, what that cannot promise, and what is still open](docs/SECURITY.md).
+- **It uses up your Claude plan.** Every chat and helper counts toward your plan's limits. The model is Claude Fable 5.2, with
+  Claude Opus 5.6 while Fable is spent, unless you set another.
+- **It is for you, under your own plan.** Sharing one Claude subscription between people is not what it is for.
+- **Claude can be wrong, and can be misled by what it reads.** Everything it runs is written to a log first. Keep
+  backups, and point it at sites and code you trust.
+- **It is young.** It is one person's daily setup, packaged for others, and it has not been run on a real Mac or a real
+  Windows computer yet. If yours is one, you are early: please [say how it went](https://github.com/ZacTallberg/opsbox/issues).
+
+## Taking it off
+
+- **From a laptop:** ask Claude Code, in `~/opsbox`, to delete the box's virtual machine, or run
+  `~/.opsbox/lima-*/bin/limactl delete --force opsbox`. Then delete the folders `~/.opsbox` and `~/opsbox`.
+- **From a server or spare PC:** `sudo opsbox-uninstall` says what it would remove, and `--remove` does it. Your apps
+  and their data stay.
+- **In your accounts, in both cases:** revoke the Claude token at claude.ai, and delete the tunnel and the `*` DNS record in
+  Cloudflare.
+
+A box that holds apps you care about needs a backup first: deleting the virtual machine deletes them.
 
 ## What one sentence makes
 
 Each of these was one sentence typed into the console of a freshly installed box, by a real chat,
-with nothing else said and no question asked back. The pictures are the live apps at phone size.
+with nothing else said and no question asked back. The pictures are the live apps at phone size, December 2026.
 
 <table>
 <tr>
@@ -70,43 +236,19 @@ the request was on the owner's notification channel under the app's name. What t
 the kit is in
 [docs/ADR/K003](docs/ADR/K003-an-app-is-made-from-a-sentence-and-used-before-it-is-called-done.md).
 
-## Start here
-
-You do not follow these files by hand. You give them to an agent and answer its questions.
-
-1. Have a **computer** (a Mac, a Windows or Linux laptop, a spare PC, a server: the agent works out where
-   the box fits, [docs/WHERE.md](docs/WHERE.md)), a **domain whose DNS is on Cloudflare**, and a **Claude Pro, Max or Team subscription**.
-2. Have an invitation. The repository is private, so the one who gave you this sends you
-   **[PROMPT.md](PROMPT.md)** with a key of your own in it: one block to paste in a terminal on that
-   computer, which fetches the kit and starts Claude Code.
-3. Paste the prompt from the same page into Claude Code.
-
-The agent reads this repository, looks at your computer, finds the box a place, installs everything that makes sense there, and
-stops only for the handful of things that have to be you: **[docs/HUMAN-STEPS.md](docs/HUMAN-STEPS.md)**
-lists them all, click by click, so you can see the whole ask before you start. Expect under an hour, most
-of it the machine working.
-
-## What gets installed
-
-| Piece | What it is | Where |
-|---|---|---|
-| dokku + Docker + nginx | the app platform: one container per app, routed by host name | `install/10-base.sh` |
-| Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
-| Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
-| The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-try`, `opsbox-notify`, `opsbox-sso`, `opsbox-doctor`, `opsbox-claude-verify`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-uninstall`, `opsbox-app-secret`, `opsbox-key`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
-| App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
-| Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
-
-After the install the repository lives on the box as the agent's own (`/srv/git/opsbox.git`), and the
-console can change and re-ship itself: ask it to. `opsbox-update` (or "update yourself from upstream" in
-a chat) brings later improvements from this repository, checked before they go live and put back if
-they do not work.
-
-The console's own files here are not written by hand: they are made from the console this kit came out
-of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([docs/ADR/0022](docs/ADR/0022-made-from-the-console-it-came-out-of.md)).
-
 ## What the console does
+
+- **An app from one sentence**, live at `https://<app>.<your domain>`: with its own tests, and tried in a
+  phone-sized browser before you are told it is ready. Claude works out from your sentence who may open it; ask, and
+  it changes that.
+- **A change is the next sentence.** What was entered before is still there after it.
+- **Your existing site, rebuilt so you can change it by asking.** "Rebuild https://example.com here" makes every page
+  again at the same addresses, and is done only when a page-by-page comparison finds every word, picture, link and
+  form ([docs/SITES.md](docs/SITES.md)).
+- **It checks itself.** Every app put live is checked again every 15 minutes, a version that does not work is put back,
+  and `opsbox-doctor` says in plain words what is right, wrong, or waiting on you.
+
+How it is to use:
 
 - Every chat runs in its own window and keeps running when you open another or close the page.
 - Each step the agent takes is one line of plain words in the chat. Tap it for the whole step: the
@@ -137,13 +279,31 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
   finished look and a message form that does that.
 - Each chat works in its own copy of a repository, so two chats never write over each other.
 
-## What it was proven on
+## What gets installed
+
+| Piece | What it is | Where |
+|---|---|---|
+| dokku + Docker + nginx | the app platform: one container per app, routed by host name | `install/10-base.sh` |
+| Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
+| Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
+| The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-try`, `opsbox-notify`, `opsbox-sso`, `opsbox-doctor`, `opsbox-claude-verify`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-uninstall`, `opsbox-app-secret`, `opsbox-key`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
+| App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
+| Canary, backup, action log | what keeps it honest when nobody is watching | `install/50-extras.sh`, [docs/RUNBOOK.md](docs/RUNBOOK.md) |
+
+After the install the repository lives on the box as the agent's own (`/srv/git/opsbox.git`), and the
+console can change and re-ship itself: ask it to. `opsbox-update` (or "update yourself from upstream" in
+a chat) brings later improvements from this repository, checked before they go live and put back if
+they do not work.
+
+The console's own files here are not written by hand: they are made from the console this kit came out
+of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([docs/ADR/0022](docs/ADR/0022-made-from-the-console-it-came-out-of.md)).
+
+## What was tested
 
 On fresh Ubuntu 24.04 machines (4 CPUs), December 2026, this version or the one just before it:
 
-- The first block of [PROMPT.md](PROMPT.md) was pasted into a terminal as it stands, by an account whose
-  `sudo` asks for a password, and pasted a second time to see that it can be. The installer then ran to the
-  end in about 20 minutes on a busy host, and `opsbox-doctor` found nothing wrong.
+- The installer ran to the end in about 20 minutes on a busy host, and `opsbox-doctor` found nothing wrong.
 - The console's own checks (`tools/check-console.sh`, run before every ship) passed: 924 assertions, the
   page in a real browser at phone size among them.
 - One sentence to a real chat, signed in through nginx as a browser would be, had a small app live on the
@@ -183,22 +343,9 @@ login and DNS record (`install/20-tunnel.sh` follows cloudflared's documented co
 public URL itself). [docs/INSTALL.md](docs/INSTALL.md) says how the agent should treat a machine that is
 different or already in use.
 
-## Read before you rely on it
+## Finding your way around
 
-- **The agent has root.** One sign-in stands between the internet and a root shell that takes
-  instructions in English. Use a long password; the console will not open until its second step is
-  set up. Read **[docs/SECURITY.md](docs/SECURITY.md)**: what protects it, what that cannot promise,
-  and what an independent review found that is still open.
-- **It spends your subscription.** Every chat, subagent and background request uses the model you chose: Claude Fable 5.2, with Claude Opus 5.6 while Fable is
-  spent, unless you set another.
-- **Your Claude plan's terms apply.** This runs Claude Code under your own subscription on your own
-  machine for your own use. Sharing one subscription between people is not what it is for.
-- **It reads Claude Code's screen.** The console tells "working" from "waiting" by reading the CLI's own
-  status line, so the CLI version is pinned and moved deliberately ([docs/RUNBOOK.md](docs/RUNBOOK.md)).
-
-## Map
-
-    PROMPT.md            the prompt to give your agent
+    install/start.sh     the first thing you run
     docs/HUMAN-STEPS.md  everything that needs a person
     docs/WHERE.md        where the box can live: a laptop, a spare PC, a rented server
     docs/INSTALL.md      the install, as the agent runs it
@@ -211,3 +358,13 @@ different or already in use.
     docs/ADR/            the decisions behind the console, and what each one cost
     KIT-SOURCE           which files are made upstream, from which commit, and their hashes
     install/  bin/  kit/  console/  template/  tools/
+
+## Updates, questions and licence
+
+- **Updates:** the console's **Your box** page shows a new version and takes it with a tap, or say "update yourself from
+  upstream" in a chat. It is checked before it goes live and put back if it does not work.
+- **Questions and problems:** [open an issue](https://github.com/ZacTallberg/opsbox/issues). For a security weakness, use
+  [a private report](https://github.com/ZacTallberg/opsbox/security/advisories/new) instead.
+- **Licence:** the author has not chosen one for the kit's own files yet, so ordinary copyright applies to them: ask before
+  you redistribute or sell it. Other people's work in it keeps its own licence ([THIRD-PARTY.md](THIRD-PARTY.md)).
+- opsbox runs Claude Code, which is Anthropic's. It is an independent project, not made or endorsed by Anthropic.

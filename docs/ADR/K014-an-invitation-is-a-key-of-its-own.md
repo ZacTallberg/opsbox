@@ -1,6 +1,6 @@
 # K014: An invitation is a key of its own
 
-Date: 2026-12-30. Status: accepted. Amends K009, whose Costs said a stranger could not install from
+Date: 2026-12-30. Status: superseded the same day by K016; no box was installed this way. Amends K009, whose Costs said a stranger could not install from
 `PROMPT.md` while the repository is private.
 
 ## Context

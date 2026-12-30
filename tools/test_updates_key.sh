@@ -24,7 +24,7 @@ check "run again it keeps the key and writes nothing twice" \
 out="$(bash "$tool" 'evil/../x' 2>&1)"; rc1=$?
 out2="$(bash "$tool" 'a;b' 2>&1)"; rc2=$?
 check "a repository name that is not owner/name is refused" "$([ "$rc1" != 0 ] && [ "$rc2" != 0 ] && echo ok)" "$rc1 $rc2"
-# A key that came with an invitation is on the repository already: it is kept, and nobody is asked to add it.
+# A key that is on the repository already is kept, and nobody is asked to add it.
 git init -q --bare "$t/kit.git"
 git config --global url."file://$t/kit.git".insteadOf git@github-opsbox:Owner/opsbox.git
 out="$(bash "$tool" Owner/opsbox 2>&1)"; rc=$?

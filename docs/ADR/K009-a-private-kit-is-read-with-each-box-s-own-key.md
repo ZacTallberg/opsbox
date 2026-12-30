@@ -1,12 +1,11 @@
 # K009: A private kit is read with each box's own key
 
-Date: 2026-12-23. Status: accepted; amended by K014.
+Date: 2026-12-23. Status: accepted; the kit is public again since K016. The command stays, for a copy of the kit kept private.
 
 ## Context
 Zac made the kit's GitHub repository private on 2026-12-22 ("make it private from my GitHub").
 Every installed box takes its updates from that address over https with no login, so from that day
-`opsbox-update` on the family box and on Angelo's failed closed with "could not reach". The product
-plan (ops `PROJECT/product/08-build-plan.md`, task 0.1) puts updates reaching both boxes first.
+`opsbox-update` on the two boxes then installed failed closed with "could not reach".
 
 ## Decided
 - A box reads a private kit with a key of its own that can only read: `sudo opsbox-setup updates key
@@ -22,10 +21,9 @@ plan (ops `PROJECT/product/08-build-plan.md`, task 0.1) puts updates reaching bo
 ## Costs
 - Each box is one key in the repository's deploy keys, added by the owner's hand, and removed there
   when a box goes away.
-- Angelo's box cannot fetch this command until it can update: its first key is made by hand (the same
-  four steps, written in the answer to Zac).
-- A new install from `PROMPT.md` needs read access to the repository; a stranger cannot install
-  until the release address of the product plan (B15) exists.
+- A box that is out of reach cannot fetch this command until it can update: its first key is made by hand (the same
+  four steps, written out for its owner).
+- A new install needs read access to the repository.
 
 ## Turned down
 - Serving the kit at an address of our own with no login: it would undo the owner's choice to make

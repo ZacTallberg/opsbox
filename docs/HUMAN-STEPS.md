@@ -38,8 +38,8 @@ on the box first and through Cloudflare once the tunnel exists.
 - **What you may be asked for:** your computer's password in a terminal, once; on Windows, a restart; for
   another machine, a line that lets this computer sign in to it. The install makes a separate account on
   the box for the agent; yours stays yours.
-- **Claude Code,** to run the install: the first block of [PROMPT.md](../PROMPT.md) puts it there
-  (`curl -fsSL https://claude.ai/install.sh | bash`) and starts it; sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
+- **Claude Code,** to run the install: `install/start.sh` puts it there if it is missing, after asking
+  (`curl -fsSL https://claude.ai/install.sh | bash`), and starts it; sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
 
 ## 1. The domain's DNS on Cloudflare
 

@@ -50,14 +50,7 @@ case "${1:-}" in
       git merge -q --ff-only FETCH_HEAD || { echo "The box has commits that are not here, so its copy was left as it is." >&2; exit 1; }
       rm -f ~/.opsbox-kit.bundle; echo "the kit on the box is at $(git log -1 --format="%h %s")"'
     origin=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
-    [ -z "$origin" ] || printf '%s\n' "$origin" | box -- 'read -r u; cd ~/opsbox; git remote add origin "$u" 2>/dev/null || git remote set-url origin "$u"'
-    # The invitation's key goes with it, so the box can read later releases (docs/ADR/K014).
-    invite=$(git -C "$repo" config --local --get opsbox.invitekey 2>/dev/null || true)
-    if [ -n "$invite" ] && [ -s "$invite" ]; then
-      box -- 'umask 077; cat > ~/.ssh/opsbox_invite.new; cmp -s ~/.ssh/opsbox_invite.new ~/.ssh/opsbox_invite && rm -f ~/.ssh/opsbox_invite.new || mv -f ~/.ssh/opsbox_invite.new ~/.ssh/opsbox_invite' < "$invite"
-      box -- 'cat > ~/.ssh/opsbox_known_hosts; cd ~/opsbox; git config opsbox.invitekey "$HOME/.ssh/opsbox_invite"
-        git config core.sshCommand "ssh -i $HOME/.ssh/opsbox_invite -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/opsbox_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes"' < "$HOME/.ssh/opsbox_known_hosts"
-    fi ;;
+    [ -z "$origin" ] || printf '%s\n' "$origin" | box -- 'read -r u; cd ~/opsbox; git remote add origin "$u" 2>/dev/null || git remote set-url origin "$u"' ;;
   -*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   "")
     [ "$kind" != here ] || { echo "The box is this machine: any terminal on it will do."; exit 0; }
