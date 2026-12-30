@@ -47,6 +47,20 @@ if [ "$RELAY_PORT" -ge "$TERM_PORT" ] && [ "$RELAY_PORT" -le "$API_PORT" ]; then
   echo "FATAL: OPSBOX_RELAY_PORT must be outside OPSBOX_TERM_PORT to OPSBOX_API_PORT" >&2; exit 1
 fi
 
+# The relay writes the model into every request, so it has to be the full name Claude's API knows: the
+# short names the CLI takes would be refused there, chat by chat (docs/ADR/K013).
+full_model() {
+  case "$2" in
+    "") ;;
+    fable) echo claude-fable-5-2 ;; opus) echo claude-opus-5-6 ;; sonnet) echo claude-sonnet-5-5 ;; haiku) echo claude-haiku-5-5 ;;
+    claude-*[!a-z0-9.-]*) echo "FATAL: $1=$2 in $CONF is not a model's full name (like claude-opus-5-6)" >&2; return 1 ;;
+    claude-*) echo "$2" ;;
+    *) echo "FATAL: $1=$2 in $CONF is not a model's full name (like claude-opus-5-6)" >&2; return 1 ;;
+  esac
+}
+MODEL="$(full_model OPSBOX_MODEL "$MODEL")"
+FALLBACK="$(full_model OPSBOX_FALLBACK_MODEL "$FALLBACK")"
+
 for f in *.sh *.py; do sed -i 's/\r$//' "$f"; done
 
 echo "==> packages"
@@ -527,8 +541,6 @@ RemainAfterExit=yes
 Restart=on-failure
 RestartSec=10
 ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOX CONSOLE_FW_SERVE=$U /bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
-# The relay to Claude: the agent's alone (docs/ADR/0076).
-ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOXRELAY CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root /bin/bash $CTRL/console-firewall.sh $RELAY_PORT $RELAY_PORT $U
 
 [Install]
 WantedBy=multi-user.target
@@ -537,6 +549,8 @@ UNIT
 # The relay to Claude (docs/ADR/0076): every agent and helper reaches Claude through it, and it puts in
 # the sign-in and the model in force at each request, so a change of either restarts nobody. It runs as
 # root and the token stays with it. It is never in the tmux unit: the backbone's text is unchanged.
+# The rule that makes its port the agent's alone is put in by its own unit, before it: the relay cannot
+# answer without it, whatever the console's firewall unit does (an earlier kit put back rewrites that one).
 cat > /etc/systemd/system/opsbox-claude-relay.service <<UNIT
 [Unit]
 Description=Operator console: relay to Claude with the sign-in and model in force
@@ -546,6 +560,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+ExecStartPre=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOXRELAY CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root /bin/bash $CTRL/console-firewall.sh $RELAY_PORT $RELAY_PORT $U
 ExecStart=/usr/bin/python3 -I $CTRL/claude-relay.py $RELAY_PORT /etc/opsbox/claude.env $CTRL/live/model-override $CTRL/console-model
 Restart=always
 RestartSec=1
@@ -649,7 +664,7 @@ systemctl start --no-block opsbox-box.service
 # The relay is up before the backbone, and is started again only when it changed: a restart cuts the
 # answers on their way through it.
 systemctl enable -q opsbox-claude-relay.service
-relay_sig="$(cat "$CTRL/claude-relay.py" /etc/systemd/system/opsbox-claude-relay.service | sha256sum)"
+relay_sig="$(cat "$CTRL/claude-relay.py" "$CTRL/console-firewall.sh" /etc/systemd/system/opsbox-claude-relay.service | sha256sum)"
 if [ "$(cat "$CTRL/.relay-started" 2>/dev/null)" != "$relay_sig" ] || ! systemctl is-active -q opsbox-claude-relay.service; then
   systemctl restart opsbox-claude-relay.service
   printf '%s\n' "$relay_sig" > "$CTRL/.relay-started"

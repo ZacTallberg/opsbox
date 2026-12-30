@@ -12,16 +12,19 @@ Claude subscription. [docs/HUMAN-STEPS.md](docs/HUMAN-STEPS.md) says more about 
 
 This puts your key in place, fetches the kit and Claude Code, and starts Claude Code in the kit's
 folder. Sign in to Claude when it asks. Paste it in the terminal, not into a chat: the key is in it.
+If your account's `sudo` asks for a password, it asks once and then lets your account use `sudo` without
+one while the install runs (`/etc/sudoers.d/opsbox-install`, taken out at the end). It is safe to paste again.
 
 ```
 {
+sudo -k -n true 2>/dev/null || { echo "Your password, once, so the install can run as root without asking each time:"; echo "$(id -un) ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/opsbox-install >/dev/null; }
 command -v git >/dev/null && command -v curl >/dev/null || { sudo apt-get update && sudo apt-get install -y git curl; }
 mkdir -p ~/.ssh && chmod 700 ~/.ssh
 ( umask 077; cat > ~/.ssh/opsbox_invite ) <<'KEY'
 INVITATION-KEY
 KEY
 echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/opsbox_known_hosts
-git clone -c opsbox.invitekey="$HOME/.ssh/opsbox_invite" -c core.sshCommand="ssh -i $HOME/.ssh/opsbox_invite -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/opsbox_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes" git@github.com:ZacTallberg/opsbox.git ~/opsbox &&
+[ -d ~/opsbox/.git ] || git clone -c opsbox.invitekey="$HOME/.ssh/opsbox_invite" -c core.sshCommand="ssh -i $HOME/.ssh/opsbox_invite -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/opsbox_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes" git@github.com:ZacTallberg/opsbox.git ~/opsbox &&
 { command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash; } &&
 cd ~/opsbox && PATH="$HOME/.local/bin:$PATH" claude
 }
@@ -69,7 +72,10 @@ How to work:
 6. When the console is up and I have signed in, prove the whole thing once: from the console (not from
    here) I will ask the agent to start a small app and put it live. Tell me what to type.
 
-7. Finish with: what is installed, what is live and at which addresses, what is still waiting on me
+7. If /etc/sudoers.d/opsbox-install is there, it let you use sudo without my password during the
+   install: remove that file as the last thing you do with sudo.
+
+8. Finish with: what is installed, what is live and at which addresses, what is still waiting on me
    (backups, notifications), and the three commands I am most likely to need.
 
 Care: this box will hold an agent with root that takes instructions through a web page. Do not weaken

@@ -20,6 +20,11 @@ after an install they cannot start.
 - The clone's own settings name the key (`opsbox.invitekey`). `install/40-console.sh` gives a copy to the
   agent as `~/.ssh/opsbox_release` and runs `install/updates-key.sh`, so the box reads later releases with
   it and nobody has to add a key again. `updates-key.sh` says when a key is on the repository already.
+- The first paste may be repeated: it keeps a clone that is there, and a newer invitation's key replaces the
+  older one, on the agent's side too when `40-console.sh` runs.
+- Where `sudo` asks for a password, the first paste asks once and lets that account use `sudo` without one
+  until the install ends (`/etc/sudoers.d/opsbox-install`): Claude Code's commands have no terminal to
+  type it in, and the other way out is a password in a chat. The prompt has it removed as the last step.
 - What an update may contain is unchanged: only a signed release is taken (K005).
 
 ## Costs

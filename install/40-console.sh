@@ -53,8 +53,12 @@ esac
 # it too. The clone names the key it was made with, in its own settings.
 invite=$(git -C "$OPSBOX_REPO" config --local --get opsbox.invitekey 2>/dev/null || true)
 if [ -n "$invite" ] && [ -s "$invite" ]; then
-  [ -s "/home/$AGENT/.ssh/opsbox_release" ] || install -o "$AGENT" -g "$AGENT" -m 600 "$invite" "/home/$AGENT/.ssh/opsbox_release"
-  [ -s "/home/$AGENT/.ssh/opsbox_release.pub" ] || sudo -u "$AGENT" -H sh -c 'umask 077; ssh-keygen -y -P "" -f "$HOME/.ssh/opsbox_release" > "$HOME/.ssh/opsbox_release.pub"'
+  key="/home/$AGENT/.ssh/opsbox_release"
+  # A newer invitation (the first one was taken back) replaces the key the agent has.
+  if [ ! -s "$key" ] || { [ "$invite" -nt "$key" ] && ! cmp -s "$invite" "$key"; }; then
+    install -o "$AGENT" -g "$AGENT" -m 600 "$invite" "$key"; rm -f "$key.pub"
+  fi
+  [ -s "$key.pub" ] || sudo -u "$AGENT" -H sh -c 'umask 077; ssh-keygen -y -P "" -f "$HOME/.ssh/opsbox_release" > "$HOME/.ssh/opsbox_release.pub"'
   sudo -u "$AGENT" -H bash "$W/install/updates-key.sh" | sed 's/^/    /' || warn "updates cannot be read with the invitation's key yet: sudo opsbox-setup updates key"
 fi
 

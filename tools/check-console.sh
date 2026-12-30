@@ -48,7 +48,11 @@ grep -q 'enable -q --now opsbox-box-health.timer opsbox-box-tidy.timer' "$b" && 
 # before the backbone, and it is never in the backbone's own text.
 grep -q 'claude-relay.py $RELAY_PORT /etc/opsbox/claude.env $CTRL/live/model-override $CTRL/console-model' "$b" && grep -q 'enable -q opsbox-claude-relay.service' "$b" \
   && grep -q '"$CTRL/relay-port"' "$b" && grep -q '> "$CTRL/console-model"' "$b" || { echo "FAIL: bringup.sh does not start the relay, or does not tell the launcher its port and the console's model"; exit 1; }
-grep -q 'CONSOLE_FW_CHAIN=OPSBOXRELAY .*CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root .*console-firewall.sh $RELAY_PORT $RELAY_PORT $U' "$b" || { echo "FAIL: another account could use the operator's Claude sign-in through the relay"; exit 1; }
+grep -q '^ExecStartPre=.*CONSOLE_FW_CHAIN=OPSBOXRELAY .*CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root .*console-firewall.sh $RELAY_PORT $RELAY_PORT $U' "$b" || { echo "FAIL: another account could use the operator's Claude sign-in through the relay"; exit 1; }
+# A short name the CLI takes ("opus") would be refused by Claude's API in every chat once the relay writes it.
+fm() { CONF=opsbox.env bash -c "$(sed -n '/^full_model() {/,/^}/p' "$b")"$'\nfull_model "$@"' _ OPSBOX_MODEL "$1" 2>/dev/null || echo refused; }
+[ "$(fm opus) $(fm claude-fable-5-2) $(fm opusplan) $(fm 'claude-opus-5-6[1m]') [$(fm '')]" = "claude-opus-5-6 claude-fable-5-2 refused refused []" ] \
+  && grep -q '^MODEL="$(full_model OPSBOX_MODEL' "$b" || { echo "FAIL: bringup.sh lets a model name reach the relay that Claude's API does not take"; exit 1; }
 python3 "$tmp/tools/test_claude_relay.py" "$tmp/kit/claude-relay.py"
 python3 "$tmp/tools/test_operator_guard.py" "$tmp/kit/operator-guard.py"
 python3 "$tmp/tools/test_step_nudge.py" "$tmp/kit/step-nudge.py"

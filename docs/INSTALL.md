@@ -11,6 +11,11 @@ change a setting there and re-run the step that reads it.
 
 ## The order
 
+You need `sudo` that asks for no password: a command you run has no terminal to type one in. The
+invitation's first paste sees to it (`/etc/sudoers.d/opsbox-install`). If `00-preflight.sh` says it is
+not so, have the person run this in their own terminal, and remove the file when the install is done:
+`echo "$(id -un) ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/opsbox-install`
+
 | | Command | What it does | Needs a person |
 |---|---|---|---|
 | 0 | `bash install/00-preflight.sh` | reads the machine, changes nothing | no |

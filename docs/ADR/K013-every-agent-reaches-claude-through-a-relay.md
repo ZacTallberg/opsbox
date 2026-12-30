@@ -14,8 +14,12 @@ it. And the token sat in the environment of every command an agent ran.
   the sign-in from `/etc/opsbox/claude.env` and the model in force: `claude-control/console-model`, or the
   one named in `live/model-override` while a stand-in is in. A change of either reaches every chat and
   helper at its next request.
-- Its port is closed to every account but root and the agent, by a chain of its own in
-  `opsbox-firewall.service`. Bring-up proves that as it does for the console's two ports.
+- Its port is closed to every account but root and the agent, by a chain of its own that the
+  relay's own unit puts in before it starts, so it never answers without it, also when an earlier kit is
+  put back. Bring-up proves that as it does for the console's two ports.
+- `OPSBOX_MODEL` and `OPSBOX_FALLBACK_MODEL` reach the relay as full names. The CLI's short ones (`opus`)
+  are turned into them by bring-up, and anything else is refused there: Claude's API would refuse it in
+  every chat.
 - Only the backbone's unit still holds the sign-in, for a chat that starts while the relay is down. The
   bridge and the control service hold none.
 - A new box runs `claude-fable-5-2`, with `claude-opus-5-6` as `OPSBOX_FALLBACK_MODEL`. A box that is

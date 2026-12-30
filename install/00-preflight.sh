@@ -14,7 +14,7 @@ row "cpus / memory" "$(nproc) / $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}
 row "disk free on /" "$(df -h / | awk 'NR==2 {print $4 " of " $2}')"
 row "virtualisation" "$(v=$(systemd-detect-virt 2>/dev/null); echo "${v:-unknown}")"
 row "init" "$(ps -p 1 -o comm= 2>/dev/null)"
-row "you are" "$(id -un) (sudo without password: $(sudo -n true 2>/dev/null && echo yes || echo no))"
+row "you are" "$(id -un) (sudo without password: $(sudo -n true 2>/dev/null && echo yes || echo "no: the install needs it, see docs/INSTALL.md"))"
 echo "== network"
 row "addresses" "$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $2"="$4}' | tr '\n' ' ')"
 row "outbound https" "$(curl -s -m 8 -o /dev/null -w '%{http_code}' https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -q 200 && echo ok || echo FAILED)"

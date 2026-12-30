@@ -186,7 +186,7 @@ case "$cmd" in
         note "If your plan does not include $model, set OPSBOX_MODEL=$spare in $CONF and run this again."
         exit 0
       fi
-      die "the request failed (exit $rc). A model the plan does not include, an expired or mistyped token, or a usage limit: the lines above are what Claude Code said. Set OPSBOX_MODEL in $CONF (for example 'opus' or 'sonnet') if the model is the problem"
+      die "the request failed (exit $rc). A model the plan does not include, an expired or mistyped token, or a usage limit: the lines above are what Claude Code said. Set OPSBOX_MODEL in $CONF (a model's full name: claude-opus-5-6, claude-sonnet-5-5) if the model is the problem"
     fi
     ;;
   *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
