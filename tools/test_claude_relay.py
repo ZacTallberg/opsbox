@@ -18,6 +18,7 @@ import time
 
 RELAY = sys.argv[1]
 seen = []
+refuse = {}  # model -> the headers its 429 carries
 
 
 class Up(http.server.BaseHTTPRequestHandler):
@@ -29,6 +30,15 @@ class Up(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         seen.append((dict((k.lower(), v) for k, v in self.headers.items()), body))
+        if json.loads(body)["model"] in refuse:
+            out = b'{"type":"error","error":{"type":"rate_limit_error","message":"spent"}}'
+            self.send_response(429)
+            for k, v in refuse[json.loads(body)["model"]].items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
@@ -139,6 +149,63 @@ try:
     put(over, "")
     ask(port, "claude-opus-5-5")
     check("the stand-in taken out reaches the next request", json.loads(seen[-1][1])["model"] == "claude-opus-5-5")
+
+    # A studio's relay with a stand-in, as bring-up writes it (ADR 0095). The refusal's header is the
+    # one Fable's real refusal carried on 2026-12-30.
+    SPENT = {"anthropic-ratelimit-unified-status": "rejected", "retry-after": "267254"}
+    shared, port2 = os.path.join(d, "console-override"), free_port()
+    q = subprocess.Popen([sys.executable, "-I", RELAY, str(port2), login, over, own], stderr=subprocess.DEVNULL,
+                         env=dict(env, RELAY_OWN_MODEL="claude-fable-5-2", RELAY_STAND_IN="claude-opus-5-6",
+                                  RELAY_SHARED_OVERRIDE=shared))
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port2), 0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+
+        def models(n):
+            return [json.loads(b)["model"] for _, b in seen[n:]]
+        refuse["claude-fable-5-2"] = {"retry-after": "1"}
+        n = len(seen)
+        status, _ = ask(port2, "claude-fable-5-2")
+        check("asked too fast is not spent: the agent gets the 429", status == 429 and models(n) == ["claude-fable-5-2"])
+        refuse.update({"claude-fable-5-2": SPENT, "claude-opus-5-6": SPENT})
+        n = len(seen)
+        status, body = ask(port2, "claude-fable-5-2")
+        check("both spent: the agent gets the refusal whole", status == 429 and b"spent" in body and len(models(n)) == 2)
+        refuse["claude-opus-5-6"] = {"retry-after": "7"}
+        c = http.client.HTTPConnection("127.0.0.1", port2, timeout=10)
+        c.request("POST", "/v1/messages", body=json.dumps({"model": "claude-fable-5-2"}))
+        r = c.getresponse()
+        check("Fable spent and Opus asked too fast: the agent is told to wait, not that all is spent",
+              r.status == 429 and r.getheader("retry-after") == "7" and not r.getheader("anthropic-ratelimit-unified-status"))
+        c.close()
+        del refuse["claude-opus-5-6"]
+        n = len(seen)
+        status, body = ask(port2, "claude-fable-5-2")
+        check("Fable spent in the middle of a chat: Opus answers the same request and no refusal is seen",
+              status == 200 and body.endswith(b"data: 2\n\n") and models(n) == ["claude-fable-5-2", "claude-opus-5-6"])
+        n = len(seen)
+        ask(port2, "claude-fable-5-2")
+        check("the next request goes straight to Opus", models(n) == ["claude-opus-5-6"])
+        refuse.clear()
+        put(login, "CLAUDE_CODE_OAUTH_TOKEN=tok-second-and-third\n")
+        n = len(seen)
+        ask(port2, "claude-fable-5-2")
+        check("another sign-in has Fable asked again", models(n) == ["claude-fable-5-2"])
+        put(shared, "claude-opus-5-6\n")
+        n = len(seen)
+        ask(port2, "claude-fable-5-2")
+        check("the console knows Fable is spent: the studio goes to Opus unasked", models(n) == ["claude-opus-5-6"])
+        os.remove(shared)
+        n = len(seen)
+        ask(port2, "claude-fable-5-2")
+        check("the console has Fable back: so has the studio", models(n) == ["claude-fable-5-2"])
+    finally:
+        q.terminate()
+        q.wait(5)
 
     srv.shutdown()
     srv.server_close()

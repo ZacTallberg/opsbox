@@ -5,6 +5,9 @@ read from its file at that moment, and with the model in force: Fable, or Opus w
 put it in because Fable is spent (ADR 0092). So a swap of sign-in or of model reaches every chat and every helper at their next request,
 and nothing is started again. Runs as root: the token is never in an agent's process or shell.
 
+A refusal because Fable is spent never reaches a chat (ADR 0095): the same request goes again at once
+on the stand-in, and a site studio's relay also goes by what the operator's console knows of Fable.
+
   claude-relay.py <port> <oauth.env> <model-override file> <console-model file>
 """
 import hashlib
@@ -15,6 +18,7 @@ import re
 import socketserver
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT, LOGIN_ENV, OVERRIDE, OWN_FILE = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
@@ -24,7 +28,13 @@ if UPSTREAM.startswith("http://"):
     UPSTREAM, CONN = UPSTREAM[7:], http.client.HTTPConnection
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
        "transfer-encoding", "upgrade", "host", "content-length"}
-_CACHE = {"tok": (None, ""), "model": (None, ""), "own": (None, "")}
+_CACHE = {"tok": (None, ""), "model": (None, ""), "own": (None, ""), "shared": (None, "")}
+# The model that stands in when the console's own is refused as spent, and, for a site studio, the
+# operator's console's model-override: the sign-in is the same one, so what is spent there is spent here.
+STAND_IN = re.sub(r"[^A-Za-z0-9._-]", "", os.environ.get("RELAY_STAND_IN", ""))
+SHARED = os.environ.get("RELAY_SHARED_OVERRIDE", "")
+SPENT_HOLD = 600  # seconds the stand-in answers after a refusal before the console's own is asked again
+_SPENT = {"tok": "", "until": 0.0}
 _LOCK = threading.Lock()
 
 
@@ -65,13 +75,38 @@ def _name(text):
 
 
 def model_in_force():
-    return _read("model", OVERRIDE, _name)
+    return _read("model", OVERRIDE, _name) or (_read("shared", SHARED, _name) if SHARED else "")
 
 
 def own_model():
     """The console's own model: its console-model file, else the unit's CC_MODEL (RELAY_OWN_MODEL), the
     same order the launcher uses. A site studio has no such file (ADR 0079)."""
     return _read("own", OWN_FILE, _name) or _name(os.environ.get("RELAY_OWN_MODEL", ""))
+
+
+def spent(tok):
+    """Was the console's own model refused as spent on this sign-in in the last ten minutes?"""
+    return bool(tok) and _SPENT["tok"] == tok and time.time() < _SPENT["until"]
+
+
+def refused_as_spent(r):
+    """A 429 that says the allowance is used up, by its header and not its words, which change with the
+    CLI. A 429 for asking too fast has no such header and goes back to the agent, which waits and asks again."""
+    return r.status == 429 and (r.getheader("anthropic-ratelimit-unified-status") or "").lower() == "rejected"
+
+
+def on_stand_in(body):
+    """The same request on the stand-in, when it was going to the console's own model; else None."""
+    if not STAND_IN or not body or b'"model"' not in body:
+        return None
+    try:
+        d = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or d.get("model") != own_model() or d["model"] == STAND_IN:
+        return None
+    d["model"] = STAND_IN
+    return json.dumps(d, separators=(",", ":")).encode()
 
 
 def _family(m):
@@ -117,6 +152,9 @@ class Relay(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/messages"):
             body = rewrite(body, heads)
         tok = token()
+        other = on_stand_in(body) if self.path.startswith("/v1/messages") else None
+        if other and spent(tok):
+            body, other = other, None
         if tok:
             heads.pop("x-api-key", None)
             heads["authorization"] = "Bearer " + tok
@@ -127,6 +165,26 @@ class Relay(BaseHTTPRequestHandler):
         try:
             up.request(self.command, self.path, body=body or None, headers=heads)
             r = up.getresponse()
+            if other and refused_as_spent(r):
+                # Asked again on the stand-in before the agent hears of it. If that is spent too, the
+                # agent is given the first refusal, which is the one the console knows how to act on.
+                # Anything passing (asked too fast, no connection) goes back as itself: the agent waits
+                # and asks again, where a refusal as spent would have stopped its chat.
+                second = CONN(UPSTREAM, timeout=900)
+                try:
+                    second.request(self.command, self.path, body=other, headers=dict(heads, **{"content-length": str(len(other))}))
+                    r2 = second.getresponse()
+                except (OSError, http.client.HTTPException):
+                    second.close()
+                    raise
+                if not refused_as_spent(r2):
+                    up.close()
+                    up, r = second, r2
+                    if r2.status == 200:
+                        _SPENT.update(tok=tok, until=time.time() + SPENT_HOLD)
+                        print(f"{own_model()} refused as spent: {STAND_IN} answers", file=sys.stderr, flush=True)
+                else:
+                    second.close()
             self.send_response_only(r.status, r.reason)
             for k, v in r.getheaders():
                 if k.lower() not in HOP:

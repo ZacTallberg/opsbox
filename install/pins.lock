@@ -22,3 +22,9 @@ dokku-apt-key      0027A6FCE4DEB304104D2D13F1FF6851288B3315  2fe8a4ab484717b600c
 dokku              0.38.17    apt  https://packagecloud.io/dokku/dokku
 image-python       3.12-slim  d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14  docker.io/library/python:3.12-slim  2026-12-19
 image-browser      1.66.1     1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2  mcr.microsoft.com/playwright/python:v1.66.1-noble  2026-12-18
+lima-macos-arm64   2.3.2      40fcf4757d218735382c25ac69b82eb6cff87e85f55eb476352372080d92cf51  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-arm64.tar.gz
+lima-macos-amd64   2.3.2      ee8fdd7001c04ae27056b212cef451a5453fa9533858a2d74773dc8a179f9f6f  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-x86_64.tar.gz
+lima-linux-arm64   2.3.2      18cd5294b3433342c7063e953c3480f1cfbad1d623da190e4a6efacf8e8acac0  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-aarch64.tar.gz
+lima-linux-amd64   2.3.2      3abeb717581deae347d8ef0ae3e27483ece12b21416000774f6865008dafe399  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-x86_64.tar.gz
+ubuntu-disk-amd64  24.04-20261213  ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2  https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+ubuntu-disk-arm64  24.04-20261213  ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7  https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img

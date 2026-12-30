@@ -1,6 +1,6 @@
 # opsbox
 
-One Linux box at home or in a rack, a domain on Cloudflare, and a Claude subscription, turned into
+A computer you already have, or one that stays on, a domain on Cloudflare, and a Claude subscription, turned into
 this:
 
 - **A console in your browser** (and on your phone) where you ask an agent for anything on that box:
@@ -74,14 +74,14 @@ the kit is in
 
 You do not follow these files by hand. You give them to an agent and answer its questions.
 
-1. Have a machine with **Ubuntu 24.04** you can SSH into with sudo (a spare PC, a mini PC, a VM, a VPS),
-   a **domain whose DNS is on Cloudflare**, and a **Claude Pro, Max or Team subscription**.
+1. Have a **computer** (a Mac, a Windows or Linux laptop, a spare PC, a server: the agent works out where
+   the box fits, [docs/WHERE.md](docs/WHERE.md)), a **domain whose DNS is on Cloudflare**, and a **Claude Pro, Max or Team subscription**.
 2. Have an invitation. The repository is private, so the one who gave you this sends you
    **[PROMPT.md](PROMPT.md)** with a key of your own in it: one block to paste in a terminal on that
-   machine, which fetches the kit and starts Claude Code.
+   computer, which fetches the kit and starts Claude Code.
 3. Paste the prompt from the same page into Claude Code.
 
-The agent reads this repository, looks at your machine, installs everything that makes sense there, and
+The agent reads this repository, looks at your computer, finds the box a place, installs everything that makes sense there, and
 stops only for the handful of things that have to be you: **[docs/HUMAN-STEPS.md](docs/HUMAN-STEPS.md)**
 lists them all, click by click, so you can see the whole ask before you start. Expect under an hour, most
 of it the machine working.
@@ -139,7 +139,7 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
 
 ## What it was proven on
 
-This version, on fresh Ubuntu 24.04 machines (4 CPUs), December 2026:
+On fresh Ubuntu 24.04 machines (4 CPUs), December 2026, this version or the one just before it:
 
 - The first block of [PROMPT.md](PROMPT.md) was pasted into a terminal as it stands, by an account whose
   `sudo` asks for a password, and pasted a second time to see that it can be. The installer then ran to the
@@ -174,10 +174,14 @@ Earlier versions, on machines of the same kind:
   agent and never shown to it; a release was taken with one tap on **Your box**, every chat kept; and
   `opsbox-uninstall` took it all off and said what only the owner can revoke.
 
-Not proven, because they need your accounts: the Cloudflare login and DNS record
-(`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the public URL itself),
-and anything other than Ubuntu 24.04 on x86_64. [docs/INSTALL.md](docs/INSTALL.md) says how the agent
-should treat a machine that is different or already in use.
+In a sealed machine inside a Linux laptop, made by an account with no `sudo`: the whole install, a
+restart, and an update, with none of the box's ports open on the laptop. [docs/WHERE.md](docs/WHERE.md)
+says what was proven of each kind of computer.
+
+Not proven: a real Mac and a real Windows computer; and, because they need your accounts, the Cloudflare
+login and DNS record (`install/20-tunnel.sh` follows cloudflared's documented commands and verifies the
+public URL itself). [docs/INSTALL.md](docs/INSTALL.md) says how the agent should treat a machine that is
+different or already in use.
 
 ## Read before you rely on it
 
@@ -196,6 +200,7 @@ should treat a machine that is different or already in use.
 
     PROMPT.md            the prompt to give your agent
     docs/HUMAN-STEPS.md  everything that needs a person
+    docs/WHERE.md        where the box can live: a laptop, a spare PC, a rented server
     docs/INSTALL.md      the install, as the agent runs it
     docs/CLOUDFLARE.md   the tunnel: how it works, how to mend it
     docs/ARCHITECTURE.md the parts, how they talk, what protects them

@@ -45,6 +45,8 @@ are the newest in Docker's repository when the box is installed.
 | cloudflared | Cloudflare's own package from its releases on GitHub, the files `cloudflared-amd64 2026.12.2` and `cloudflared-arm64 2026.12.2` (`install/20-tunnel.sh`). A cloudflared already on the box at that version or newer is kept | Apache-2.0 | [`licenses/cloudflared.txt`](licenses/cloudflared.txt) |
 | Node.js | nodejs.org's own build, the files `node-amd64 22.24.0` and `node-arm64 22.24.0`, into `/usr/local` for the claude CLI (`install/30-agent.sh`). A Node.js 22 or later already on the box is kept | MIT, with the licences of the code Node.js includes, all in one text | [`licenses/nodejs.txt`](licenses/nodejs.txt) |
 | tmux | Ubuntu's `tmux` package | ISC; each source file names its authors | [`licenses/tmux.txt`](licenses/tmux.txt) |
+| Lima | the project's own build from its releases on GitHub, the files `lima-macos-arm64 2.3.2`, `lima-macos-amd64 2.3.2`, `lima-linux-arm64 2.3.2` and `lima-linux-amd64 2.3.2` (`install/place.sh`), into the person's own `~/.opsbox`, only when the box is a sealed machine inside their computer. The kit downloads it and does not carry it | Apache-2.0, with the licences of the code it includes | in the download, `share/doc/lima/LICENSE` |
+| Ubuntu 24.04 | Canonical's own cloud disk image, `ubuntu-disk-amd64 24.04-20261213` and `ubuntu-disk-arm64 24.04-20261213`, which Lima downloads by that sha256 for the same case | each package under its own licence | on the machine, `/usr/share/doc/<package>/copyright` |
 | Python | the `python:3.12-slim` image by its pinned digest, `image-python 3.12-slim` (Python 3.12.16 on the day it was pinned), which the console's image and every app's image start from | Python Software Foundation License Version 2. The image also carries Debian's packages, each with its licence in `/usr/share/doc/<package>/copyright` inside the image | [`licenses/python.txt`](licenses/python.txt) |
 | Django | `Django==6.0.3`, in the console and every app | BSD-3-Clause, with Python's licence for the parts taken from Python | [`licenses/django.txt`](licenses/django.txt), [`licenses/django-LICENSE.python.txt`](licenses/django-LICENSE.python.txt) |
 | Uvicorn | `uvicorn[standard]==0.52.3`, in the console and every app | BSD-3-Clause. Copyright © 2017-present, Encode OSS Ltd. | [`licenses/uvicorn.md`](licenses/uvicorn.md) |
@@ -67,7 +69,10 @@ own `.dist-info` folder inside the image.
 `python3`, `python3-websockets`, `python3-cryptography`, `ufw`, `iptables`, `e2fsprogs`,
 `smartmontools` and `xz-utils` from Ubuntu's archive, and `software-properties-common`, which turns on
 the archive's universe component, where some of dokku's dependencies are. Each is under its own
-licence, with the full text on the box in `/usr/share/doc/<package>/copyright`.
+licence, with the full text on the box in `/usr/share/doc/<package>/copyright`. On a Linux computer that will
+hold a sealed machine, `install/place.sh` installs that distribution's own QEMU and its firmware (on
+Ubuntu `qemu-system-x86`, `ovmf` and `qemu-utils`, or `qemu-system-arm`, `qemu-efi-aarch64` and `qemu-utils`), and
+`install/on-box` installs `git` on a box that has none.
 
 ## Checksums
 

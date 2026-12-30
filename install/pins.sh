@@ -33,7 +33,8 @@ fetch_pinned() {
     printf 'FATAL: %s: the download from %s failed\n' "$name" "$url" >&2
     return 1
   fi
-  got=$(sha256sum "$part" | cut -d' ' -f1)
+  # macOS has shasum; a Linux box has sha256sum. (This file also runs on the person's own computer.)
+  got=$({ if command -v sha256sum >/dev/null 2>&1; then sha256sum "$part"; else shasum -a 256 "$part"; fi; } | cut -d' ' -f1)
   if [ "$got" != "$want" ]; then
     rm -f "$part"
     printf 'FATAL: %s: the file from %s is not the one pinned (its sha256 is %s; install/pins.lock says %s). It was deleted and nothing was installed from it.\n' \

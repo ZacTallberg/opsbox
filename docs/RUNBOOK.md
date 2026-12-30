@@ -112,6 +112,9 @@ is read from the file, never copied from a web page alone.
   one into an empty folder, `sha256sum` it, and write the version, the sum and the address on its line.
   Where the maker publishes sums too (Node's `SHASUMS256.txt`, the npm registry's `dist.integrity`),
   they must agree. The amd64 and arm64 lines move together.
+- **Lima and Ubuntu's disk image** (`lima-*`, `ubuntu-disk-*`) make the sealed machine on a laptop. Lima's four
+  lines move together, from one release's own files; Ubuntu's two are a dated folder of
+  cloud-images.ubuntu.com, whose `SHA256SUMS` must agree.
 - **dokku** is a version alone (`apt`): apt checks its packages against the pinned signing key.
 - **An image:** `docker pull <name>:<tag>`, then
   `docker image inspect -f '{{index .RepoDigests 0}} {{.Created}}' <name>:<tag>` gives its digest and

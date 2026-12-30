@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Run something on the box, wherever the box is (install/place.sh found the place). docs/WHERE.md.
+#   install/on-box '<command>'   run it on the box, in the kit's folder there (~/opsbox)
+#   install/on-box               open a terminal on the box: for a step that takes a password or a token
+#   install/on-box --send        bring the box's copy of the kit up to the commit that is here
+#   install/on-box --where       say where the box is
+# It runs on the person's own computer, so it keeps to what macOS's bash 3.2 has.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+state="${OPSBOX_PLACE:-$HOME/.opsbox/place}"
+[ -r "$state" ] || { echo "No place has been chosen for the box yet: bash install/place.sh" >&2; exit 2; }
+field() { sed -n "s/^$1=//p" "$state" | head -1; }
+kind=$(field kind); host=$(field host); config=$(field config); port=$(field port)
+
+box() {   # box [ssh options] -- command
+  local o=()
+  while [ "${1:-}" != -- ]; do o+=("$1"); shift; done
+  shift
+  # Each command signs in anew (no shared connection), so it has the groups the last step gave the account.
+  [ -z "$config" ] || o+=(-F "$config" -o ControlMaster=no -o ControlPath=none)
+  [ -z "$port" ] || o+=(-p "$port")
+  ssh -o ServerAliveInterval=30 -o ConnectTimeout=20 ${o[@]+"${o[@]}"} "$host" "$@"
+}
+up() {   # a virtual machine that is switched off is started
+  [ "$kind" = vm ] || return 0
+  local lima; lima=$(field lima)
+  [ "$("$lima" list --format '{{.Status}}' opsbox 2>/dev/null)" = Running ] && return 0
+  echo "The box's virtual machine is off: starting it" >&2
+  "$lima" start --tty=false opsbox >/dev/null 2>&1 || { echo "It did not start: $lima start opsbox says why" >&2; exit 1; }
+}
+
+case "${1:-}" in
+  --where)
+    case "$kind" in
+      vm) echo "in a virtual machine on this computer (Lima, named opsbox)" ;;
+      ssh) echo "on another machine: $host${port:+, port $port}" ;;
+      here) echo "this machine itself" ;;
+    esac ;;
+  --send)
+    [ "$kind" != here ] || { echo "The box is this machine: its copy of the kit is this one."; exit 0; }
+    [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] \
+      || { echo "There are changes here that are not in a commit. Commit them first, saying what and why; then send." >&2; exit 1; }
+    up
+    box -- 'command -v git >/dev/null || { s=; [ "$(id -u)" = 0 ] || s="sudo -n"; $s apt-get update -qq >/dev/null && $s apt-get install -y -qq git >/dev/null; }; mkdir -p ~/.ssh; chmod 700 ~/.ssh'
+    git -C "$repo" bundle create - HEAD --tags 2>/dev/null | box -- 'cat > ~/.opsbox-kit.bundle'
+    # A box that has commits of its own keeps them: this only ever moves its copy forward.
+    box -- 'set -e
+      [ -d ~/opsbox/.git ] || git init -q -b main ~/opsbox
+      cd ~/opsbox; git fetch -q --tags ~/.opsbox-kit.bundle HEAD
+      git merge -q --ff-only FETCH_HEAD || { echo "The box has commits that are not here, so its copy was left as it is." >&2; exit 1; }
+      rm -f ~/.opsbox-kit.bundle; echo "the kit on the box is at $(git log -1 --format="%h %s")"'
+    origin=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
+    [ -z "$origin" ] || printf '%s\n' "$origin" | box -- 'read -r u; cd ~/opsbox; git remote add origin "$u" 2>/dev/null || git remote set-url origin "$u"'
+    # The invitation's key goes with it, so the box can read later releases (docs/ADR/K014).
+    invite=$(git -C "$repo" config --local --get opsbox.invitekey 2>/dev/null || true)
+    if [ -n "$invite" ] && [ -s "$invite" ]; then
+      box -- 'umask 077; cat > ~/.ssh/opsbox_invite.new; cmp -s ~/.ssh/opsbox_invite.new ~/.ssh/opsbox_invite && rm -f ~/.ssh/opsbox_invite.new || mv -f ~/.ssh/opsbox_invite.new ~/.ssh/opsbox_invite' < "$invite"
+      box -- 'cat > ~/.ssh/opsbox_known_hosts; cd ~/opsbox; git config opsbox.invitekey "$HOME/.ssh/opsbox_invite"
+        git config core.sshCommand "ssh -i $HOME/.ssh/opsbox_invite -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/opsbox_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes"' < "$HOME/.ssh/opsbox_known_hosts"
+    fi ;;
+  -*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  "")
+    [ "$kind" != here ] || { echo "The box is this machine: any terminal on it will do."; exit 0; }
+    up; box -t -- 'cd ~/opsbox 2>/dev/null; exec bash -l' ;;
+  *)
+    if [ "$kind" = here ]; then cd "$repo"; exec bash -c "$*"; fi
+    up
+    if [ -t 0 ] && [ -t 1 ]; then box -t -- "cd ~/opsbox && { $*
+}"; else box -- "cd ~/opsbox && { $*
+}"; fi ;;
+esac

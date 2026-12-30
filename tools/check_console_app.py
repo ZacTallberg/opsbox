@@ -288,6 +288,7 @@ check("Keys refuses a stranger, to look or to save", anon.get("/studio/console/k
 kp = c.get("/studio/console/keys/")
 check("the Keys page runs no script and may load nothing", kp.status_code == 200 and b"<script" not in kp.content.lower()
       and "default-src 'none'" in kp["Content-Security-Policy"] and "no-store" in kp["Cache-Control"], kp.get("Content-Security-Policy"))
+check("the page lets a browser say where its own form came from, or every save is refused", kp["Referrer-Policy"] == "same-origin", kp["Referrer-Policy"])
 strict = Client(enforce_csrf_checks=True); strict.force_login(u)
 check("a save sent from another site is refused", strict.post("/studio/console/keys/", {"action": "save", "kind": "cloudflare", "value": "x" * 40}).status_code == 403
       and not os.listdir(os.path.join(KD, "in")))

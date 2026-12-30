@@ -32,7 +32,7 @@ what it costs, what was turned down. Code comments cite these by number.
 
 The numbers are the upstream console's, so a comment in a file made there finds its decision here.
 0020 is about that box's own disk and is not carried.
-Files made upstream also name decisions from 0030 on (up to 0094 today). Those are the upstream console's own
+Files made upstream also name decisions from 0030 on (up to 0095 today). Those are the upstream console's own
 record and are not carried; what this kit takes from them is in the K decisions below.
 - [0028](0028-keys-are-typed-on-their-own-page-and-used-without-being-seen.md) Keys to other services are typed on their own page, and used without being seen
 - [0029](0029-what-the-full-scope-review-found-in-the-console.md) What a full-scope security review found in the console
@@ -52,3 +52,4 @@ Decisions of this kit's own carry a K:
 - [K012](K012-cookies-no-neighbour-can-set.md) Cookies no neighbour can set: `__Host-` names for the console and every new app
 - [K013](K013-every-agent-reaches-claude-through-a-relay.md) Every agent reaches Claude through a relay; Fable first, Opus while it is spent
 - [K014](K014-an-invitation-is-a-key-of-its-own.md) An invitation is a key of its own
+- [K015](K015-the-box-goes-where-the-person-can-have-it.md) The box goes where the person can have it: a sealed machine in a laptop, or another machine

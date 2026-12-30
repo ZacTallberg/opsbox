@@ -101,7 +101,8 @@ def _secure(resp):
     resp["Vary"] = "Cookie"
     resp["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
     resp["Pragma"] = "no-cache"
-    resp["Referrer-Policy"] = "no-referrer"
+    # Not "no-referrer": with it a browser sends "Origin: null" with the page's own form, and the save is refused.
+    resp["Referrer-Policy"] = "same-origin"
     resp["X-Robots-Tag"] = "noindex, nofollow"
     return resp
 

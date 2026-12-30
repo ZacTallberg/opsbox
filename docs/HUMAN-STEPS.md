@@ -6,12 +6,13 @@ whole ask.
 
 **For the agent:** when you reach one of these, stop and give the person the step in your own words
 with the exact command, what they will see, and what to do with it. Never ask for a password, code or
-token in the chat. Where a command has to be typed by the person, ask them to run it as `! <command>`
-so it runs in this session with their keyboard, or in their own terminal on the box.
+token in the chat. Where a command has to be typed by the person, give them the whole line for a second
+terminal window on their computer: `~/opsbox/install/on-box '<command>'` runs it on the box, wherever
+the box is ([WHERE.md](WHERE.md)).
 
 | # | Step | Needed for | Time |
 |---|---|---|---|
-| 0 | A machine and a way in | everything | varies |
+| 0 | A computer, and where the box lives | everything | varies |
 | 1 | The domain's DNS on Cloudflare | public addresses | 5 min + waiting |
 | 2 | Authorize the tunnel | public addresses | 2 min |
 | 3 | Link the Claude subscription | the agent | 2 min |
@@ -26,14 +27,18 @@ on the box first and through Cloudflare once the tunnel exists.
 
 ---
 
-## 0. A machine and a way in
+## 0. A computer, and where the box lives
 
-- **The machine:** Ubuntu Server 24.04, x86_64. 4 GB of memory runs the console and a few small apps;
-  8 GB or more is comfortable. 40 GB of disk. A spare PC, a mini PC, a VM or a VPS all work. It needs
-  outbound internet and nothing inbound: no port forwarding, no static address.
-- **A way in:** an account with `sudo` that you can reach with SSH (or a keyboard). The install creates
-  a separate account for the agent; yours stays yours.
-- **Claude Code on it,** to run the install: the first block of [PROMPT.md](../PROMPT.md) puts it there
+- **The computer you have** is enough to start: a Mac, a Windows or Linux laptop, a spare PC, a server.
+  The agent looks at it and says where the box fits. On a laptop that is a sealed Ubuntu machine inside
+  it, which cannot see your files; it wants 8 GB of memory (16 on Windows) and 30 GB of free disk.
+- **One thing to decide:** whether the apps must be up while that computer sleeps. If they must, the
+  box belongs on something that stays on: a spare PC, or a server you rent with Ubuntu 24.04 and 4 GB of
+  memory. It needs outbound internet and nothing inbound: no port forwarding, no static address.
+- **What you may be asked for:** your computer's password in a terminal, once; on Windows, a restart; for
+  another machine, a line that lets this computer sign in to it. The install makes a separate account on
+  the box for the agent; yours stays yours.
+- **Claude Code,** to run the install: the first block of [PROMPT.md](../PROMPT.md) puts it there
   (`curl -fsSL https://claude.ai/install.sh | bash`) and starts it; sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
 
 ## 1. The domain's DNS on Cloudflare
@@ -87,7 +92,8 @@ not an API key and nothing is billed per request.
    the box to use**, and click **Authorize**.
 3. The page shows a code. Paste it into the waiting command. It prints a token starting `sk-ant-oat`,
    good for a year. It is shown once.
-4. In your own SSH session on the box (not through the agent's chat) run: `sudo ~/opsbox/install/30-agent.sh token` and paste the token when asked. It is not
+4. In a second terminal window (not through the agent's chat) run:
+   `~/opsbox/install/on-box 'sudo install/30-agent.sh token'` and paste the token when asked. It is not
    shown, and it is stored in `/etc/opsbox/claude.env`, readable by root only.
 
 The agent then runs `sudo install/30-agent.sh verify`, which makes one real request and says exactly
@@ -102,7 +108,7 @@ console follows by itself, and the old token is kept so you can go back ([RUNBOO
 
 ## 4. Choose the console password
 
-`sudo ~/opsbox/install/40-console.sh password`, typed in your own SSH session on the box.
+`~/opsbox/install/on-box 'sudo install/40-console.sh password'`, typed in a second terminal window.
 
 It asks twice and shows nothing. 14 characters or more; a few random words is fine. This password plus
 step 5 is everything between the internet and an agent with root on your box, so do not reuse one.

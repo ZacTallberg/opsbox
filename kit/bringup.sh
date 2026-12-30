@@ -561,6 +561,9 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 ExecStartPre=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOXRELAY CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root /bin/bash $CTRL/console-firewall.sh $RELAY_PORT $RELAY_PORT $U
+# Answers in place of the box's own model when that is refused as spent, so the refusal never reaches a chat.
+# Empty (OPSBOX_FALLBACK_MODEL=) passes the refusal on.
+Environment=RELAY_STAND_IN=$FALLBACK
 ExecStart=/usr/bin/python3 -I $CTRL/claude-relay.py $RELAY_PORT /etc/opsbox/claude.env $CTRL/live/model-override $CTRL/console-model
 Restart=always
 RestartSec=1

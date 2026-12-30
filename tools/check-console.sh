@@ -112,6 +112,8 @@ grep -q 'git archive HEAD kit bin template install' "$tmp/tools/ship-console.sh"
 grep -q 'opsbox-tmux' "$b" && grep -q '50-opsbox-backbone.conf' "$b" || { echo "FAIL: a package upgrade could restart the backbone and end every chat"; exit 1; }
 echo "==> every download by its own sha256, and a browser under 90 days old (docs/ADR/K010)"
 bash "$tmp/tools/test_pins.sh" "$tmp"
+echo "==> the place finder, on computers this one is not (docs/ADR/K015)"
+bash "$tmp/tools/test_place.sh" "$tmp"
 echo "==> the screen fixtures were captured from the Claude Code this kit pins (docs/ADR/0006)"
 pin=$(awk '$1 == "claude-code" { print $2; exit }' "$tmp/install/pins.lock")
 [ -n "$pin" ] && ls "$tmp"/tools/fixtures/claude-"$pin"-* >/dev/null 2>&1 || { echo "FAIL: install/pins.lock pins Claude Code ${pin:-(none)} and tools/fixtures has no screens from it"; exit 1; }

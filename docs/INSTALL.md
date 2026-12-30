@@ -9,16 +9,22 @@ away. When a step fails, find the cause. Do not edit a script to get past its ow
 so. Settings live in `/etc/opsbox/opsbox.env` (commented; `install/opsbox.env.example` is the template):
 change a setting there and re-run the step that reads it.
 
+## Where
+
+First the box needs a place: `bash install/place.sh`, and [WHERE.md](WHERE.md). After that, **every command
+on this page runs on the box**, as `install/on-box '<command>'`, whether the box is this machine, a sealed
+one inside this computer, or a server elsewhere.
+
 ## The order
 
 You need `sudo` that asks for no password: a command you run has no terminal to type one in. The
 invitation's first paste sees to it (`/etc/sudoers.d/opsbox-install`). If `00-preflight.sh` says it is
-not so, have the person run this in their own terminal, and remove the file when the install is done:
+not so, have the person run this in their own terminal on the box, and remove the file when the install is done:
 `echo "$(id -un) ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/opsbox-install`
 
 | | Command | What it does | Needs a person |
 |---|---|---|---|
-| 0 | `bash install/00-preflight.sh` | reads the machine, changes nothing | no |
+| 0 | `bash install/place.sh`, then `vm`, `ssh` or `here` | finds the box a place and puts the kit there; ends with `00-preflight.sh`, which reads the box and changes nothing | which place |
 | 1 | `sudo install/10-base.sh --domain D --operator NAME` | settings file, packages, Docker, dokku, firewall, `/srv/git`, the `opsbox-*` commands | no |
 | 2 | `sudo install/20-tunnel.sh install` · `login` · `create` | cloudflared, the tunnel, the `*.D` record, the service, a check of the public name | `login` (step 2) |
 | 3 | `sudo install/30-agent.sh install` · `token` · `verify` | Node.js, the pinned claude CLI, the subscription token, one real request | `token` (step 3) |
@@ -89,18 +95,11 @@ agree before changing it. What each case means:
 
 ## Other systems
 
-The scripts were proven on Ubuntu 24.04, x86_64, with systemd. What they assume, so you can judge:
-apt, systemd units, dokku's Debian package (which brings Docker and nginx), ufw, iptables, tmux 3.4, and
+The scripts run on Ubuntu 24.04 with systemd, and that is what the box is wherever it lives:
+[WHERE.md](WHERE.md) says how to have one inside a Mac, a Windows computer or another Linux, and what to
+check before installing on another Debian or Ubuntu directly. What they assume, so you can judge: apt,
+systemd units, dokku's Debian package (which brings Docker and nginx), ufw, iptables, tmux 3.4, and
 Python 3.12 with `python3-websockets` 10.x and `python3-cryptography` from the distribution.
-
-- **Debian 12, Ubuntu 22.04:** likely to work. Check `python3-websockets` is 10.x or 11.x (the terminal
-  bridge uses the older server API) and tmux is 3.2 or newer. Run `tools/check-console.sh` after step 3:
-  it proves the kit against the tmux and Python that are there.
-- **arm64 (a Raspberry Pi 5, an Ampere VM):** dokku, cloudflared and Claude Code all ship arm64 builds;
-  the browser image for the page check is multi-arch. Unproven here: run the checks and report.
-- **WSL2:** workable with systemd enabled (`/etc/wsl.conf`), but the box sleeps when Windows does. Say so.
-- **No systemd, macOS, Windows without WSL:** not this kit. The useful parts for such a machine are
-  `docs/` and the app contract in [APPS.md](APPS.md); do not attempt the install.
 
 If you adapt a script, keep the adaptation in the person's copy of the repository with a commit that
 says what and why, so the console's agent inherits it.
