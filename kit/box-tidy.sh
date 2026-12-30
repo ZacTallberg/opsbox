@@ -6,7 +6,10 @@
 #   - a chat's copy of a repository with nothing uncommitted and nothing that is not on main, once
 #     its chat is deleted or the copy has not been touched for three days (`chatwork` makes it again);
 #   - a test machine's disk that no machine is running from and nothing has written for two days;
-#   - image layers no image names any more.
+#   - an entry of the temporary folder nothing has written into for two days and no process holds;
+#   - the record of a scheduled job's helper two days old, once the NAS holds the same bytes (a week's
+#     refresh of Every Open Mic leaves 6 GB, most of it pictures; ADR 0089). Chats' records stay;
+#   - image layers no image names any more, and build layers two days old.
 # Images of the apps are `ship`'s to keep (the newest four, the live one and the way back among them).
 #   box-tidy.sh          tidy; one line for each thing removed
 #   box-tidy.sh dry      the same lines, and nothing is removed
@@ -20,7 +23,11 @@ KIT_KINDS="${KIT_KINDS:-opsbox-kit}"
 WORK="${BOX_TIDY_WORK:-$U_HOME/work}"; LIVE="${BOX_TIDY_LIVE:-$CTRL/live}"; COPY_DAYS="${COPY_DAYS:-3}"
 VMS="${BOX_TIDY_VMS:-$U_HOME/vmtest}"; VM_DAYS="${VM_DAYS:-2}"
 ROOM_GB="${ROOM_GB:-40}"
+TMPD="${BOX_TIDY_TMP:-/tmp}"; TMP_DAYS="${TMP_DAYS:-2}"
 DOCKER="${BOX_TIDY_DOCKER-docker}"   # empty: leave docker alone (the tests)
+# Folders of ~/.claude/projects whose conversations a timer starts and nobody opens again.
+JOB_RECORDS="${JOB_RECORDS:-openmic-weekly}"; RECORD_DAYS="${RECORD_DAYS:-2}"
+RECORDS_COPY="${BOX_TIDY_RECORDS_COPY:-/mnt/nas/work-live/claude-projects}"
 CHATWORK="${BOX_TIDY_CHATWORK:-/usr/local/bin/chatwork}"
 mode="${1:-tidy}"
 
@@ -54,7 +61,7 @@ if [ -d "$WORK/.chats" ]; then
   for d in "$WORK"/.chats/*/*/; do
     [ -d "$d" ] || continue
     d=${d%/}; repo=$(basename "$d"); id=$(basename "$(dirname "$d")")
-    [ -z "$(as_user git -C "$d" status --porcelain 2>/dev/null || echo x)" ] || continue
+    [ -z "$(as_user git --no-optional-locks -C "$d" status --porcelain 2>/dev/null || echo x)" ] || continue
     [ "$(as_user git -C "$d" rev-list --count '@{upstream}..HEAD' 2>/dev/null || echo x)" = 0 ] || continue
     why=""
     if ls "$LIVE/deleted/$id"*.json >/dev/null 2>&1; then why="its chat is deleted"
@@ -80,5 +87,46 @@ for f in "$VMS"/*.qcow2; do
   gone "$f" "a test machine's disk, not running and not written for $VM_DAYS days, $(du -h "$f" | cut -f1)" && rm -f -- "$f"
 done
 
-if [ -n "$DOCKER" ] && [ "$mode" = tidy ]; then $DOCKER image prune -f >/dev/null 2>&1 || true; fi
+for job in $JOB_RECORDS; do
+  dir="$U_HOME/.claude/projects/$(printf '%s' "$U_HOME/$job" | tr -c 'A-Za-z0-9\n' -)"
+  [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+  n=0; mb=0
+  while IFS= read -r -d '' f; do
+    cmp -s -- "$f" "$RECORDS_COPY/$(basename "$dir")/${f#"$dir"/}" || continue
+    n=$((n + 1)); mb=$((mb + $(stat -c %s "$f") / 1048576))
+    [ "$mode" = dry ] || as_user rm -f -- "$f"
+  done < <(find "$dir" -xdev -type f -mtime +"$((RECORD_DAYS - 1))" -print0)
+  [ "$n" = 0 ] || gone "$n records of $job" "$mb MB, the same on the NAS" || true
+done
+
+# What chats leave in the temporary folder (42 GB in 4,900 entries on 2026-12-23, the disk at 99%):
+# an entry nothing has written into for TMP_DAYS days and no process has open or stands in.
+if [ -d "$TMPD" ]; then
+  held=$( { lsof -w -Fn 2>/dev/null | sed -n "s|^n$TMPD/\([^/]*\).*|\1|p"; for p in /proc/[0-9]*/cwd; do readlink "$p" 2>/dev/null | sed -n "s|^$TMPD/\([^/]*\).*|\1|p"; done; } | sort -u)
+  find "$TMPD" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -r -d '' e; do
+    name=${e##*/}
+    case "$name" in tmux-*|.*-unix|systemd-private-*|snap-private-tmp|claude-*) continue ;; esac
+    [ -z "$(find "$e" -xdev -newermt "-$TMP_DAYS days" -print -quit 2>/dev/null)" ] || continue
+    grep -qxF -- "$name" <<<"$held" && continue
+    gone "$e" "temporary, nothing written for $TMP_DAYS days" || continue
+    find "$e" -xdev -depth -delete 2>/dev/null || true
+  done
+  [ "$mode" = dry ] || echo "temporary folder: $(find "$TMPD" -mindepth 1 -maxdepth 1 | wc -l) entries left"
+fi
+
+# The second server keeps the copies chats sent it. One whose chat has no folder here any more, that
+# no container there uses and nothing there wrote into for two days, goes (ADR 0094).
+SECOND="${BOX_TIDY_SECOND-$(command -v second || true)}"
+if [ -n "$SECOND" ] && [ -n "$DOCKER" ]; then
+  as_user HOME="$U_HOME" "$SECOND" --here "ls -1 $WORK/.chats 2>/dev/null" </dev/null 2>/dev/null | grep -E '^[0-9a-z]{8}$' | while read -r id; do
+    [ -e "$WORK/.chats/$id" ] && continue
+    d="$WORK/.chats/$id"
+    as_user HOME="$U_HOME" "$SECOND" --here "[ \"\$(hostname)\" != \"$(hostname)\" ] && [ -z \"\$(find $d -newermt '-2 days' -print -quit)\" ] && ! docker ps -aq | xargs -r docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' | grep -q $d" </dev/null >/dev/null 2>&1 || continue
+    gone "$d on the second server" "its chat has no copy here" || continue
+    as_user HOME="$U_HOME" "$SECOND" --here "sudo -n find $d -xdev -depth -delete" </dev/null >/dev/null 2>&1 || echo "  (not all of it went)"
+  done
+  [ "$mode" = dry ] || as_user HOME="$U_HOME" "$SECOND" --here "[ \"\$(hostname)\" != \"$(hostname)\" ] && docker image prune -f --filter until=48h && docker builder prune -f --filter until=168h" </dev/null >/dev/null 2>&1 || true
+fi
+
+if [ -n "$DOCKER" ] && [ "$mode" = tidy ]; then $DOCKER builder prune -f --filter until=48h >/dev/null 2>&1 || true; $DOCKER image prune -f >/dev/null 2>&1 || true; fi
 [ "$mode" = dry ] || echo "box-tidy: $(free_gb) GB free on the system disk ($before before)"

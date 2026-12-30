@@ -420,8 +420,20 @@
   .chatact .stp { font-size:.88rem; line-height:1.45; color:var(--ink); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
   .chatact .stp.said { display:none; }
   .chatact .stp:empty, .chatact .cnt:empty, .chatact .slow:empty, .chatact .note:empty { display:none; }
+  .chatact .live { display:block; min-width:0; }
+  .chatact .live:empty { display:none; }
+  .lv { display:block; width:100%; min-width:0; margin:5px 0 0; padding:7px 10px 8px; border:1px solid var(--line); border-radius:11px; background:var(--bg2); color:var(--ink2); text-align:left; font:inherit; cursor:pointer; }
+  .lv .h { display:flex; gap:10px; align-items:baseline; font-size:.82rem; line-height:1.4; color:var(--ink); }
+  .lv .h b { flex:1; min-width:0; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .lv .h i, .lv .m { font-style:normal; font-size:.76rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .lv .o { display:block; font-family:var(--mono); font-size:.72rem; line-height:1.55; }
+  .lv .o span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:pre; }
+  .lv .o span:last-child { color:var(--ink); }
+  .lv .m { display:block; line-height:1.45; } .lv .m:empty, .lv .o:empty { display:none; }
   .chatact .slow { font-size:.78rem; line-height:1.45; color:var(--muted); }
-  .chatact .note { font-size:.86rem; line-height:1.45; color:var(--ink2); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .chatact .note { display:block; font-size:.9rem; line-height:1.55; color:var(--ink); min-width:0; overflow-wrap:anywhere; margin-top:2px; }
+  .chatact .note p { margin:0 0 4px; } .chatact .note > :last-child { margin-bottom:0; }
+  .chatact .note ul, .chatact .note ol { margin:2px 0 4px; padding-left:18px; } .chatact .note pre, .chatact .note .tablewrap { overflow-x:auto; max-width:100%; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
   .trouble { margin:0 0 8px; padding:10px 14px; border-radius:14px; font-size:.88rem; line-height:1.45;
     background:color-mix(in srgb, var(--work) 16%, var(--bg)); border:1px solid color-mix(in srgb, var(--work) 45%, transparent); }
@@ -826,6 +838,7 @@
   .ss-pre.bad { border-color:color-mix(in srgb,var(--bad) 42%,var(--line)); }
   .ss-more { align-self:flex-start; border:0; background:var(--chip); color:var(--ink2); border-radius:99px; font:inherit; font-size:.76rem; padding:6px 13px; min-height:30px; }
   .ss-cut { font-size:.74rem; color:var(--muted); }
+  .ss-note { font-size:.8rem; line-height:1.45; color:var(--ink2); }
   .ss-file { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 9px; min-width:0; }
   .ss-file b { font-size:.88rem; font-weight:620; color:var(--ink); overflow-wrap:anywhere; }
   .ss-file .new { font-style:normal; font-size:.66rem; letter-spacing:.05em; text-transform:uppercase; color:var(--good); border:1px solid color-mix(in srgb,var(--good) 45%,transparent); border-radius:6px; padding:0 5px; }
@@ -1326,7 +1339,7 @@
   // A message shows the moment it is sent, before any answer from the server.
   // It is looked for in the record only after the point where it was sent: the same words sent
   // before ("continue", "ok") are not it.
-  var pendFrom = {}, stick = false;
+  var pendFrom = {}, pendNow = {}, stick = false;
   // The key acts when it is pressed, not when it is let go: by then the phone would have taken the
   // keyboard away, and the box with it.
   function newLine(e) {
@@ -1338,8 +1351,11 @@
   }
   $('nl').addEventListener('pointerdown', newLine);
   $('nl').addEventListener('click', function (e) { if (!e.detail) newLine(e); });
-  function addPending(text, from) { pendingUsers.push(text); pendFrom[text] = typeof from === 'number' ? from : Math.max(0, msgFirst) + lastMsgs.length; stick = true; lastChatKey = ''; renderChat(lastMsgs); pollMessages(); }
-  function unpend(text) { pendingUsers = pendingUsers.filter(function (p) { return p !== text; }); delete pendFrom[text]; lastChatKey = ''; renderChat(lastMsgs); }
+  // `now`: sent into the chat's work (Send now), the one kind that is read at its next step. A plain
+  // send while it works is queued, and said so when the server answers (ADR 0074).
+  function addPending(text, from, now) { pendingUsers.push(text); pendFrom[text] = typeof from === 'number' ? from : Math.max(0, msgFirst) + lastMsgs.length;
+    if (now) pendNow[text] = 1; else delete pendNow[text]; stick = true; lastChatKey = ''; renderChat(lastMsgs); pollMessages(); }
+  function unpend(text) { pendingUsers = pendingUsers.filter(function (p) { return p !== text; }); delete pendFrom[text]; delete pendNow[text]; lastChatKey = ''; renderChat(lastMsgs); }
   function owed(text) { return outbox.some(function (e) { return e.text === text && (e.conv || '') === lastLiveId && (e.failed || Date.now() - e.at > 5000); }); }
   // Words that could not be sent go back where they were typed, above anything typed since: into
   // the box when their chat is on screen, into that chat's kept draft when it is not. Never dropped.
@@ -1368,8 +1384,14 @@
   try { outbox = JSON.parse(localStorage.getItem('con.outbox') || '[]').filter(function (e) { return e && e.cid && e.text; }); } catch (e) {}
   function saveOutbox() {
     try { localStorage.setItem('con.outbox', JSON.stringify(outbox.map(function (e) { return { cid: e.cid, text: e.text, now: e.now, at: e.at, conv: e.conv || '', from: e.from }; }))); } catch (e) {}
-    var n = outbox.length, o = $('owed');
-    if (o) { o.hidden = !n; o.textContent = n ? (n === 1 ? 'One message has' : n + ' messages have') + ' not reached the server yet. Sending again by itself.' : ''; }
+    paintOwed();
+  }
+  // Said of a message the server has not taken: one whose try failed, or on its way for five seconds.
+  // It was said of every message for as long as its request took, and read out (ADR 0074).
+  function paintOwed() {
+    var n = outbox.filter(function (e) { return e.failed || Date.now() - e.at > 5000; }).length, o = $('owed');
+    var t = n ? (n === 1 ? 'One message has' : n + ' messages have') + ' not reached the server yet. Sending again by itself.' : '';
+    if (o && o.textContent !== t) { o.hidden = !n; o.textContent = t; }
   }
   saveOutbox();
   // The server decides whether a message goes to the agent now or waits its turn; the page only
@@ -1387,7 +1409,7 @@
     if (entry.busy) return;
     entry.busy = true;
     if (!entry.conv && lastLiveId) entry.conv = lastLiveId;
-    if (!entry.shown && (entry.conv || '') === lastLiveId) { entry.shown = true; addPending(entry.text, entry.from); }
+    if (!entry.shown && (entry.conv || '') === lastLiveId) { entry.shown = true; addPending(entry.text, entry.from, entry.now); }
     api('/submit', { text: entry.text, cid: entry.cid, now: entry.now, conv: entry.conv || undefined }, 12000).then(function (r) {
       entry.busy = false; settle(entry);
       if (r.ok && r.again && entry.shown && !r.state) pollMessages();
@@ -1395,7 +1417,8 @@
       if (r.ok && r.state === 'queued') {
         if (entry.shown) unpend(entry.text);
         if (here) renderQueue(r.queue || []);
-        toast(!here ? 'Queued in the chat it was written in' : r.held === 'question' ? 'Held until the question above is answered' : 'Queued: it sends when the current work is done');
+        toast(!here ? 'Queued in the chat it was written in' : r.held === 'question' ? 'Held until the question above is answered'
+          : r.held === 'starting' ? 'It goes in as soon as the chat is ready' : 'Queued: it sends when the current work is done');
       } else if (r.ok && r.state === 'answered') {
         if (entry.shown) unpend(entry.text);
         if (here) { permAnswered = Date.now(); answeredKey = ($('permslot') || { dataset: {} }).dataset.key || ''; showPermission(null); toast(allowedWords(lastAsk)); }
@@ -1479,15 +1502,15 @@
   }
   sendNowBtn.onclick = function () { doSend(true); };
 
-  var queueEl = $('queue'), lastQueueKey = '', boxUp = true;
+  var queueEl = $('queue'), lastQueueKey = '', boxUp = true, chatStopped = false, rmAt = 0, rmGoing = {};
   function renderQueue(items) {
     queueItems = items || [];
-    var key = JSON.stringify(queueItems.map(function (q) { return q.id; })) + working + boxUp;
+    var key = JSON.stringify(queueItems.map(function (q) { return q.id; })) + working + boxUp + chatStopped;
     if (key === lastQueueKey) return; lastQueueKey = key;
     if (!queueItems.length) { queueEl.hidden = true; queueEl.innerHTML = ''; relayout(); return; }
     queueEl.hidden = false;
     queueEl.innerHTML = '<div class="qhead"><span class="qdot"></span><span><b>' + queueItems.length + ' queued</b> · '
-      + (working ? 'sends when the work is done' : boxUp ? 'sending shortly' : 'waiting for the chat to be ready') + '</span></div>'
+      + (working ? 'sends when the work is done' : chatStopped ? 'held: you stopped the chat' : boxUp ? 'sending shortly' : 'waiting for the chat to be ready') + '</span></div>'
       + queueItems.map(function (q, i) {
           var sent = splitAsk(q.text);
           return '<div class="qitem"><span class="qn">' + (i + 1) + '</span><span class="qt">' + esc2(sent.words)
@@ -1497,19 +1520,27 @@
         }).join('');
     Array.prototype.forEach.call(queueEl.querySelectorAll('[data-now]'), function (b) {
       b.onclick = function () { haptic(); var q = queueItems.filter(function (x) { return x.id === b.dataset.now; })[0];
-        if (q) addPending(q.text);
+        if (q) addPending(q.text, undefined, true);
         api('/queue/send-now', { id: b.dataset.now, conv: lastLiveId || undefined }).then(function (r) {
           renderQueue(r.queue || []);
+          // The queue took it in this same moment, or had: it is in the chat, as asked, and shows from its record.
+          if (!r.ok && (r.error === 'sending' || r.error === 'sent')) { if (q) unpend(q.text); poll(); pollMessages(); return; }
           if (!r.ok) { if (q) { pendingUsers = pendingUsers.filter(function (p) { return p !== q.text; }); lastChatKey = ''; pollMessages(); }
             toast(r.error === 'waiting-on-approval' ? 'Answer the Allow / Don’t question first' : r.error === 'not responding' ? 'It is not responding: this goes in when it is started again' : 'Could not send'); }
           else poll();
         }).catch(function () { if (q) unpend(q.text); toast('Could not send: no answer from the server. It is still queued'); }); };
     });
     Array.prototype.forEach.call(queueEl.querySelectorAll('[data-rm]'), function (b) {
-      b.onclick = function () { haptic(); var q = queueItems.filter(function (x) { return x.id === b.dataset.rm; })[0], from = lastLiveId;
-        api('/queue/remove', { id: b.dataset.rm, conv: from || undefined }).then(function (r) { if (from === lastLiveId) renderQueue(r.queue || []);
-          if (q) toast('Removed', 'Undo', function () { doSend(false, q.text, from); }); else toast('Removed'); })
-        .catch(function () { toast('Could not remove it: no answer from the server'); }); };
+      b.onclick = function () {
+        // A double tap takes off one message, not two: its second tap lands on the one that moved into its place.
+        if (Date.now() - rmAt < 600 || rmGoing[b.dataset.rm]) return;
+        rmAt = Date.now(); rmGoing[b.dataset.rm] = 1; haptic();
+        var q = queueItems.filter(function (x) { return x.id === b.dataset.rm; })[0], from = lastLiveId, id = b.dataset.rm;
+        api('/queue/remove', { id: id, conv: from || undefined }).then(function (r) { if (from === lastLiveId) renderQueue(r.queue || []);
+          // Removed only when the server says so (ADR 0074): one the chat has taken is not, and has no Undo to send it twice.
+          if (r.ok) { if (q) toast('Removed', 'Undo', function () { doSend(false, q.text, from); }); else toast('Removed'); }
+          else toast(r.error === 'sending' || r.error === 'sent' ? 'Too late to take back: it has gone to the chat' : 'It was already off the queue'); })
+        .catch(function () { delete rmGoing[id]; toast('Could not remove it: no answer from the server'); }); };
     });
     relayout();
   }
@@ -1552,6 +1583,19 @@
   function takeNotes(list, afresh) { if (afresh) chatNotes = {}; (list || []).forEach(function (n) { if (n && n.k && n.text) chatNotes[n.k] = n; }); }
   function notesFrom(at) { return Object.keys(chatNotes).map(function (k) { return chatNotes[k]; }).filter(function (n) { return n.at >= (at || 0); })
     .sort(function (a, b) { return a.at - b.at; }); }
+  // The same words reach the page by two roads: off the agent's screen as they are written, and in the
+  // record a moment later, often well before its next step is on screen. Once the record has them,
+  // they are shown from there and not a second time from the screen.
+  function sayKey(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 50); }
+  function recordSays() { var got = {}; lastMsgs.forEach(function (m) { if (m.role !== 'user') (m.blocks || []).forEach(function (b) { if (b.kind === 'text') got[sayKey(b.text)] = 1; }); }); return got; }
+  function liveNote() {
+    var k = sayKey(act.note); if (!k) return act.note || '';
+    var turn = lastMsgs.length - 1; while (turn > 0 && !isAsk(lastMsgs[turn])) turn--;
+    var from = turn >= 0 && lastMsgs[turn] ? lastMsgs[turn].at || 0 : 0;
+    var shown = lastMsgs.slice(Math.max(0, turn)).some(function (m) { return m.role !== 'user' && (m.blocks || []).some(function (b) { return b.kind === 'text' && sayKey(b.text) === k; }); })
+      || notesFrom(from).some(function (n) { return sayKey(n.text) === k; });
+    return shown ? '' : act.note;
+  }
   function keptIds() { try { var a = JSON.parse(localStorage.getItem('con.chats') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function forgetChats() { try { keptIds().forEach(function (i) { localStorage.removeItem(CHATKEY + i); });
     localStorage.removeItem('con.chats'); localStorage.removeItem('con.chat'); } catch (e) {} keepNext = null; }
@@ -1589,7 +1633,7 @@
     // A view kept from before steps were said in plain words (ADR 0025) is asked for afresh, changed or not.
     if (lastMsgs.some(function (m) { return (m.blocks || []).some(function (b) { return b.kind === 'tool' && !b.tool; }); })) msgStamp = '';
     msgFirst = typeof k.first === 'number' ? k.first : -1; msgGen = ''; takeNotes(k.notes, true);
-    setBrand(k.title || ''); lastChatKey = ''; renderChat(k.messages); chatWrap.scrollTop = chatWrap.scrollHeight;
+    setBrand(k.title || ''); lastChatKey = ''; renderChat(k.messages); toEnd();
   }
   function setBrand(name) {
     brandName = name || '';
@@ -1846,7 +1890,7 @@
     if (chatDown && Date.now() - chatDownAt < 2500) { renderOwed = true; clearTimeout(owedT); owedT = setTimeout(function () { chatDown = false; renderOwed = false; lastChatKey = ''; renderChat(lastMsgs); }, 2600); return; }
     lastChatKey = key; askFiles = {};
     if (tail) keepChat(msgs);
-    var nearBottom = chatWrap.scrollTop + chatWrap.clientHeight > chatWrap.scrollHeight - 90;
+    var nearBottom = atEnd || nearEnd();
     // Drawn part by part (see putParts): `h` is the part being written, `parts` the ones done.
     var h = '', parts = [];
     function part(k) { if (h) parts.push({ k: k, h: h }); h = ''; }
@@ -1884,7 +1928,7 @@
         + (working ? ' · still working' : (awayLater ? '' : ' · finished ' + clock(awayLast))) + '</div>';
     }
     // The notes go into the turn they were said in, before the first step that came after them.
-    var said = notesFrom(0);
+    var inRecord = recordSays(), said = notesFrom(0).filter(function (n) { return !inRecord[sayKey(n.text)]; });
     if (said.length) turns.forEach(function (turn, ti) {
       var from = turn.at || 0, to = ti + 1 < turns.length ? (turns[ti + 1].at || Infinity) : Infinity;
       said.forEach(function (n) {
@@ -1910,7 +1954,7 @@
           + (clamp ? '<button type="button" class="ask-more" data-ask="' + k + '">Show all</button>' : '')
           + filesHtml(asked.files, k)
           + (turn.pending && owed(turn.ask) ? '<div class="sentnote owed">Not sent yet: no answer from the server. It goes by itself when there is one</div>'
-            : turn.pending && working ? '<div class="sentnote">Sent · it reads this at its next step and keeps working</div>' : '') + '</div>';
+            : turn.pending && working && pendNow[turn.ask] ? '<div class="sentnote">Sent · it reads this at its next step and keeps working</div>' : '') + '</div>';
       }
       var trail = '', group = [], gn = 0;
       // A few steps are shown as they are; a longer run folds under one line that counts them.
@@ -1972,7 +2016,7 @@
     document.body.classList.toggle('has-msgs', !!(msgs.length || pendingUsers.length || welcomeOn));
     h += '<div class="chatact" id="chatact"><span class="orb"></span><span class="cbody"><span class="line1"><span class="tm" id="chatacttm"></span>'
       + '<span class="cnt" id="chatactcnt"></span></span><span class="txt" id="chatactx">Working…</span><span class="stp" id="chatactstep"></span>'
-      + '<span class="note" id="chatactnote"></span><span class="slow" id="chatactslow"></span></span></div>';
+      + '<div class="note" id="chatactnote"></div><div class="live" id="chatactlive"></div><span class="slow" id="chatactslow"></span></span></div>';
     part('act');
     h += '<div id="permslot"></div>';
     part('perm');
@@ -2022,7 +2066,7 @@
         copyText(code.textContent, function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1400); }); };
     });
     // The view follows a message when it is sent, once; after that it stays where it was put.
-    if (nearBottom || stick) chatWrap.scrollTop = chatWrap.scrollHeight;
+    if (nearBottom || stick) toEnd();
     stick = false;
   }
   // ---- one whole step (ADR 0025, 0027): the line in the chat says what was done; this shows all of it ----
@@ -2121,9 +2165,12 @@
   }
   function tint(text, lang) { return tintHtml(tintTokens(text, lang), 0, 0); }
   // Something long is shown by its start, and whole when asked.
-  function longText(text, cls, bad, lang) {
+  // `tail`: the output of a command still running, whose newest lines are the ones to show when it is long.
+  function longText(text, cls, bad, lang, tail) {
     var i = ss.texts.push(text) - 1, lines = text.split('\n'), keep = cls === 'code' ? 12 : 28;
     var fold = !ss.wide['t' + i] && (lines.length > keep + 6 || text.length > keep * 180);
+    if (fold && tail) return '<button type="button" class="ss-more" data-wide="t' + i + '">Show the ' + (lines.length - keep).toLocaleString() + ' lines before these</button>'
+      + '<pre class="ss-pre ' + cls + '">' + tint(lines.slice(-keep).join('\n').slice(-keep * 140), lang) + '</pre>';
     return '<pre class="ss-pre ' + cls + (bad ? ' bad' : '') + '">' + tint(fold ? lines.slice(0, keep).join('\n').slice(0, keep * 140) : text, lang) + '</pre>'
       + (fold ? '<button type="button" class="ss-more" data-wide="t' + i + '">' + (lines.length > 1 ? 'Show all ' + lines.length.toLocaleString() + ' lines' : 'Show all of it') + '</button>' : '');
   }
@@ -2227,8 +2274,7 @@
     var body = $('ssBody'), top = body.scrollTop, h = '';
     ss.texts = [];
     var rows = (d.facts || []).filter(function (f) { return f[0]; }), chips = (d.facts || []).filter(function (f) { return !f[0]; });
-    if (d.state === 'open') h += '<div class="ss-wait">' + (working || d.going ? '<span class="dotp"></span>Still running. What it gives back shows here when it finishes.'
-      : permOpen ? 'It has not run yet: it waits for your answer, under the chat.' : 'No result was recorded: the chat stopped during this step.') + '</div>';
+    if (d.state === 'open' && !working && !d.going) h += '<div class="ss-wait">' + (permOpen ? 'It has not run yet: it waits for your answer, under the chat.' : 'No result was recorded: the chat stopped during this step.') + '</div>';
     if (rows.length || chips.length) h += '<div class="ss-facts">'
       + rows.map(function (f) { return '<div class="f"><span>' + esc2(f[0]) + '</span><b>' + esc2(f[1]) + '</b></div>'; }).join('')
       + (chips.length ? '<div class="chips">' + chips.map(function (f) { return '<i>' + esc2(f[1]) + '</i>'; }).join('') + '</div>' : '') + '</div>';
@@ -2252,13 +2298,14 @@
       if (p.t === 'code' && p.file) h += numbered(p, 'r' + pi);
       else {
         var i = ss.texts.length;
-        h += '<div class="ss-lab"><span>' + esc2(p.label || '') + '</span><button type="button" data-copy="' + i + '">Copy</button></div>';
+        h += '<div class="ss-lab"><span>' + esc2(p.label || '') + '</span><button type="button" data-copy="' + i + '">Copy</button></div>'
+          + (p.note ? '<div class="ss-note">' + esc2(p.note) + '</div>' : '');
         if (p.t === 'md') {
           var clip = text.length > 1400 && !ss.wide['m' + pi];
           ss.texts.push(text); h += '<article class="doc ss-md' + (clip ? ' clip' : '') + '">' + md(text) + '</article>'
             + (clip ? '<button type="button" class="ss-more" data-wide="m' + pi + '">Show all of it</button>' : '');
         }
-        else h += longText(text, p.t === 'code' ? 'code' : 'out', p.bad, p.lang || '');
+        else h += longText(text, p.t === 'code' ? 'code' : 'out', p.bad, p.lang || '', p.tail);
       }
       h += (p.cut ? '<div class="ss-cut">It goes on for ' + p.cut.toLocaleString() + ' more characters, left off here.</div>' : '') + '</section>';
     });
@@ -2451,10 +2498,15 @@
         if (lastMsgs.length && lastLiveId === freshId) setFresh('');
       }
       if (ss.id && ss.conv !== chatId) closeStep();
+      // A message sent while the one before it is starting is taken into that one's prompt: the
+      // record has one ask holding both, a line apart, where it was sent. It stayed pending at the
+      // foot of the chat after its answer (2026-12-23, ADR 0074).
       pendingUsers = pendingUsers.filter(function (p) {
-        var t = p.trim();
-        for (var i = Math.max(0, (pendFrom[p] || 0) - Math.max(0, msgFirst)); i < lastMsgs.length; i++)
-          if (lastMsgs[i].role === 'user' && lastMsgs[i].text === t) { delete pendFrom[p]; return false; }
+        var t = p.trim(), from = Math.max(0, (pendFrom[p] || 0) - Math.max(0, msgFirst));
+        for (var i = Math.max(0, from - 1); i < lastMsgs.length; i++) {
+          var u = lastMsgs[i], x = u.text || '';
+          if (u.role === 'user' && ((i >= from && x === t) || (x !== t && ('\n' + x + '\n').indexOf('\n' + t + '\n') >= 0))) { delete pendFrom[p]; return false; }
+        }
         return true;
       });
       renderChat(lastMsgs);
@@ -2529,7 +2581,16 @@
 
   // ---- scroll-to-latest ----
   var jump = $('jump');
+  // Whether the reader is at the end: ended only by moving up, or by opening something there. Measuring it when
+  // something appears is too late: the working line and a taller message box together put the end out of reach.
+  var atEnd = true, lastTop = 0;
+  function nearEnd() { return chatWrap.scrollTop + chatWrap.clientHeight > chatWrap.scrollHeight - 90; }
+  function toEnd() { chatWrap.scrollTop = chatWrap.scrollHeight; atEnd = true; }
+  chatEl.addEventListener('click', function () { requestAnimationFrame(function () { atEnd = nearEnd(); }); });
+  if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd) toEnd(); }).observe(chatWrap);
   chatWrap.addEventListener('scroll', function () {
+    if (nearEnd()) atEnd = true; else if (chatWrap.scrollTop < lastTop) atEnd = false;
+    lastTop = chatWrap.scrollTop;
     var far = chatWrap.scrollHeight - chatWrap.scrollTop - chatWrap.clientHeight > 240;
     jump.classList.toggle('show', far);
   });
@@ -2818,7 +2879,60 @@
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
   function fmtDur(t) { t = Math.max(0, Math.round(t)); var m = Math.floor(t / 60), x = t % 60;
     return m ? (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm ' + (x < 10 ? '0' : '') + x + 's') : x + 's'; }
+  // What is happening this second (ADR 0091): the program a step is running and the last lines it
+  // printed, the commands left running, or whether Claude is thinking, writing or yet to answer.
+  var now = { d: null, at: 0, conv: '', asking: 0, off: false };
+  function askNow() {
+    if (now.off || document.hidden || !(act.on || act.job) || (now.asking && Date.now() - now.asking < 8000)) return;
+    var conv = lastLiveId; now.asking = Date.now();
+    api('/now?conv=' + encodeURIComponent(conv || ''), null, 8000).then(function (d) {
+      now.asking = 0;
+      if (conv !== lastLiveId) return;
+      if (!d || !d.ok) { if (d && d.error === 'not found') now.off = true; now.d = null; return; }
+      now.d = d; now.at = Date.now(); now.conv = conv; paintAct();
+    }, function () { now.asking = 0; });
+  }
+  setInterval(askNow, 1500);
+  function nowIs() { return now.d && now.conv === lastLiveId && Date.now() - now.at < 12000 ? now.d : null; }
+  function nowText(d, j) {
+    if (j) return 'Running ' + (j.run || 'a command');
+    var b = d && d.between, secs = b ? b.secs + (Date.now() - now.at) / 1000 : 0;
+    if (!b) return '';
+    if (b.is === 'waiting') return secs > 6 ? 'Waiting for Claude to answer, ' + fmtDur(secs) : '';
+    return b.is ? (b.is === 'thinking' ? 'Thinking' : 'Writing the next step') + (secs > 6 ? ', ' + fmtDur(secs) : '') : '';
+  }
+  function paintLive(list, more) {
+    var box = $('chatactlive'); if (!box) return;
+    var ids = list.map(function (j) { return j.id + (j.now ? '!' : ''); }).join(' ') + '|' + (more || 0);
+    if (box.getAttribute('data-ids') !== ids) {
+      box.setAttribute('data-ids', ids);
+      box.innerHTML = list.map(function (j) { return '<button type="button" class="lv" data-lv="' + esc2(j.id) + '">' + (j.now ? '' : '<span class="h"><b></b><i></i></span>') + '<span class="o"></span><span class="m"></span></button>'; }).join('')
+        + (more ? '<span class="slow">and ' + more + ' more</span>' : '');
+    }
+    var gone = (Date.now() - now.at) / 1000;
+    list.forEach(function (j, i) {
+      var r = box.children[i], out = (j.out || []).slice(j.now ? -3 : -1), o = r.querySelector('.o'), h = out.map(function (l) { return '<span>' + esc2(l) + '</span>'; }).join('');
+      if (!j.now) { r.querySelector('b').textContent = j.label; r.querySelector('i').textContent = fmtDur(j.secs + gone); }
+      if (o.getAttribute('data-h') !== h) { o.innerHTML = h; o.setAttribute('data-h', h); }
+      var age = j.age == null ? 0 : j.age + gone, m = !j.now && j.run ? [j.run] : [];
+      if (j.wrote) m.push((j.wrote / 1048576).toFixed(1) + ' MB written');
+      else if (!out.length) m.push(j.held ? 'its output comes when it ends' : 'no output yet');
+      if (age >= 6 && (out.length || j.wrote)) m.push('last ' + (j.wrote ? 'write ' : 'line ') + fmtDur(age) + ' ago');
+      r.querySelector('.m').textContent = m.join(' · ');
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var r = e.target.closest ? e.target.closest('[data-lv]') : null; if (!r) return;
+    var j = ((now.d || {}).commands || []).filter(function (c) { return c.id === r.getAttribute('data-lv'); })[0];
+    haptic(); openStep(r.getAttribute('data-lv'), { ext: true, conv: chatId, head: { label: j ? j.label : 'A command', tool: 'cmd' } });
+  });
+  // The working line is the end of the chat: a view that was at the end stays there when it appears or grows.
   function paintAct() {
+    var was = chatWrap.scrollHeight;
+    drawAct();
+    if (atEnd && chatWrap.scrollHeight !== was) toEnd();
+  }
+  function drawAct() {
     var ca = $('chatact'); if (!ca) return;
     var job = !act.on && act.job;
     ca.classList.toggle('show', act.on || !!job);
@@ -2827,24 +2941,29 @@
     var ents = chatEl.querySelectorAll('.entry'), lastEnt = ents[ents.length - 1];
     ca.classList.toggle('railed', !job && !!(lastEnt && lastEnt.lastElementChild && lastEnt.lastElementChild.classList.contains('trail')));
     function put(id, text) { if ($(id)) $(id).textContent = text || ''; }
+    // What it is saying now is shown whole and laid out as it will stand once said, and drawn again only when it changes.
+    function putNote(text) {
+      var n = $('chatactnote'); if (!n || (n.getAttribute('data-t') || '') === (text || '')) return;
+      n.innerHTML = text ? md(text) : ''; n.setAttribute('data-t', text || '');
+    }
     function clockIn(id, secs) { if ($(id)) $(id).innerHTML = secs == null ? '' : esc2(fmtDur(secs)).replace(/([a-z]+)/g, '<small>$1</small>'); }
     if (job) {
-      put('chatactx', stopping ? 'Stopping…' : job.text || SITE.jobText || 'A longer step is still running in the background. It is picked up when it finishes.');
+      put('chatactx', stopping ? 'Stopping…' : job.text || SITE.jobText || 'A command is still running in the background');
       clockIn('chatacttm', job.since ? Date.now() / 1000 - job.since : null);
-      put('chatactcnt'); put('chatactnote'); put('chatactslow'); put('chatactstep');
+      put('chatactcnt'); putNote(''); put('chatactslow'); put('chatactstep');
+      paintLive(nowIs() && !stopping ? nowIs().commands.map(function (j) { return Object.assign({}, j, { now: false }); }) : [], (nowIs() || {}).more);
       return;
     }
     if (!act.on) return;
     var quiet = (act.quiet || 0) + (act.quietAt ? (Date.now() - act.quietAt) / 1000 : 0);
     // The step it is on keeps its own line; how long it has been on it, and what waits, are said under it.
-    var line = act.step || '', more = '';
-    if (quiet > 40) more = 'On this step for ' + fmtDur(quiet) + '. A long command or a large file shows nothing until it finishes. It keeps going if you leave this page.';
-    else if (!line) line = 'It keeps going if you leave this page.';
-    if (act.waiting) more += (more ? ' ' : '') + act.waiting + (act.waiting === 1 ? ' message is' : ' messages are') + ' waiting and will start when this finishes.';
+    var line = act.step || '', is = nowIs(), job1 = is && is.commands.filter(function (j) { return j.now; })[0];
+    var more = !is && quiet > 40 ? 'On this step for ' + fmtDur(quiet) : '';
+    if (act.waiting) more += (more ? ' · ' : '') + plural(act.waiting, 'message') + ' waiting';
     // What the working line says. A console may say it its own way (SITE.working), for readers who
     // would word it differently; it gets the same facts. `step` is the step it is on, in plain words.
-    var d = { text: act.plain || act.phrase || 'Working…', count: (act.steps ? 'step ' + act.steps : '') + (act.helpers ? (act.steps ? ' · ' : '') + plural(act.helpers, 'helper') : ''),
-      note: act.note || '', slow: more, step: line };
+    var d = { text: act.plain || nowText(is, job1) || act.phrase || 'Working…', count: (act.steps ? 'step ' + act.steps : '') + (act.helpers ? (act.steps ? ' · ' : '') + plural(act.helpers, 'helper') : ''),
+      note: liveNote(), slow: more, step: line };
     if (SITE.working) { try { d = SITE.working(act, d, fmtDur) || d; } catch (e) {} }
     // Its screen says working and has not moved: the agent has frozen. Said in every console's words.
     var gone = act.stuck ? (Date.now() - act.stuckAt) / 1000 : 0;
@@ -2855,7 +2974,7 @@
     if (stopping) { d.text = 'Stopping…'; d.note = ''; d.slow = ''; }
     put('chatactx', d.text);
     clockIn('chatacttm', act.at ? act.base + (Date.now() - act.at) / 1000 : null);
-    put('chatactcnt', d.count); put('chatactnote', d.note); put('chatactslow', d.slow); put('chatactstep', d.step);
+    put('chatactcnt', d.count); putNote(d.note); paintLive(is && !act.stuck && !stopping && !SITE.working ? is.commands : [], (is || {}).more); put('chatactslow', d.slow); put('chatactstep', d.step);
     // The step it is on is said once: on the rail, where it stays when it is done, or here when
     // the rail has not been given it yet.
     var rows = chatEl.querySelectorAll('.trail .step.now'), same = false;
@@ -2906,6 +3025,7 @@
   }
   function poll() {
     var asked = lastLiveId;
+    paintOwed();
     api(withChat('/status' + (document.hidden ? '' : '?v=1'))).then(function (s) {
       link.ok = Date.now(); link.fails = 0;
       if (link.auth) { link.auth = false; document.querySelector('.brand .st').classList.remove('tap'); }
@@ -2954,12 +3074,13 @@
         ab.onclick = ask ? function () { haptic(); openChat(ask.id, ask.title, true); } : null;
         relayout();
       }
-      if (drawer.classList.contains('open')) refreshChats();
+      // With the menu shut the list is fetched every fourth look, so the menu opens in an order seconds old (ADR 0077).
+      if (drawer.classList.contains('open') || (!document.hidden && listLooks++ % 4 === 0)) refreshChats();
       // On a sign-in other than the first choice: said in the menu, where the chats are.
       var lg = s.login || {}, lw = lg.place > 1 ? 'Running on sign-in ' + lg.place + ' of ' + lg.of + ' (' + lg.name + ')' +
         (lg.why === 'fallback' || lg.why === 'back' ? ': the one before it ran out or stopped working. It goes back by itself.' : ', chosen by hand. It stays until another is chosen.') : '';
       if ($('loginnote').textContent !== lw) { $('loginnote').textContent = lw; $('loginnote').hidden = !lw; }
-      boxUp = s.box !== false;
+      boxUp = s.box !== false; chatStopped = !!s.stopped;
       if (Array.isArray(s.queue)) { if (!hasQueue) { hasQueue = true; updateComposer(); } renderQueue(s.queue); }
       act.on = s.activity === 'working'; closedChat = s.closed ? lastLiveId : '';
       if (showTerm && s.screen !== undefined && s.screen !== lastLiveId) turnScreen();
@@ -2982,7 +3103,7 @@
       if (!act.job && s.activity === 'idle' && (helpers.agents || helpers.shells)) {
         if (!bgSince) bgSince = Math.round(Date.now() / 1000);
         act.job = { running: 1, since: bgSince, helpers: helpers.agents, text: helpers.agents
-          ? plural(helpers.agents, 'helper') + (helpers.agents === 1 ? ' is' : ' are') + ' still working. It carries on by itself when they report.'
+          ? plural(helpers.agents, 'helper') + (helpers.agents === 1 ? ' is' : ' are') + ' still working'
           // A chat he stopped does nothing more until he writes to it; a command it had left running is not stopped with it.
           : s.stopped ? 'You stopped this. ' + plural(helpers.shells, 'command') + ' it started ' + (helpers.shells === 1 ? 'is' : 'are') + ' still running, and nothing more happens here until you write.'
           : plural(helpers.shells, 'command') + ' it started ' + (helpers.shells === 1 ? 'is' : 'are') + ' still running in the background.' };
@@ -3191,7 +3312,7 @@
         loadSignins(false).then(function () {
           if (inForce(name) || (d && d.ok === true)) {
             useBusy = ''; usageLogin = name; usage = { every: (usage || {}).every, windows: [] };
-            $('usageNote').textContent = 'Now on ' + name + '. Idle chats move to it within a minute; a chat at work moves when its turn ends. Nothing is stopped.';
+            $('usageNote').textContent = 'Now on ' + name + '. Every chat and its helpers use it from their next step. Nothing is stopped.';
             fillUsage(); paintSignins(); poll(); return;
           }
           if ((d && d.ok === false) || ++tries > 60) {
@@ -3215,7 +3336,7 @@
   }, true);
 
   // ---- drawer ----
-  var drawer = $('drawer'), scrim = $('scrim');
+  var drawer = $('drawer'), scrim = $('scrim'), listLooks = 0;
   function openDrawer(o) { drawer.classList.toggle('open', o); scrim.classList.toggle('open', o); if (o) refreshDrawer(); }
   $('menu').onclick = function () { openDrawer(!drawer.classList.contains('open')); };
   $('dclose').onclick = function () { openDrawer(false); };
@@ -3337,8 +3458,10 @@
     if (lastLiveId === freshId && id !== lastLiveId) setFresh('');
     stopping = 0; stopWith = 0; canStop = false;
     lastLiveId = id; try { localStorage.setItem('con.view', id); } catch (e) {}
+    // The list marks the chat on screen from now, not from when the list is next drawn (ADR 0075).
+    Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el) { el.classList.toggle('live', el.dataset.id === id); });
     if (emptied) moveAtts(emptied, id);
-    pendingUsers = []; pendFrom = {}; lastChatKey = ''; openGroups = {}; openAsks = {}; hintTitle = title || '';
+    pendingUsers = []; pendFrom = {}; pendNow = {}; lastChatKey = ''; openGroups = {}; openAsks = {}; hintTitle = title || '';
     tail = null; idleStreak = 0; bgSince = 0; prevAct = ''; keeper = { state: '', tries: 0 }; helpers = { agents: 0, shells: 0 }; paintCrew([]);
     msgStamp = ''; msgGen = ''; msgFirst = 0; lastMsgs = []; chatId = ''; closedChat = ''; chatNotes = {};
     act.on = false; act.job = null; act.stuck = 0; act.at = 0; setSendMode(false);
@@ -3411,25 +3534,44 @@
   function syncPush(serverHas) {
     if (!pushOK || pushSynced) return; pushSynced = true;
     mySub().then(function (m) { pushOn = !!m.sub; pushKnown = true; paintPush();
-      if (m.sub && !serverHas) api('/push/subscribe', { subscription: m.sub.toJSON(), quiet: true }); }).catch(function () {});
+      if (m.sub && !serverHas) return api('/push/subscribe', { subscription: m.sub.toJSON(), quiet: true });
+      if (!m.sub && !serverHas && !EMBED && Notification.permission === 'granted' && !pushOff()) return subscribe(m.reg).then(paintPush);
+    }).catch(function () {});
+  }
+  // A browser can lose its subscription while it still allows notifications (its site data was cleared,
+  // or it was signed out everywhere): from 2026-12-26 nothing reached the operator for two days, and only the
+  // offer on the page said so. So it is made again by itself, unless it was switched off here.
+  function pushOff(v) { try { if (v !== undefined) localStorage.setItem('con.pushoff', v); return localStorage.getItem('con.pushoff') === '1'; } catch (e) { return false; } }
+  function subscribe(reg) {
+    return api('/push/key').then(function (k) { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(k.key) }); })
+      .then(function (sub) { return api('/push/subscribe', { subscription: sub.toJSON() }); })
+      .then(function (r) { pushOn = !!(r && r.ok); });
   }
   if (pushOK) $('pushrow').onclick = function () {
     if (pushBusy) return; pushBusy = true; haptic();
     function done(m) { pushBusy = false; paintPush(); if (m) toast(m); }
     mySub().then(function (m) {
-      if (m.sub) return m.sub.unsubscribe().then(function () { pushOn = false; return api('/push/unsubscribe', { endpoint: m.sub.endpoint }); }).then(function () { done('Notifications off on this device'); });
+      if (m.sub) return m.sub.unsubscribe().then(function () { pushOn = false; pushOff('1'); return api('/push/unsubscribe', { endpoint: m.sub.endpoint }); }).then(function () { done('Notifications off on this device'); });
       return Notification.requestPermission().then(function (p) {
         if (p !== 'granted') { done('Notifications are blocked for this site in the browser’s settings'); return; }
-        return api('/push/key').then(function (k) { return m.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(k.key) }); })
-          .then(function (sub) { return api('/push/subscribe', { subscription: sub.toJSON() }); })
-          .then(function (r) { pushOn = !!(r && r.ok); done(pushOn ? 'On. A test notification is on its way' : 'Could not turn notifications on'); });
+        pushOff('');
+        return subscribe(m.reg).then(function () { done(pushOn ? 'On. A test notification is on its way' : 'Could not turn notifications on'); });
       });
     }).catch(function () { done('Could not turn notifications on'); });
   };
   if (pushOK) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.console === 'open' && e.data.chat) openChat(e.data.chat, '', true); });
   function refreshChats() {
     api('/conversations').then(function (r) {
-      var html = (r.conversations || []).map(function (c) {
+      var cs = r.conversations || [];
+      // While the menu is open its rows stay where he saw them. The service's order changes each time
+      // a chat writes, starts or stops, and a row that moves as his finger comes down opens the chat
+      // next to it. A chat new to the list comes in at the top (ADR 0077).
+      if (drawer.classList.contains('open')) {
+        var at = {};
+        Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el, i) { at[el.dataset.id] = i + 1; });
+        cs = cs.slice().sort(function (a, b) { return (at[a.id] || 0) - (at[b.id] || 0); });
+      }
+      var html = cs.map(function (c) {
         var badge = (c.activity === 'working' || c.activity === 'needs-you')
           ? '<span class="badge ' + c.activity + '">' + (c.activity === 'working' ? (c.stuck ? 'not responding' : 'working') : 'needs you') + '</span>' : '';
         if (!badge && c.helpers) badge = '<span class="badge working">helpers working</span>';
@@ -3445,7 +3587,7 @@
       Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el) {
         el.onclick = function () {
           if (pressGuard || $('chatSheet').classList.contains('open')) return;
-          if (el.classList.contains('live')) { openDrawer(false); return; }
+          if (el.dataset.id === lastLiveId) { openDrawer(false); return; }
           haptic(); openChat(el.dataset.id, el.dataset.title, !!el.dataset.running);
         };
       });
@@ -3461,7 +3603,7 @@
   function endPress() { if (press) { clearTimeout(press.t); press = null; } }
   function chatSheet(el) {
     var a = el.dataset.act;
-    sheetFor = { id: el.dataset.id };
+    sheetFor = { id: el.dataset.id, title: el.dataset.title || '' };
     pressGuard = pointerDown;
     $('chatSheetName').textContent = el.dataset.title || 'Untitled chat';
     $('chatSheetNote').textContent = (a === 'working' ? 'It is working now, and deleting stops it. ' : a === 'needs-you' ? 'It is waiting for your answer, and deleting stops it. ' : '')
@@ -3489,15 +3631,23 @@
   $('chatDelete').onclick = function () {
     var c = sheetFor; if (!c || pressGuard) return;
     closeChatSheet(); haptic();
+    // Undo brings the chat back as it was left: its unsent words and files, and on screen if it was (ADR 0075).
+    var words = '', files = null;
+    try { words = (c.id === lastLiveId ? msg.value : '') || localStorage.getItem(draftKey(c.id)) || ''; files = localStorage.getItem(attKey(c.id)); } catch (e) {}
     api('/delete', { id: c.id }).then(function (r) {
       if (!r || !r.ok) { toast((r && r.error) || 'Could not delete that chat'); return; }
       forgetChat(c.id); lastConvHtml = ''; refreshChats();
       try { localStorage.removeItem(draftKey(c.id)); localStorage.removeItem(attKey(c.id)); } catch (e) {}
       delete attBy[c.id];
-      if (c.id === lastLiveId || (!lastLiveId && r.was_live)) { msg.value = ''; show(r.live_id, '', true); loadDraft(); }
+      var shown = c.id === lastLiveId || (!lastLiveId && r.was_live);
+      if (shown) { msg.value = ''; show(r.live_id, '', true); loadDraft(); }
       toast('Chat deleted', 'Undo', function () {
         api('/restore', { id: c.id }).then(function (u) {
-          toast(u && u.ok ? 'Back in Chats' : (u && u.error) || 'Could not bring it back'); lastConvHtml = ''; refreshChats();
+          if (!u || !u.ok) { toast((u && u.error) || 'Could not bring it back'); return; }
+          try { if (words) localStorage.setItem(draftKey(c.id), words); if (files) localStorage.setItem(attKey(c.id), files); } catch (e) {}
+          delete attBy[c.id];
+          toast('Back in Chats'); lastConvHtml = ''; refreshChats();
+          if (shown) { if (lastLiveId === c.id) loadDraft(); else openChat(c.id, c.title); }
         }).catch(function () { toast('Could not bring it back'); });
       });
     }).catch(function () { toast('Could not delete that chat'); });

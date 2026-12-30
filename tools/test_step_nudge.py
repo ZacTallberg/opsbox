@@ -3,6 +3,7 @@ stays silent when reads shared a step or work came between, refuses a helper's b
 to read what it already has, and never gets in the way.
   python3 tools/test_step_nudge.py _ops/console/step-nudge.py"""
 import json
+import time
 import os
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import tempfile
 
 HOOK = sys.argv[1]
 T = tempfile.mkdtemp(prefix="step-nudge-test-")
-ENV = dict(os.environ, HOME=T)
+ENV = dict(os.environ, HOME=T, STEP_NUDGE_LOAD="")
 READ = ("Read", {"file_path": "/tmp/a"})
 GREP = ("Bash", {"command": "cd /srv && grep -n \"a\\|b; c > d\" a.py | head -3; sudo cat /etc/hostname 2>/dev/null"})
 SHIP = ("Bash", {"command": "grep -c x a.py; ship tally"})
@@ -77,6 +78,83 @@ for cmd in ("cd /x && npx vitest run 2>&1 | tail -5", "node --test tools/sim/tes
     assert code == 0 and "ADR 0067" in out, cmd
 for cmd in ("npx vitest run src/table.test.ts", "node --test tools/sim/test/grow.test.mjs", "grep -n vitest package.json", "tools/ship-console.sh kit"):
     assert hook("PreToolUse", "Bash", {"command": cmd})[:2] == (0, ""), cmd
+
+# On a crowded box a build, a test run or a container is told of the second server, once in a while and
+# never refused; what already goes there, what only reads, and a box with room are left alone (ADR 0094).
+ENV["STEP_NUDGE_LOAD"] = "70 12"
+for i, cmd in enumerate(("docker run --rm x", "cd /x && npx vitest run src/a.test.ts", "sudo docker build -t a .", "npm run build 2>&1 | tee /tmp/o")):
+    code, out, _ = hook("PreToolUse", "Bash", {"command": cmd}, chat="busy%d" % i)
+    assert code == 0 and "ADR 0094" in out and "70 on 12" in out, cmd
+    assert hook("PreToolUse", "Bash", {"command": cmd}, chat="busy%d" % i)[:2] == (0, ""), "said twice: " + cmd
+for cmd in ("second 'npx vitest run src/a.test.ts'", "ship tally", "docker ps", "grep -rn 'docker run' .", "ssh second docker run x"):
+    assert hook("PreToolUse", "Bash", {"command": cmd}, chat="calm")[:2] == (0, ""), cmd
+ENV["STEP_NUDGE_LOAD"] = ""
+assert hook("PreToolUse", "Bash", {"command": "docker run --rm x"}, chat="room")[:2] == (0, "")
+
+# A helper runs on the model in force, whatever it was asked for on: Fable, or Opus while Fable is spent
+# (ADR 0092).
+live = os.path.join(ENV["HOME"], "claude-control", "live")
+os.makedirs(live, exist_ok=True)
+with open(os.path.join(live, "usage.json"), "w") as f:
+    json.dump({"tok": "x", "windows": {"fable": {"used": 0.1}}}, f)
+def helper(**ti):
+    out = hook("PreToolUse", "Agent", dict({"prompt": "Fix the page."}, **ti))[1]
+    return json.loads(out)["hookSpecificOutput"]["updatedInput"] if out else None
+for asked in ({}, {"model": "haiku"}, {"model": "opus"}, {"subagent_type": "Explore"}):
+    assert helper(**asked) == dict({"prompt": "Fix the page."}, **dict(asked, model="fable")), asked
+assert helper(model="fable") is None and helper(subagent_type="fork") is None
+assert "asked for on haiku" in hook("PreToolUse", "Agent", {"prompt": "Fix it.", "model": "haiku"})[1]
+with open(os.path.join(live, "model-override"), "w") as f:
+    f.write("claude-opus-5-6\n")
+assert helper()["model"] == "opus" and helper(model="fable")["model"] == "opus"
+os.remove(os.path.join(live, "model-override"))
+
+# The chat is told what a helper's replies came from, not what it was started on: nothing before the first
+# reply, a plain "NOT" when the two differ, once, and again when it changes (ADR 0082).
+subs = os.path.join(T, "lead", "subagents")
+os.makedirs(subs)
+def reply(model):
+    with open(os.path.join(subs, "agent-a1.jsonl"), "a") as f:
+        f.write(json.dumps({"type": "assistant", "message": {"id": "m", "model": model, "content": []}}) + "\n")
+def told():
+    out = hook("PostToolUse", path=os.path.join(T, "lead.jsonl"), chat="lead")[1]
+    return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+with open(os.path.join(subs, "agent-a1.meta.json"), "w") as f:
+    json.dump({"name": "door", "model": "fable"}, f)
+reply("<synthetic>")
+assert told() == ""
+reply("claude-opus-5-6")
+assert "door is answering on claude-opus-5-6, NOT on fable" in told() and told() == ""
+with open(os.path.join(subs, "agent-a1.jsonl"), "a") as f:
+    f.write(json.dumps({"type": "user", "message": {"content": "carry on"}}) + "\n")
+    f.write(json.dumps({"type": "api-request", "model": "claude-fable-5-2"}) + "\n")
+assert told() == "", "a request, or a reply from before it was written to, was taken for a reply"
+reply("claude-fable-5-2")
+now = told()
+assert "door is answering on claude-fable-5-2" in now and "NOT on" not in now, now
+
+# A note Claude shortened before it was sent (ADR 0090): the agent is told once, with what was shown.
+def noted(name, *rows):
+    p = os.path.join(T, name + ".jsonl")
+    with open(p, "w") as f:
+        for mid, blocks, extra in rows:
+            f.write(json.dumps(dict({"type": "assistant", "message": {"id": mid, "content": blocks}}, **extra)) + "\n")
+    out = hook("PostToolUse", path=p, chat=name)[1]
+    return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+RUN = [{"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": {"command": "ship tally"}}]
+REWRITE = ("m1", [{"type": "thinking", "thinking": "Found it:\nthe page cuts it."}], {"thinkingDisplay": "updates"})
+assert "Found it: the page cuts it." in noted("short", REWRITE, ("m1", RUN, {})) and noted("short", REWRITE, ("m1", RUN, {})) == ""
+assert noted("whole", ("m1", [{"type": "text", "text": "Found it."}], {}), ("m1", RUN, {})) == ""
+assert noted("quiet", ("m1", [{"type": "thinking", "thinking": ""}], {"thinkingDisplay": "updates"}), ("m1", RUN, {})) == ""
+assert noted("older", REWRITE, ("m1", RUN, {}), ("m2", RUN, {})) == ""
+
+# A long command whose output waits behind a pipe (ADR 0091): said once, and not of one that keeps a copy.
+def ran(chat, command, ms=0, **ti):
+    return "tee" in hook("PostToolUse", raw=json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": chat, "duration_ms": ms,
+                                                       "tool_input": dict(ti, command=command), "transcript_path": "/no/such/record"}))[1]
+assert ran("held", "ship tally 2>&1 | tail -3", 57000) and not ran("held", "ship tally 2>&1 | tail -3", 57000)
+assert ran("left", "ship tally | tail -3", 40, run_in_background=True)
+assert not any((ran("quick", "ship tally | tail -3", 900), ran("copied", "ship tally | tee /tmp/a.out | tail -3", 57000), ran("plain", "ship tally", 57000)))
 
 assert hook("", raw="not json")[:2] == (0, "") and hook("PostToolUse", path="/no/such/record")[:2] == (0, "")
 print("ok: the step hook speaks once for three lone reads, not for shared steps or work, and refuses a brief that re-reads the brief")

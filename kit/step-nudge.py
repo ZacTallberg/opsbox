@@ -16,6 +16,22 @@ Before a command that runs a whole test suite, it says in one line what such a r
 (ADR 0067, 0069): the rule in words alone was read past on 2026-12-23, when seven helpers each ran
 the same suite. It never refuses the run.
 
+A helper runs on the model in force, whatever it was asked for on: Fable, or Opus while Fable is spent
+(ADR 0092). When what was asked for is changed, the chat that asked is
+told. And what a helper was started on is not what it runs on: once its replies are in its own record,
+the chat that started it is told the model those replies came from, once, and again if it changes
+(Zac, 2026-12-24: "'set to' does NOT MEAN 'IS USING'").
+
+A build, a test run or a container started here while this box is crowded is met with one line, at most
+every twenty minutes, naming the second server (ADR 0094). It is never refused.
+
+What an agent says between two steps reaches the admin whole only while it is short: a longer note is
+sent back by Claude as a rewrite of itself, and its own words are nowhere on this box (ADR 0090). The
+record shows when that happened, and the agent is told, so that what it said goes into its answer.
+
+The admin watches a long command as it prints (ADR 0091), unless its output waits behind a pipe until
+it ends: an agent that ran one that way is told, at most once an hour, how to let it be seen.
+
 Nothing else is decided here: any fault prints nothing and exits 0."""
 import fcntl
 import glob
@@ -24,6 +40,7 @@ import json
 import os
 import re
 import sys
+import time
 
 TAIL = 262144
 READERS = {"cat", "grep", "head", "tail", "ls", "find", "wc", "rg", "cut", "sort", "uniq", "tr", "stat", "du", "file", "jq", "cd", "echo", "true"}
@@ -42,9 +59,21 @@ REFUSE = ("A helper is given ~/work/CLAUDE.md and the memory index when it start
           "brief and start the helper again. (A brief that is about that file, not an order to read "
           "it, can call it \"the operator's brief\" and leave the path out.)")
 
+SHORTENED = ("Your last note between steps was too long (ADR 0090): Claude sent the page a rewrite of it, and "
+             "this is all he was shown: \"%s\" If your own words held anything more that he needs, say it "
+             "again in your final answer. Keep a note between steps under 200 characters.")
 SUITE = ("Testing (ADR 0067): this runs a whole suite. Name the failure it could catch that the test of "
          "what you changed would not. If you cannot, run that one test file. A ship runs what the "
          "change can break, once; a suite run by default, by each helper, or to be sure is waste.")
+UNSEEN = ("He watches long commands as they print (ADR 0091), and this one shows him nothing until it ends: its "
+          "output waits behind a pipe. For any command that may take over 30 seconds, keep a copy he can see "
+          "before the pipe: `<command> 2>&1 | tee /tmp/<name>.out | tail -5`.")
+BEHIND = re.compile(r"\|\s*(?:tail|head|cut|grep|sed|awk|sort|uniq|tr|wc|jq)\b")
+SECOND = "/usr/local/bin/second"
+HEAVY = {"playwright", "pytest", "vitest", "ffmpeg", "cargo", "webpack", "vite", "esbuild", "tsc", "whisper", "blender"}
+CROWDED = ("This box also serves the live sites and is crowded (load %d on %d threads). Run this on the second server "
+           "instead: `second '<the same command>'` from this folder sends the copy, runs it there and brings "
+           "back what it wrote (ADR 0094; briefs/second.md).")
 WRAP = {"sudo", "nice", "npx", "exec", "time", "bash", "sh", "python3", "python"}
 
 
@@ -72,6 +101,39 @@ def whole_suite(command):
         if w == "node" and "--test" in words and all(x.endswith("/") or "." not in os.path.basename(x) for x in named):
             return True
     return False
+
+
+def heavy(command):
+    """A command one of whose parts builds, tests, renders or starts a container on this box."""
+    for piece in PIECES.split(QUOTED.sub("Q", command or "")):
+        words = piece.split()
+        while words and (words[0] in WRAP or "=" in words[0] or words[0].startswith("-") or words[0].isdigit()):
+            words = words[1:]
+        if not words:
+            continue
+        w = os.path.basename(words[0])
+        if w in HEAVY or (w == "docker" and words[1:2] and words[1] in ("run", "build", "buildx", "compose")):
+            return True
+        if w == "npm" and words[1:3] in (["run", "build"], ["run", "test"]) or w == "npm" and words[1:2] == ["test"]:
+            return True
+    return False
+
+
+def crowded():
+    """[load, threads] when this box has more to run than it has threads and there is a second server."""
+    stand_in = os.environ.get("STEP_NUDGE_LOAD")  # "<load> <threads>", the tests' own; empty: never crowded
+    if stand_in is not None:
+        return [int(x) for x in stand_in.split()] or None
+    n = os.cpu_count() or 1
+    load = os.getloadavg()[0]
+    return [int(load), n] if load > n and os.path.exists(SECOND) else None
+
+
+def unseen(data, ti):
+    """A command that took long, or was left running, with its output held behind a pipe."""
+    c = QUOTED.sub("Q", str(ti.get("command") or ""))
+    slow = ti.get("run_in_background") or (data.get("duration_ms") or 0) >= 30000
+    return bool(slow and BEHIND.search(c) and not re.search(r"\btee\b", c) and not reads_only(str(ti.get("command") or "")))
 
 
 def reads_only(command):
@@ -115,6 +177,22 @@ def brief_rereads(prompt):
     return False
 
 
+def in_force():
+    """The short name of the model the console has in force: its stand-in while one is put in
+    (live/model-override), else its own (console-model); "" when neither says."""
+    base = os.path.join(os.path.expanduser("~"), "claude-control")
+    for name in (os.path.join(base, "live", "model-override"), os.path.join(base, "console-model")):
+        try:
+            with open(name) as f:
+                said = f.read(80)
+        except OSError:
+            continue
+        for short in ("fable", "opus"):
+            if "claude-%s-" % short in said:
+                return short
+    return ""
+
+
 def record(data):
     path = str(data.get("transcript_path") or "")
     if data.get("agent_id"):
@@ -156,12 +234,39 @@ def steps(path):
     return out if whole else out[1:]
 
 
-def told_before(data, ids):
+def shortened(path):
+    """The rewrite that stood in for the agent's newest words, as [id of the answer, rewrite], when
+    they came after its newest finished call; None when its words came whole or it said none."""
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - TAIL))
+        lines = f.read().decode("utf-8", "replace").split("\n")
+    newest = None
+    for line in reversed(lines):
+        if '"assistant"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        m = o.get("message") or {}
+        if o.get("type") != "assistant" or not m.get("id"):
+            continue
+        newest = newest or m["id"]
+        if m["id"] != newest:
+            return None
+        if o.get("thinkingDisplay") == "updates":
+            for c in m.get("content") or []:
+                if isinstance(c, dict) and c.get("type") == "thinking" and (c.get("thinking") or "").strip():
+                    return [m["id"], " ".join(c["thinking"].split())]
+    return None
+
+
+def told_before(data, ids, about=""):
     """Whether any of these steps was spoken of already; they are remembered either way. Calls of
     one step end together: the one that holds the file speaks, the others take it as told."""
     d = os.path.join(os.path.expanduser("~"), ".cache", "step-nudge")
     os.makedirs(d, mode=0o700, exist_ok=True)
-    who = "%s:%s" % (data.get("session_id") or "", data.get("agent_id") or "")
+    who = "%s:%s%s" % (data.get("session_id") or "", data.get("agent_id") or "", about)
     fd = os.open(os.path.join(d, hashlib.sha1(who.encode()).hexdigest()[:24]), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as f:
         try:
@@ -175,6 +280,73 @@ def told_before(data, ids):
     return bool(set(before) & set(ids))
 
 
+def replied_on(path):
+    """The model the newest reply in a helper's record came from; "" when it has none yet, or none since
+    it was last written to (it may have been moved in between). The record also holds the requests, which
+    name what was asked for: only a line of type "assistant" is a reply."""
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - TAIL))
+        lines = f.read().decode("utf-8", "replace").split("\n")
+    for line in reversed(lines):
+        if '"assistant"' not in line and '"user"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if o.get("type") == "user" and isinstance((o.get("message") or {}).get("content"), str):
+            return ""
+        m = str((o.get("message") or {}).get("model") or "") if o.get("type") == "assistant" else ""
+        if m.startswith("claude-"):
+            return m
+    return ""
+
+
+def helpers_models(data):
+    """What this chat's helpers at work are really answering on, for those not yet told or changed
+    since. The record of what was told is kept a file a chat, under a lock."""
+    session = str(data.get("session_id") or "")
+    now, found = time.time(), {}
+    for path in glob.glob(os.path.join(os.path.dirname(str(data.get("transcript_path") or "")), session, "subagents", "agent-*.jsonl")):
+        if now - os.path.getmtime(path) < 600:
+            m = replied_on(path)
+            if m:
+                found[path] = m
+    if not found:
+        return ""
+    d = os.path.join(os.path.expanduser("~"), ".cache", "step-nudge")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(d, "models-" + hashlib.sha1(session.encode()).hexdigest()[:24]), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return ""
+        try:
+            told = json.loads(f.read() or "{}")
+        except ValueError:
+            told = {}
+        new = {p: m for p, m in found.items() if told.get(os.path.basename(p)) != m}
+        if not new:
+            return ""
+        told.update({os.path.basename(p): m for p, m in new.items()})
+        f.seek(0)
+        f.truncate()
+        f.write(json.dumps(told))
+    out = []
+    for path, m in sorted(new.items()):
+        try:
+            with open(path[:-6] + ".meta.json") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        asked = str(meta.get("model") or "")
+        name = str(meta.get("name") or meta.get("description") or os.path.basename(path)[6:-6])[:60]
+        out.append("%s is answering on %s%s" % (name, m, ", NOT on %s as it was started" % asked if asked in ("fable", "opus") and asked not in m else ""))
+    return ("Read from the helpers' own replies (ADR 0082): " + "; ".join(out) + ". Only a reply shows "
+            "which model is in use; what a helper was started on does not.")
+
+
 def main():
     data = json.load(sys.stdin)
     event, tool, ti = data.get("hook_event_name") or "", data.get("tool_name") or "", data.get("tool_input")
@@ -184,15 +356,48 @@ def main():
         if tool in ("Agent", "Task") and (ti.get("subagent_type") or "general-purpose") in ("general-purpose", "fork") and brief_rereads(str(ti.get("prompt") or "")):
             sys.stderr.write(REFUSE + "\n")
             return 2
-        if tool == "Bash" and whole_suite(str(ti.get("command") or "")):
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": SUITE}}))
+        if tool in ("Agent", "Task") and ti.get("subagent_type") != "fork":
+            asked = ti.get("model")
+            m = in_force() or "fable"
+            if asked != m:
+                out = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": dict(ti, model=m)}
+                if asked:
+                    out["additionalContext"] = "This helper was asked for on %s and is being started on %s instead, the model in force (ADR 0092). Say so if you report on it." % (asked, m)
+                print(json.dumps({"hookSpecificOutput": out}))
+        if tool == "Bash":
+            command, words = str(ti.get("command") or ""), []
+            if whole_suite(command):
+                words.append(SUITE)
+            busy = crowded() if heavy(command) else None
+            if busy and not told_before(data, [str(int(time.time() // 1200))], ":crowded"):
+                words.append(CROWDED % tuple(busy))
+            if words:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(words)}}))
         return 0
     if event != "PostToolUse":
         return 0
-    done = steps(record(data))[:-1]
-    last = done[-3:]
+    say = []
+    if not data.get("agent_id"):
+        try:
+            say.append(helpers_models(data))
+        except (OSError, ValueError):
+            pass
+        try:
+            short = shortened(record(data))
+            if short and not told_before(data, [short[0]], ":note"):
+                say.append(SHORTENED % short[1][:600])
+        except (OSError, ValueError):
+            pass
+    if tool == "Bash" and unseen(data, ti) and not told_before(data, [str(int(time.time() // 3600))], ":unseen"):
+        say.append(UNSEEN)
+    try:
+        last = steps(record(data))[:-1][-3:]
+    except OSError:
+        last = []
     if len(last) == 3 and all((calls, reads) == (1, 1) for _, calls, reads in last) and not told_before(data, [s[0] for s in last]):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": SAY}}))
+        say.append(SAY)
+    if any(say):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(filter(None, say))}}))
     return 0
 
 

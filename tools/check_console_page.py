@@ -163,7 +163,8 @@ def status(conv=None):
 
 
 def convs():
-    return {"conversations": [x for x in all_convs() if x["id"] not in state["deleted"]]}
+    out = [x for x in all_convs() if x["id"] not in state["deleted"]]
+    return {"conversations": out[::-1] if state.get("reorder") else out}
 
 
 def all_convs():
@@ -264,6 +265,9 @@ def handle(route):
                 state["login"] = dict(state.get("login") or {}, name=body.get("name"))
                 out = {"ok": True, "name": body.get("name")}
         elif p == "/conversations":
+            if state.get("hold_convs"):
+                state.setdefault("held_convs", []).append(route)  # answered later by the check: the list is slow to come
+                return
             out = convs()
         elif p == "/messages":
             out = chat(conv, q)
@@ -276,6 +280,8 @@ def handle(route):
             if q.get("agent", [""])[0]:
                 sid, block = q["agent"][0] + "/" + sid, {"label": "Edited gigs.py"}
             out = dict(STEPS[sid], ok=True, id=sid, label=block["label"]) if block and sid in STEPS else {"ok": False, "error": "no such step"}
+        elif p == "/now":
+            out = state.get("now") or {"error": "not found"}
         elif p == "/helpers":
             out = state.get("helpers") or {"ok": True, "working": 0, "helpers": []}
         elif p == "/turn":
@@ -284,6 +290,11 @@ def handle(route):
         elif p == "/wait":
             state["waits"].append(q.get("since", [""])[0])
             out = {"stamp": stamp(conv) + "|idle"}
+        elif p == "/submit" and state.get("hold_submit"):
+            state["held_submit"] = route  # answered later by the check, to look at the page while it is on its way
+            return
+        elif p == "/submit" and state.get("submit_answer"):
+            out = state["submit_answer"]
         elif p == "/submit" and state.get("midwork"):
             state["midwork"].append(body)
             out = {"ok": True, "state": "sent", "queue": []}
@@ -294,6 +305,9 @@ def handle(route):
                 state["perm"] = None; out = {"ok": True, "state": "answered", "queue": []}
             else:
                 out = {"ok": True, "state": "queued", "held": "question", "id": "q9", "queue": []}
+        elif p == "/submit" and state.get("merge") is not None:
+            state["merge"].append(body["text"])  # typed in, and written to the record later as one prompt
+            out = {"ok": True, "state": "sent", "conv": conv, "queue": []}
         elif p == "/submit":
             MSGS.setdefault(conv, []).append({"role": "user", "text": body["text"], "at": int(time.time())})
             TAIL.setdefault(conv, {"open": True, "stopped": False, "at": 0, "age": 0}).update(age=0)
@@ -327,7 +341,9 @@ def handle(route):
         elif p == "/queue/remove":
             for k, items in state["queues"].items():
                 state["queues"][k] = [i for i in items if i["id"] != body["id"]]
-            out = {"ok": True, "queue": list(state["queues"].get(conv, []))}
+            # rm_late: as the service answers a removal of a message its chat has already taken.
+            out = {"ok": False, "error": state.pop("rm_late"), "queue": list(state["queues"].get(conv, []))} if state.get("rm_late") \
+                else {"ok": True, "queue": list(state["queues"].get(conv, []))}
         elif p == "/delete":
             was_live = body["id"] == state["live"]
             state["deleted"].add(body["id"])
@@ -687,6 +703,25 @@ with sync_playwright() as pw:
     check("a turn that has not changed is left as it was on the page (its text stays selected, its place kept)",
           page.evaluate("document.querySelector('#chat section.entry').__mark") == 1)
     state["live"] = A
+    # A message sent while the one before it is starting is taken into that one's prompt: the record
+    # has one ask holding both, a line apart. The second stayed pending under its answer (ADR 0074).
+    state["merge"] = []
+    page.fill("#msg", "the first of two")
+    page.click("#send")
+    page.wait_for_timeout(300)
+    page.fill("#msg", "the second of two")
+    page.click("#send")
+    page.wait_for_timeout(300)
+    MSGS[A].append({"role": "user", "text": "\n".join(state["merge"]), "at": int(time.time())})
+    state["merge"] = None
+    state["rev"] += 1
+    try:
+        page.wait_for_function("!document.querySelector('.entry.pending')", timeout=6000)
+        left = 0
+    except Exception:  # noqa: BLE001
+        left = page.evaluate("document.querySelectorAll('.entry.pending').length")
+    check("two messages taken into one prompt are not left pending at the foot of the chat",
+          left == 0 and MSGS[A][-1]["text"] == "the first of two\nthe second of two", (left, MSGS[A][-1]["text"]))
     # A message the server could not take stays owed, says so on the phone, and goes again by itself.
     state["fail"]["/submit"] = 1
     n = len(posted("/submit"))
@@ -749,6 +784,66 @@ with sync_playwright() as pw:
     page.wait_for_selector('.conv[data-id="%s"]' % A)
     page.click('.conv[data-id="%s"]' % A)
     page.wait_for_function("document.getElementById('chat').innerText.indexOf('Fixed and live') >= 0 && document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
+    # What the page says of a send or a removal is what the server did (ADR 0074). On the live page
+    # on 2026-12-23 a × on a message the chat had just taken said "Removed", with an Undo that would
+    # send it twice; a double tap on the lower of two queued messages took off both; every send
+    # flashed "not reached the server yet"; a plain send into work said it would be read at the next
+    # step; a queue held by Stop said "sending shortly"; a chat starting was said to have work.
+    state["queues"][A] = [{"id": "q2", "text": "taken a moment ago", "at": int(time.time())}]
+    state["rm_late"] = "sent"
+    quiet = "(function(){var t=document.getElementById('toast');t.classList.remove('show');t.textContent='';})()"
+    page.wait_for_selector("#queue [data-rm]", timeout=8000)
+    page.evaluate(quiet)
+    page.click("#queue [data-rm]")
+    page.wait_for_function("document.getElementById('toast').classList.contains('show') && /Removed|Too late|off the queue/.test(document.getElementById('toast').textContent) && !document.querySelector('#queue [data-rm]')", timeout=6000)
+    late = [page.inner_text("#toast"), page.query_selector("#toast button") is not None]
+    page.wait_for_timeout(700)
+    state["queues"][A] = [{"id": "q3", "text": "the first of two", "at": int(time.time())}, {"id": "q4", "text": "the second of two", "at": int(time.time())}]
+    state["rev"] += 1
+    page.wait_for_function("document.querySelectorAll('#queue [data-rm]').length === 2", timeout=8000)
+    n = len(posted("/queue/remove"))
+    x = page.query_selector_all("#queue [data-rm]")[1].bounding_box()
+    page.mouse.click(x["x"] + x["width"] / 2, x["y"] + x["height"] / 2)
+    page.wait_for_timeout(150)
+    page.mouse.click(x["x"] + x["width"] / 2, x["y"] + x["height"] / 2)
+    page.wait_for_timeout(700)
+    taps = [b.get("id") for b in posted("/queue/remove")[n:]]
+    check("a removal the server refuses, the chat having taken the message, is not called removed and offers no Undo (ADR 0074)",
+          "gone to the chat" in late[0] and not late[1], late)
+    check("a double tap on the lower of two queued messages takes off that one only", taps == ["q4"], taps)
+    state["queues"][A] = []
+    state["work"] = {"phrase": "Roosting…", "elapsed": 5}
+    state["rev"] += 1
+    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('working') >= 0 && document.getElementById('queue').hidden", timeout=8000)
+    state["hold_submit"] = True
+    page.fill("#msg", "for after this turn")
+    page.click("#send")
+    page.wait_for_timeout(700)
+    flight = page.evaluate("[!document.getElementById('owed').hidden, (document.querySelector('.entry.pending .sentnote') || {}).textContent || '']")
+    state["hold_submit"] = False
+    state["queues"][A] = [{"id": "q5", "text": "for after this turn", "at": int(time.time())}]
+    state.pop("held_submit").fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "state": "queued", "conv": A, "queue": state["queues"][A]}))
+    page.wait_for_function("document.querySelector('#queue [data-rm]') && !document.querySelector('.entry.pending')", timeout=8000)
+    check("a message on its way is not said to be owed, nor to be read at the next step when the chat is at work", flight == [False, ""], flight)
+    state["work"] = None
+    state["stopped"] = True
+    state["rev"] += 1
+    page.wait_for_function("document.getElementById('statetext').textContent.indexOf('working') < 0 && !/sends when/.test(document.querySelector('#queue .qhead').textContent)", timeout=8000)
+    page.wait_for_timeout(300)
+    held = page.inner_text("#queue .qhead")
+    state["stopped"] = False
+    state["queues"][A] = []
+    state["submit_answer"] = {"ok": True, "state": "queued", "held": "starting", "conv": A, "queue": [{"id": "q6", "text": "first words", "at": int(time.time())}]}
+    page.fill("#msg", "first words")
+    page.evaluate(quiet)
+    page.click("#send")
+    page.wait_for_function("document.getElementById('toast').classList.contains('show') && /goes in|Queued/.test(document.getElementById('toast').textContent)", timeout=6000)
+    starting = page.inner_text("#toast")
+    state.pop("submit_answer")
+    state["rev"] += 1
+    page.wait_for_function("document.getElementById('queue').hidden", timeout=8000)
+    check("a queue held by Stop says so, and a message held while its chat starts is not said to wait for work",
+          "you stopped" in held and "as soon as the chat is ready" in starting, (held, starting))
     page.click("#menu")
     page.wait_for_selector(".conv")
     rows = page.eval_on_selector_all(".conv", "els => els.map(e => [e.dataset.id, e.className, e.innerText, e.dataset.running || ''])")
@@ -813,6 +908,13 @@ with sync_playwright() as pw:
     state["work"] = {"plain": "Editing the home page", "steps": 3, "note": "Changing the opening hours", "elapsed": 12}
     page.wait_for_function("(document.getElementById('chatactx') || {}).textContent === 'Editing the home page'", timeout=8000)
     said = [page.inner_text("#chatactx"), page.inner_text("#chatactcnt"), page.inner_text("#chatactnote")]
+    # What it is saying now is laid out and shown whole. On 2026-12-28 a note's paragraphs and list ran
+    # together into one block cut to two lines, with nothing to tap (ADR 0090).
+    state["work"] = {"plain": "Editing the home page", "steps": 3, "elapsed": 14, "note": "Two causes, **both** found:\n\n- " + "the first of them, told at length, " * 5 + "\n- the second\n\nThe last words of the note."}
+    page.wait_for_function("document.querySelectorAll('#chatactnote li').length === 2", timeout=8000)
+    whole = page.evaluate("(function(){var n=document.getElementById('chatactnote');return [n.scrollHeight-n.clientHeight, n.getBoundingClientRect().height>100, n.scrollWidth-n.clientWidth, n.innerText.indexOf('**')<0 && /last words of the note\\.\\s*$/.test(n.innerText)];})()")
+    check("what the agent is saying now is laid out and shown whole on the working line", whole[0] <= 1 and whole[1] and whole[2] <= 1 and whole[3], whole)
+    page.screenshot(path="/out/console-note-390.png")
     state["work"] = None
     state["job"] = {"running": 1, "since": int(time.time()) - 90}
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('still running') >= 0", timeout=8000)
@@ -821,6 +923,29 @@ with sync_playwright() as pw:
     page.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=8000)
     check("plain words, a step count and a command left running show when the service reports them",
           [said[0], said[1].lower(), said[2]] == ["Editing the home page", "step 3", "Changing the opening hours"] and job and not page.is_visible("#chatact"), (said, job))
+    # Words read off the agent's screen, then in the record before its next step is on screen: shown
+    # once. On 2026-12-28 each turn's opening words stood twice, in the chat and under the working line.
+    had, was = len(MSGS[A]), dict(TAIL[A])
+    now, opening = int(time.time()), "Looking at the page first, then the service."
+    MSGS[A] += [{"role": "user", "text": "why is it doubled", "at": now - 20}]
+    TAIL[A].update(open=True, at=now - 10, age=10)
+    SAID[A] = [{"at": now - 10, "text": opening, "k": "lookingatthepagefirstthentheservice"}]
+    state["work"] = {"phrase": "Roosting…", "elapsed": 9}
+    state["rev"] += 1
+    count = "document.getElementById('stage').innerText.split('%s').length - 1" % opening
+    page.wait_for_function(count + " === 1", timeout=8000)
+    MSGS[A] += [{"role": "assistant", "blocks": [{"kind": "text", "text": opening}], "at": now - 11}]
+    SAID[A] = []
+    state["work"] = {"phrase": "Roosting…", "elapsed": 12, "note": opening}
+    state["rev"] += 1
+    page.wait_for_function("document.getElementById('stage').innerText.indexOf('why is it doubled') >= 0", timeout=8000)
+    page.wait_for_timeout(4000)
+    times = page.evaluate(count)
+    check("what the agent says as a turn begins is shown once, when the record and its screen both have it", times == 1, times)
+    del MSGS[A][had:], SAID[A]
+    TAIL[A].clear(); TAIL[A].update(was)
+    state["work"] = None
+    state["rev"] += 1
     # A chat with helper agents, and a message sent into its work (ADR 0018). On 2026-12-17 such a
     # chat looked stopped: nothing said it was working, the messages sent to it sat in the page with
     # no word of what became of them, and a card called it cut off.
@@ -1419,8 +1544,17 @@ with sync_playwright() as pw:
     phone.tap("#ssUp")
     phone.wait_for_selector("#ssBody .steps.boxed", timeout=6000)
     check("the line at the top leads back to the helper's step", phone.inner_text("#ssTitle") == "Helper: check the other lists" and phone.is_hidden("#ssUp") and phone.inner_text("#ssPos") == "Step 7 of 8", phone.inner_text("#ssPos"))
+    idle_step = STEPS["s7"]
+    STEPS["s7"] = dict(idle_step, going=True, parts=idle_step["parts"] + [{"t": "out", "label": "Output so far", "tail": True, "cut": 0,
+                       "note": "The command is still running. This is what it has put out up to now.", "text": "\n".join("built part %d" % i for i in range(1, 61))}])
     phone.tap("#ssNext")
-    phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('No result was recorded') >= 0", timeout=6000)
+    phone.wait_for_selector("#ssBody .ss-note", timeout=6000)
+    grows = phone.evaluate("""(function(){var b=document.getElementById('ssBody'), rows=b.querySelector('.ss-pre.out').innerText.split('\\n');
+      return [b.querySelector('.ss-note').innerText, rows.length, rows[rows.length-1], b.querySelector('.ss-more').innerText, document.getElementById('ssKind').innerText.toUpperCase()];})()""")
+    check("a command still running says what the lines under it are, and shows the newest of them when there are many",
+          grows[0].startswith("The command is still running") and grows[1] == 28 and grows[2] == "built part 60" and "32 lines before" in grows[3] and "RUNNING" in grows[4], grows)
+    STEPS["s7"] = idle_step
+    phone.wait_for_function("document.getElementById('ssBody').innerText.indexOf('No result was recorded') >= 0", timeout=9000)
     check("the last step has no step after it", phone.is_disabled("#ssNext") and phone.inner_text("#ssPos") == "Step 8 of 8", phone.inner_text("#ssPos"))
     # The open sheet follows the chat: the step gets its result and another step follows it.
     STEPS["s7"] = dict(STEPS["s7"], state="done", took=40, parts=STEPS["s7"]["parts"] + [{"t": "out", "label": "Output", "text": "live: build-abc1234", "cut": 0}])
@@ -1552,6 +1686,35 @@ with sync_playwright() as pw:
     check("the working line names the step in plain words, whole on a phone, and says how long it has been on it",
           (own or (line[0] == "Ship openmic and confirm that the live page serves the new build stamp" and "On this step for 5m" in line[3]))
           and line[0] in ("", "Ship openmic and confirm that the live page serves the new build stamp") and line[1] and line[2] and not line[4], line)
+    # What is happening on it, as it happens (ADR 0091): the program, its last lines, and the command left
+    # running beside it, in place of words that said only that a long step is long.
+    if not own:
+        state["now"] = {"ok": True, "more": 0, "between": None, "commands": [
+            {"id": "s1", "label": "Ship openmic", "now": True, "secs": 300, "run": "check_page.py", "out": ["ok   the sign-in holds", "ok   the page opens", "==> building the page a phone shows, " + "with a long tail " * 9], "age": 2, "wrote": 0},
+            {"id": "s2", "label": "Copy the pictures", "now": False, "secs": 95, "run": "rsync", "out": [], "age": None, "wrote": 0}]}
+        phone.evaluate("now.off = false") if phone.evaluate("typeof now") == "object" else phone.reload()
+        phone.wait_for_function("document.querySelectorAll('#chatactlive .lv').length === 2", timeout=12000)
+        phone.wait_for_timeout(1200)
+        seen = phone.evaluate("[document.getElementById('chatactx').innerText, document.getElementById('chatactlive').innerText, document.getElementById('chatactslow').innerText, document.documentElement.scrollWidth <= innerWidth]")
+        phone.screenshot(path="/out/console-now-390.png")
+        check("a long step shows the program it is running and the last lines it printed, with the command left running beside it, and no filler",
+              seen[0] == "Running check_page.py" and "the page opens" in seen[1] and "building the page" in seen[1] and "Copy the pictures" in seen[1] and "no output yet" in seen[1] and seen[2] == "" and seen[3], seen)
+        # The working line comes back, tall, while the end of the chat is on screen: the end stays on screen.
+        busy, state["work"] = state["work"], None
+        phone.wait_for_function("!document.getElementById('chatact').classList.contains('show')", timeout=9000)
+        phone.evaluate("(function(){var w=document.getElementById('chatwrap');w.scrollTop=w.scrollHeight;})()")
+        phone.wait_for_timeout(200)
+        phone.evaluate("document.querySelector('.composer').style.paddingTop = '110px'")
+        state["work"] = dict(busy, note="The build is through. Next is the look at the page a phone shows, then the copy to the other sites, and last the word that it is live.")
+        phone.wait_for_function("document.querySelectorAll('#chatact.show #chatactlive .lv').length === 2", timeout=12000)
+        phone.wait_for_timeout(1200)
+        below = phone.evaluate("(function(){var w=document.getElementById('chatwrap');return [Math.round(w.scrollHeight-w.scrollTop-w.clientHeight), document.getElementById('chatact').offsetHeight];})()")
+        check("a view at the end of the chat stays there when the working line appears as the message box grows", below[0] <= 2 and below[1] > 90, below)
+        phone.evaluate("document.querySelector('.composer').style.paddingTop = ''")
+        state["work"] = busy
+        state["now"] = {"ok": True, "commands": [], "more": 0, "between": {"is": "writing", "secs": 80}}
+        phone.wait_for_function("document.getElementById('chatactx').textContent.indexOf('Writing the next step, 1m') === 0", timeout=8000)
+        state["now"] = None
     state["work"] = None
     phone.wait_for_function("!document.getElementById('chatact').classList.contains('show')", timeout=9000)
     phone.tap('#chat .step[data-step="s1"]')
@@ -1824,6 +1987,82 @@ with sync_playwright() as pw:
     dp.evaluate("__say(0, [['today', true, 0.9]])")
     said = dp.input_value("#msg")
     check("on an Android phone, phrases that repeat what was heard are written once", said == "fix the voice on my phone today", said)
+    # Undo brings a deleted chat back as it was left (ADR 0075): its unsent words and files, and on
+    # screen when it was on screen. A tap on the chat just left opens it while the list is still coming.
+    state.update(live=A, deleted=set(), hold_resume=False, hold_convs=False)
+    uctx = browser.new_context(viewport={"width": 390, "height": 844})
+    up = uctx.new_page()
+    uerr = []
+    up.on("pageerror", lambda e: uerr.append(str(e)))
+    up.route("**/*", handle)
+    up.add_init_script("window.WebSocket = function () { this.readyState = 0; }; window.WebSocket.prototype.send = function () {}; window.WebSocket.prototype.close = function () {};")
+    up.goto("http://console.test/studio/console/")
+    up.wait_for_function("document.getElementById('statetext').textContent.indexOf('ready') >= 0", timeout=15000)
+    up.evaluate("([c, f]) => { localStorage.setItem('con.typing.' + c, 'a note for later'); localStorage.setItem('con.att.' + c, f); }",
+                [C, json.dumps([{"name": "20261223-plan.txt", "dir": "/uploads"}])])
+
+    def delete_by_sheet(conv):
+        up.click('.conv[data-id="%s"]' % conv, button="right")
+        up.wait_for_selector("#chatSheet.open", timeout=4000)
+        up.wait_for_timeout(600)
+        up.click("#chatDelete")
+
+    def brand_is(conv):
+        up.wait_for_function("(n) => document.getElementById('brandname').textContent === n", arg=NAMES[conv], timeout=8000)
+
+    def kept():
+        return [up.input_value("#msg"), up.locator("#atts .att").count(), up.evaluate("localStorage.getItem('con.view')")]
+    up.click("#menu")
+    up.wait_for_selector('.conv[data-id="%s"]' % C)
+    delete_by_sheet(C)
+    up.wait_for_function("(c) => !document.querySelector('.conv[data-id=\"' + c + '\"]')", arg=C, timeout=8000)
+    up.click("#toast button")
+    up.wait_for_selector('.conv[data-id="%s"]' % C, timeout=8000)
+    up.click('.conv[data-id="%s"]' % C)
+    brand_is(C)
+    up.wait_for_timeout(300)
+    check("a chat deleted from the list and brought back by Undo opens with its unsent words and files", kept() == ["a note for later", 1, C], kept())
+    up.fill("#msg", "half a thought")
+    up.click("#menu")
+    up.wait_for_selector('.conv.live[data-id="%s"]' % C, timeout=8000)
+    delete_by_sheet(C)
+    brand_is(B)
+    up.click("#toast button")
+    brand_is(C)
+    up.wait_for_timeout(400)
+    check("Undo of the chat on screen puts it back on screen with its unsent words and files", kept() == ["half a thought", 1, C], kept())
+    up.click("#menu")
+    up.wait_for_selector('.conv.live[data-id="%s"]' % C, timeout=8000)
+    up.click('.conv[data-id="%s"]' % A)
+    brand_is(A)
+    state["hold_convs"] = True
+    up.click("#menu")
+    up.wait_for_timeout(300)
+    up.click('.conv[data-id="%s"]' % C)
+    up.wait_for_timeout(1500)
+    back = [up.inner_text("#brandname"), up.evaluate("localStorage.getItem('con.view')"), posted("/resume")[-1]]
+    check("a tap on the chat just left opens it while the list is still on its way", back == [NAMES[C], C, {"id": C}], back)
+    state["hold_convs"] = False
+    for r in state.pop("held_convs", []):
+        r.fulfill(status=200, content_type="application/json", body=json.dumps(convs()))
+    # The rows hold still while the menu is open (ADR 0077): the list comes back in another order and
+    # every row stays where it was drawn.
+    up.wait_for_timeout(400)
+    rows = "() => Array.from(document.querySelectorAll('#convlist .conv')).map(e => e.dataset.id)"
+    state["hold_convs"] = True
+    state["reorder"] = True
+    up.click("#menu")
+    up.wait_for_timeout(300)
+    drawn = up.evaluate(rows)
+    state["hold_convs"] = False
+    for r in state.pop("held_convs", []):
+        r.fulfill(status=200, content_type="application/json", body=json.dumps(convs()))
+    up.wait_for_timeout(500)
+    check("the rows of an open menu stay where they were drawn when the list comes back in another order",
+          drawn == [A, B, C] and up.evaluate(rows) == drawn, (drawn, up.evaluate(rows)))
+    state["reorder"] = False
+    check("and the page raised no errors on the way", not uerr, uerr)
+    uctx.close()
     dctx.close()
     actx.close()
     browser.close()

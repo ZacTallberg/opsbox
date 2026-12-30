@@ -336,6 +336,39 @@ def site_login(request):
     return mark_known(resp) if is_operator(user) else resp
 
 
+LINK_AGE = 15 * 60
+
+
+def signin_link():
+    """The path of a link that signs the operator in once: on the first browser that opens it, within
+    fifteen minutes. Handed out only from a shell on the box (`manage.py signinlink`)."""
+    token = secrets.token_urlsafe(32)
+    caches["throttle"].set("signin-link:" + token, 1, LINK_AGE)
+    return "/studio/in/" + token
+
+
+@require_GET
+def link_in(request, token):
+    """Open a sign-in link: the operator is signed in on this browser and lands in the console."""
+    from django.contrib.auth import get_user_model
+    throttle = caches["throttle"]
+    key = "signin-link:" + token[:80]
+    with _COUNT_LOCK:
+        live = throttle.get(key)
+        if live:
+            throttle.delete(key)
+    user = get_user_model().objects.filter(username=settings.OPERATOR_USERNAME, is_active=True).first() if live else None
+    if user is None:
+        return _secure(HttpResponse("This sign-in link was already used, or is more than fifteen minutes old. Ask for a new one.",
+                                    status=410, content_type="text/plain; charset=utf-8"))
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    log.info("operator signed in by link")
+    resp = _secure(redirect("/studio/console/"))
+    resp.set_cookie(HINT, "1", max_age=60 * 60 * 24 * 30, samesite="Lax", secure=HINT.startswith("__Host-") or not settings.DEBUG,
+                    httponly=False)
+    return mark_known(resp)
+
+
 @require_POST
 def sign_out(request):
     """Sign this browser out of the console. With `everywhere`, every sign-in of the operator's is

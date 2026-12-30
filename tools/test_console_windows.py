@@ -26,7 +26,10 @@ env = {
     "CONSOLE_STATE_DIR": os.path.join(home, "state"), "CLAUDE_BIN": os.path.join(here, "fake_claude.sh"),
     "FAKE_DIALOG": os.path.join(here, "fixtures", "claude-2.1.322-bash-approval.txt"),
     "CC_CLAUDE_FLAGS": "--dangerously-skip-permissions", "CONSOLE_MAX_LIVE": "3", "TERM_TMUX_SESSION": "keep",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "pinned-model",
+    # The tmux unit names every model, as it did before ADR 0078: the launcher takes them all out.
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "pinned-model", "ANTHROPIC_DEFAULT_SONNET_MODEL": "pinned-model",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "pinned-model", "ANTHROPIC_SMALL_FAST_MODEL": "pinned-model",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "pinned-model",
 }
 os.environ.update(env)
 # Nothing of the chat that runs this check reaches its scratch server: its own id least of all.
@@ -35,6 +38,7 @@ for k in ("TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT", 
 spec = importlib.util.spec_from_file_location("console_api", api_path)
 c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
+c.TIDY_GRACE = 0  # chats here finish within seconds of each other (ADR 0075)
 
 S = "u-test"
 bad = 0
@@ -175,7 +179,7 @@ try:
 
     # --- only finished chats are closed to stay under the limit ----------------------------
     c.resume(S, a)
-    c.submit(S, "work 8")
+    c.submit(S, "work 20")  # still working after three new chats have started, on a busy box too
     until(lambda: act(a) == "working")
     more = []
     for i in range(3):
@@ -535,21 +539,30 @@ try:
 
     # --- out of usage on the console's model: the chat carries on with another (ADR 0014) --------
     c.FALLBACK = "other-model"
+    # (The real move types /model into Claude Code's box, which the stand-in does not draw: test_console_chats has it.)
+    keep_in_place, moves = c._in_place, []
+    def in_place(wid, model):
+        moves.append(model)
+        c._tmux("set-option", "-w", "-t", wid, "@model", model)
+        return True
+    c._in_place = in_place
     lim = c.new_conversation(S)["id"]
     ready(lim)
     primary = c._window_model(win(lim)["wid"])
-    check("the name opus means Opus to the agent, so /model opus typed by hand is a way out (the box pins it to the console's model for everything else)",
-          os.environ.get("ANTHROPIC_DEFAULT_OPUS_MODEL") == "pinned-model" and "opus=itself" in (c._pane(win(lim)["wid"]) or ""), (c._pane(win(lim)["wid"]) or "")[:200])
+    pid = lambda: c._tmux("display-message", "-p", "-t", win(lim)["wid"], "#{pane_pid}").stdout.strip()
+    born = pid()
+    check("no name in the agent's environment holds it or its helpers to one model, though the backbone's names them all (ADR 0078)",
+          os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL") == "pinned-model" and "pins=none" in (c._pane(win(lim)["wid"]) or ""), (c._pane(win(lim)["wid"]) or "")[:200])
     open(os.path.join(home, "out-of-usage"), "w").write(c.MODEL + "\n")
     c.submit(S, "limit")
     until(lambda: c.chat(S)["tail"].get("failed"))
     k = {"saw": True}
     did = [x for x in looks(lim, k, 1) if x]
-    check("a chat whose answer failed for lack of usage is started again on the other model",
-          primary == c.MODEL and did == ["fell-back"] and c.model_now() == "other-model"
-          and until(lambda: "model=other-model" in (c._pane(win(lim)["wid"]) or ""), 15), (primary, did, c.model_now(), c._pane(win(lim)["wid"])))
+    check("a chat whose answer failed for lack of usage takes the other model where it stands, its agent not started again",
+          primary == c.MODEL and did == ["fell-back"] and c.model_now() == "other-model" and moves == ["other-model"]
+          and c._window_model(win(lim)["wid"]) == "other-model" and pid() == born, (primary, did, c.model_now(), moves, pid(), born))
     did = [x for x in looks(lim, k, 3) if x]
-    check("it is not started a second time while it is coming up", did in ([], ["continued"]) and c._window_model(win(lim)["wid"]) == "other-model", did)
+    check("it is not moved a second time", did in ([], ["continued"]) and moves == ["other-model"] and pid() == born, (did, moves))
     # (Moved since its answer failed, it is carried on as soon as its agent is at its prompt: two
     # looks, not the 45 seconds a cut-off chat is given. On the real thing that was 40 s of a minute.)
     did += [x for x in looks(lim, k, 8) if x]
@@ -558,12 +571,13 @@ try:
     until(lambda: c.chat(S)["tail"]["open"] is False)
     fresh = c.new_conversation(S)["id"]
     ready(fresh)
-    check("a new chat starts on the other model while the override is in force, with every name pointed at it", "model=other-model opus=other-model" in (c._pane(win(fresh)["wid"]) or ""), c._pane(win(fresh)["wid"]))
+    check("a new chat starts on the other model while the override is in force, with no name holding it there", "model=other-model pins=none" in (c._pane(win(fresh)["wid"]) or ""), c._pane(win(fresh)["wid"]))
     check("while the console's own model still does not answer, nothing changes", c.recover_step(now=time.time() + 3600) is None and c.model_now() == "other-model")
     os.remove(os.path.join(home, "out-of-usage"))
     said = c.recover_step(now=time.time() + 7200)
-    check("when it answers again the override goes, and a chat sitting finished is started again on it",
-          bool(said) and c.model_now() == c.MODEL and until(lambda: "model=" + c.MODEL in (c._pane(win(lim)["wid"]) or ""), 15), (said, c._pane(win(lim)["wid"])))
+    check("when it answers again the override goes, and a chat sitting finished takes it back where it stands",
+          bool(said) and c.model_now() == c.MODEL and until(lambda: c._window_model(win(lim)["wid"]) == c.MODEL and not c._AHEAD["busy"], 15)
+          and pid() == born, (said, moves, pid(), born))
     open(os.path.join(home, "out-of-usage"), "w").write(c.MODEL + "\nother-model\n")
     c._FB.update(asked=0.0, told=False)
     c._show(S, lim)
@@ -601,12 +615,12 @@ try:
     first = [x for x in looks(lim, k, 2, ahead=120) if x]
     then = [x for x in looks(lim, k, 1, ahead=160) if x]
     check("a failure in words the console has never read still moves the chat to the other model, once the model in force has refused twice",
-          first == [] and then == ["fell-back"] and c.model_now() == "other-model"
-          and until(lambda: "model=other-model" in (c._pane(win(lim)["wid"]) or ""), 15), (first, then, c.model_now(), (c._pane(win(lim)["wid"]) or "")[-300:]))
+          first == [] and then == ["fell-back"] and c.model_now() == "other-model" and moves[-1] == "other-model"
+          and c._window_model(win(lim)["wid"]) == "other-model", (first, then, c.model_now(), moves))
     os.remove(os.path.join(home, "out-of-usage"))
     os.remove(os.path.join(home, "out-of-usage-words"))
     os.remove(c.OVERRIDE)
-    c.FALLBACK = ""
+    c.FALLBACK, c._in_place = "", keep_in_place
     c._show(S, convs[0])
 
     # --- deleting a chat (ADR 0013) ----------------------------------------------------------

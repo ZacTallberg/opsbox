@@ -8,6 +8,7 @@ urlpatterns = [
     path("console/version", views.console_version, name="studio-console-version"),
     path("login", views.site_login, name="studio-login"),
     path("logout", views.sign_out, name="studio-logout"),
+    path("in/<str:token>", views.link_in, name="studio-link-in"),
     path("console/upload", views.console_upload, name="studio-console-upload"),
     path("console/upload/<str:name>", views.console_upload_file, name="studio-console-upload-file"),
     path("console/second-step/", views.console_second_step, name="studio-console-second-step"),

@@ -146,6 +146,15 @@ if [ -f "$STATE/work-offbox.result" ]; then
   else report work-copy ok "Work in progress copied to the NAS $w_age minutes ago."; fi
 fi
 
+# --- the droplet's own data, copied nightly (droplet-offbox.sh, ADR 0088) ---
+if [ -f "$STATE/droplet-offbox.result" ]; then
+  read -r d_level d_at d_words < "$STATE/droplet-offbox.result" || true
+  d_age=$(( (now - ${d_at:-0}) / 3600 ))
+  if [ "$d_level" != ok ]; then report droplet-copy bad "The droplet's data did not reach the NAS: $d_words"
+  elif [ "$d_age" -gt "$BACKUP_MAX_H" ]; then report droplet-copy bad "The droplet's data was last copied to the NAS $d_age hours ago. The nightly copy has stopped."
+  else report droplet-copy ok "The droplet's data was copied to the NAS $d_age hours ago: $d_words"; fi
+fi
+
 # --- does that copy read back (backup-verify.sh, nightly after the copy) ---
 if [ -f "$STATE/backup-verify.result" ]; then
   read -r v_level v_at v_words < "$STATE/backup-verify.result" || true
@@ -168,6 +177,21 @@ if [ -n "$DROPLET_URLS" ]; then
   done
   if [ -n "$gone" ]; then report droplet bad "Not answering: $gone. The droplet serves these and the ntfy alerts, so this may reach you by the console only."
   else report droplet ok "The droplet's sites and the alert channel answer."; fi
+fi
+
+# --- the second server, where builds and tests run (ADR 0094) ---
+SECOND="${BOX_HEALTH_SECOND-$(command -v second || true)}"
+if [ -n "$SECOND" ]; then
+  owner=$(stat -c %U "$LIVE" 2>/dev/null || id -un)
+  as() { if [ "$(id -un)" = "$owner" ]; then "$@"; else sudo -n -u "$owner" -H "$@"; fi; }
+  # shellcheck disable=SC2016
+  got=$(as timeout 40 "$SECOND" --here 'echo "far $(df --output=pcent / | tail -1 | tr -dc 0-9) $(df -h --output=avail / | tail -1 | tr -d " ") $(($(awk "/^MemAvailable/ {print \$2}" /proc/meminfo) / 1048576)) $(sudo -n smartctl -H /dev/nvme0n1 | awk -F": *" "/overall-health/ {print \$2}") $(sudo -n smartctl -A /dev/nvme0n1 | awk "/^Percentage Used/ {print \$3}" | tr -dc 0-9) $(hostname) $(systemctl --failed --no-legend --plain | wc -l)"' </dev/null 2>/dev/null | grep '^far ' || true)
+  read -r _ s_pct s_free s_mem s_disk s_used s_name s_failed <<< "$got" || true
+  words="${s_name:-}: disk ${s_pct:-?}% full (${s_free:-?} left), ${s_used:-?}% of the disk's rated life used, ${s_mem:-?} GB of memory free."
+  if [ -z "$got" ] || [ "$s_name" = "$(hostname)" ]; then report second-server warn "The second server does not answer, so builds and tests run on this one."
+  elif [ "$s_disk" != PASSED ]; then report second-server bad "$words Its disk reports ${s_disk:-nothing}: replace it."
+  elif [ "$s_pct" -ge "$DISK_WARN" ] || [ "${s_used:-0}" -ge 80 ] || [ "${s_failed:-0}" != 0 ]; then report second-server warn "$words ${s_failed:-0} failed services."
+  else report second-server ok "$words"; fi
 fi
 
 # --- services that have died ---

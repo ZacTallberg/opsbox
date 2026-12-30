@@ -21,11 +21,14 @@ cleanup() {
   sudo iptables -F "$chain" 2>/dev/null; sudo iptables -X "$chain" 2>/dev/null
   sudo iptables -D OUTPUT -o lo -p tcp -m multiport --sports "$p1:$p2" -j "${chain}S" 2>/dev/null
   sudo iptables -F "${chain}S" 2>/dev/null; sudo iptables -X "${chain}S" 2>/dev/null
+  [ -n "${srv2:-}" ] && kill "$srv2" 2>/dev/null
+  sudo iptables -D OUTPUT -o lo -p tcp -m multiport --dports "$p2" -j "${chain}1" 2>/dev/null
+  sudo iptables -F "${chain}1" 2>/dev/null; sudo iptables -X "${chain}1" 2>/dev/null
 }
 trap cleanup EXIT
 up
 me="$(id -un)"
-reach() { sudo -u "$1" curl -s -m 3 -o /dev/null "http://127.0.0.1:$p1/" 2>/dev/null && echo in || echo out; }
+reach() { sudo -u "$1" curl -s -m 3 -o /dev/null "http://127.0.0.1:${2:-$p1}/" 2>/dev/null && echo in || echo out; }
 sudo iptables -I OUTPUT -o lo -p tcp -m multiport --dports "$p1:$p2" -m owner --uid-owner "$(id -u nobody)" -j REJECT
 sudo env CONSOLE_FW_CHAIN="$chain" bash "$fw" "$p1" "$p2" "$me"; check "the rule installs over the old kind of rule" "$([ $? = 0 ] && echo ok)"
 check "the old rule naming one account is gone" "$(sudo iptables -S OUTPUT | grep -qE -- "--dports $p1:$p2 .*--uid-owner" && echo no || echo ok)"
@@ -44,4 +47,12 @@ check "another account that takes the port is never heard" "$([ "$(reach www-dat
 sudo kill "$squat" 2>/dev/null; sudo pkill -u nobody -f "http.server $p1" 2>/dev/null; down
 python3 -m http.server "$p1" --bind 127.0.0.1 >/dev/null 2>&1 & srv=$!; up
 check "the service's own account is heard as before" "$([ "$(reach www-data)$(reach "$me")" = inin ] && echo ok)" "$(reach www-data) $(reach "$me")"
+# One port, as the relay's (ADR 0076): multiport refuses a range whose two ends are the same port, and
+# that failed the kit install that brought the relay (2026-12-23).
+sudo env CONSOLE_FW_CHAIN="${chain}1" CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= bash "$fw" "$p2" "$p2" "$me"; check "a rule for one port installs" "$([ $? = 0 ] && echo ok)"
+sudo env CONSOLE_FW_CHAIN="${chain}1" CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= bash "$fw" "$p2" "$p2" "$me"
+check "installed twice, one port has one rule" "$([ "$(sudo iptables -S OUTPUT | grep -c -- "--dports $p2 -j ${chain}1\$")" = 1 ] && echo ok)" "$(sudo iptables -S OUTPUT | grep -- "-j ${chain}1")"
+python3 -m http.server "$p2" --bind 127.0.0.1 >/dev/null 2>&1 & srv2=$!
+for _ in $(seq 1 100); do ss -Hltn "sport = :$p2" | grep -q . && break; sleep 0.1; done
+check "on that port the agent gets in and an account left out is refused" "$([ "$(reach "$me" "$p2")$(reach www-data "$p2")" = inout ] && echo ok)" "$(reach "$me" "$p2") $(reach www-data "$p2")"
 exit $bad

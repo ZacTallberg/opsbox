@@ -45,7 +45,9 @@ rec() {
 }
 rule="────────────────────────────────────────────────────────────"
 box() { printf '%s\n❯ \n%s\n  ⏵⏵ bypass permissions on (shift+tab to cycle)%s\n' "$rule" "$rule" "$1"; }
-echo "FAKE claude $mode $id model=$model opus=${ANTHROPIC_DEFAULT_OPUS_MODEL:-itself}"
+# The names it was started with that would hold it, or the helpers it starts, to one model (ADR 0078).
+pins="$(env | sed -n 's/^\(ANTHROPIC_MODEL\|ANTHROPIC_DEFAULT_[A-Z]*_MODEL\|CLAUDE_CODE_[A-Z_]*SUBAGENT_MODEL[A-Z_]*\)=.*/\1/p' | sort | tr '\n' ' ')"
+echo "FAKE claude $mode $id model=$model pins=${pins:-none}"
 box ""
 while IFS= read -r line; do
   [ -n "$line" ] || continue

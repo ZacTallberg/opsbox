@@ -133,7 +133,7 @@ c._pane = lambda t, lines=0: panes.get(t)
 c._writing = lambda t: (0.0, 1e9, "")
 c._still = lambda t: (0.0, "", 0)
 typed, keys, opened = [], [], []
-c.send_text = lambda t, text: (typed.append((t, text)) or {"ok": True}) if t not in ("@7", "@8") else {"ok": False, "error": "starting"}
+c.send_text = lambda t, text, claim=None: (typed.append((t, text)) or {"ok": True}) if t not in ("@7", "@8") else {"ok": False, "error": "starting"}
 
 
 class R:
@@ -190,7 +190,7 @@ check("a message owed to a deleted chat is refused (the page puts it back in the
 gone_q = c.queue_remove(S, "no-such-id", B)
 now_q = c.queue_send_now(S, "no-such-id", B)
 check("an answer about a held message that is already gone gives the named chat's queue, not the on-screen chat's",
-      gone_q == {"ok": False, "queue": []} and now_q.get("error") == "not queued" and now_q.get("queue") == [], (gone_q, now_q))
+      gone_q == {"ok": False, "queue": [], "error": "gone"} and now_q.get("error") == "not queued" and now_q.get("queue") == [], (gone_q, now_q))
 # Stop is for the named chat, and only while it has something to stop.
 keys.clear()
 c._read = lambda t, pane: {"activity": "working" if t == "@2" else "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
@@ -343,7 +343,7 @@ c._windows = lambda s: list(wins)
 # A chat told its helpers are gone is told only while that is still what its record ends on.
 c._read = lambda t, pane: {"activity": "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
 said = []
-c.send_text = lambda t, text: said.append((t, text)) or {"ok": True}
+c.send_text = lambda t, text, claim=None: said.append((t, text)) or {"ok": True}
 with c._READ_LOCK:
     at_a = c._reader(c._transcript(A))["tail"]["at"]
 k_now, k_old = {"lost": at_a}, {"lost": at_a - 500}
@@ -351,7 +351,7 @@ did_now = [c.keeper_step(S, wins[0], k_now) for _ in range(4)]
 did_old = [c.keeper_step(S, wins[0], k_old) for _ in range(4)]
 check("a chat whose helpers a restart took away is told once; one whose record has moved on since is not told at all",
       did_now.count("told-lost") == 1 and [t for t, _ in said] == ["@1"] and c.LOST_TEXT in said[0][1] and "told-lost" not in did_old and not k_old.get("lost"), (did_now, did_old, said))
-c.send_text = lambda t, text: (typed.append((t, text)) or {"ok": True}) if t not in ("@7", "@8") else {"ok": False, "error": "starting"}
+c.send_text = lambda t, text, claim=None: (typed.append((t, text)) or {"ok": True}) if t not in ("@7", "@8") else {"ok": False, "error": "starting"}
 c._read = lambda t, pane: {"activity": "working" if t == "@2" else "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
 # A question's countdown is not part of the question.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-rm-check-countdown.txt"), encoding="utf-8") as f:
@@ -401,6 +401,13 @@ ok = [settled for _, settled in found] == [True, True, True, False] \
     and found[2][0] == "Three things remain:\n- the hook that puts the session back\n- the new-line key\n1. and the banner\n\nA second paragraph of the same note, after a blank line." \
     and found[3][0].startswith("The last words on screen") and not any("background agents" in t or "finished" in t or "starts like a note" in t or "Read 3 files" in t for t, _ in found)
 check("the agent's own words are read off its screen: whole, in order, without Claude Code's notices or a step's output, and the last one is known to be unfinished", ok, found)
+drawn = c._screen_notes("❯ go\n\n● The page is live and one thing is left to mend. ·\u00a0summary\n\n  Read 1 file (ctrl+o to expand)\n\n● Bash(ls)\n")
+check("the mark of a shortened note and the line that folds its steps are not taken for its words", drawn == [("The page is live and one thing is left to mend.", True)], drawn)
+wrapped = c._screen_notes("❯ go\n\n● Two things:\n  - the first runs on past the edge\n    of the screen\n  - the second\n    does too\n\n● Bash(ls)\n")
+answered = "● The whole answer of the turn before this one.\n\n✻ Cooked for 12m 4s · done 1:58 AM\n\n● Agent \"Plants\" finished · 9m\n\n"
+check("a list item the screen wrapped is one item again, and the answer above a turn's closing line is not a note of the next turn (ADR 0090)",
+      wrapped == [("Two things:\n- the first runs on past the edge of the screen\n- the second does too", True)] and c._screen_notes(answered) == []
+      and c._live_note(answered + "● Reading what it found.\n\n✢ Roosting… (2s)\n") == "Reading what it found.", (wrapped, c._screen_notes(answered)))
 c.NOTES_DIR = os.path.join(c.LIVE_DIR, "notes")
 NOTED = str(uuid.uuid4())
 with open(os.path.join(c._PROJ, NOTED + ".jsonl"), "w") as f:
@@ -425,6 +432,7 @@ with c._NOTES_LOCK:
     c._NOTES_MEM.clear()
 again = c.notes_step(w_n, SCREEN, now=t0 + 60)
 panes["@5"] = SCREEN
+c._note_pane = lambda t: panes.get(t) or ""
 wins.append(w_n)
 c._read = lambda t, pane: {"activity": "working" if t in ("@2", "@5") else "idle", "doing": "", "helpers": {"agents": 0, "shells": 0}}
 st_n, st_idle = c.status(S, NOTED), c.status(S, A)
@@ -453,7 +461,7 @@ real_switch, c._switch = c._switch, fake_switch
 real_tok_now, c._tok_now = c._tok_now, lambda: tok["now"]
 c._window_tok = lambda wid: {"@1": "aaaaaaaaaaaa", "@2": "aaaaaaaaaaaa"}.get(wid, "")
 c._window_model = lambda wid: "own-model"
-c._restart_chat = lambda w: restarted.append(w["wid"]) or True
+c._restart_chat = lambda w, really=False: restarted.append(w["wid"]) or True
 c._answers = lambda model: asked.append("answers " + model) or False
 c._LG.update(asked=0.0, recheck=0.0)
 c._FB.update(asked=0.0, told=False, recheck=0.0)
@@ -545,6 +553,21 @@ check("a refused chat is carried on by a service that never saw it work; a chat'
       forgot == "new-login" and talked[0] != "sign-in" and not [x for x in talked[1] if x.startswith("next")]
       and again[0] not in ("sign-in", "new-login", "moved") and again[2] == [], (forgot, talked, again))
 c._reader, c._pane = keep_reader, keep_pane
+# Refused on a model that ran out, and its move to the one in force could not be typed (his words in its
+# box, a question on its screen, helpers at work): it is not told to continue, which would only be
+# refused on the model that ran out. It waits for the move (ADR 0078).
+spent_tail = {"open": True, "stopped": False, "failed": True, "at": int(time.time()) - 120, "why": "You've reached your Opus limit.", "err": "rate_limit"}
+keep = (c._reader, c._pane, c._live_activity, c._fall_back, c._off_model, c._in_force_answers, c._agent_quiet, c._window_born, c._relayed, c.send_text)
+told = []
+c._reader, c._pane, c._live_activity = (lambda path: {"tail": dict(spent_tail), "out": []}), (lambda t, lines=0: IDLE), (lambda wid: {"activity": "idle"})
+c._fall_back, c._off_model, c._in_force_answers = (lambda w, k, now: ""), (lambda wid: True), (lambda now, at=0: True)
+c._agent_quiet, c._window_born, c._relayed = (lambda wid: 999.0), (lambda wid: 0), (lambda wid: False)
+c.send_text = lambda t, text, claim=None: told.append(text) or {"ok": True}
+kw = {"saw": True}
+waited = [c.keeper_step(S, wins[0], kw) for _ in range(5)]
+(c._reader, c._pane, c._live_activity, c._fall_back, c._off_model, c._in_force_answers, c._agent_quiet, c._window_born, c._relayed, c.send_text) = keep
+check("a refused chat whose move to the model in force could not be made yet is not told to continue on the model that ran out",
+      waited == [""] * 5 and not told and kw.get("state") == "will", (waited, told, kw.get("state")))
 # Told once for each change, from the note the switch leaves; and the way back is asked for every half hour.
 with open(c.LOGIN_NOTE, "w") as f:
     json.dump({"name": "second", "place": 2, "of": 3, "at": 111, "why": "chosen"}, f)
@@ -658,18 +681,22 @@ check("with Fable five percent from the end and no other sign-in that has any, t
       early == (None, False) and said and "before Fable ran out" in said[0] and over == "claude-opus-5-5" and asked[:2] == ["next claude-fable-5-2", "answers claude-opus-5-5"]
       and spent == {"second": int(T0 + 86400)}, (early, said, over, asked, spent))
 check("a chat at work is moved where it stands: /model typed into its empty box, its own confirm answered, and its window marked; one at a question or with his words in its box is left alone",
-      typed[:3] == ["/model claude-opus-5-5", "Enter", "Enter"] and marks == {("@1", "@model"): "claude-opus-5-5", ("@1", "@inplace"): "1"}, (typed, marks))
+      typed[:3] == ["/model claude-opus-5-5", "Enter", "Enter"] and set(marks) == {("@1", "@model")}
+      and marks[("@1", "@model")] == "claude-opus-5-5", (typed, marks))
 check("a question that comes up between the look and the typing is not given the Enter", at4 == ["/model claude-opus-5-5"], at4)
-# Its helpers and small model are still on Fable: when it is free it is started again, and they follow.
+# Moved where it stood, a chat is not started again for it: nothing in its environment holds the
+# helpers it starts to the old model (ADR 0078). One whose window has no @pins was started by a
+# launcher from before, which left them held: it is started again, once, when it is free.
+marks[("@1", "@pins")] = "none"
 c._tmux = lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": marks.get((a[3], a[4][2:-1]), "") if a[0] == "display-message" else ""})()
 c._live_activity = lambda wid: {"activity": "idle", "helpers": {"agents": 0, "shells": 0}}
 keep_tail, keep_jobs, keep_wtok = c._open_tail, c._has_jobs, c._window_tok
 c._open_tail, c._has_jobs, c._window_tok = (lambda conv: False), (lambda wid: False), (lambda wid: tok["now"])
 c._TOUCHED.clear(); c._MOVING.clear(); restarted.clear()
-looks = [c.login_step(S, {"wid": w, "conv": "chat-" + w[1], "active": False}) for w in ("@1", "@3", "@1")]
+looks = [c.login_step(S, {"wid": w, "conv": "chat-" + w[1], "active": False}) for w in ("@1", "@3", "@1", "@3")]
 c._open_tail, c._has_jobs, c._window_tok = keep_tail, keep_jobs, keep_wtok
-check("a chat moved where it stood is started again once it is free, so its helpers follow; one never moved is not",
-      looks == [False, False, True] and restarted == ["@1"], (looks, restarted))
+check("a chat moved where it stood is not started again for it; one started with a model held in its environment is, once it is free",
+      looks == [False, False, False, True] and restarted == ["@3"], (looks, restarted))
 c._tmux = tmux_of
 # The week is not over: Fable still answers, and asked it would be taken back and left again within the
 # hour. It is not asked until the week starts again; and the sign-in is passed over by every move to Fable.
@@ -677,13 +704,16 @@ asked.clear(); c._FB.update(recheck=0.0)
 os.utime(c.OVERRIDE, (T0 - 4000, T0 - 4000))
 c._answers = lambda model: asked.append("answers " + model) or True
 answers.update({"next claude-fable-5-2": ""})
+keep_all, alls = c._in_place_all, []
+c._in_place_all = lambda model: alls.append(model)
 kept = (c.recover_step(T0 + 2000), os.path.exists(c.OVERRIDE), list(asked))
 c._FB.update(recheck=0.0); c._METER["held"] = None
 with open(c.USAGE_FILE, "w") as f:
     json.dump({"tok": "", "windows": {}}, f)
 back = c.recover_step(T0 + 90000)
-check("while that week lasts Fable is not asked for and the stand-in stays; when it starts again Fable is taken back",
-      kept == (None, True, ["next claude-fable-5-2"]) and back and "is back" in back[0] and not os.path.exists(c.OVERRIDE), (kept, back))
+c._in_place_all = keep_all
+check("while that week lasts Fable is not asked for and the stand-in stays; when it starts again Fable is taken back, by every chat where it stands",
+      kept == (None, True, ["next claude-fable-5-2"]) and back and "is back" in back[0] and not os.path.exists(c.OVERRIDE) and alls == [c.MODEL], (kept, back, alls))
 # Fable is back, and one chat is still on the stand-in with a command of its own running: it is never
 # free, so it is never started again. It is moved back where it stands, and its window says so.
 marks.clear(); marks[("@1", "@model")] = "claude-opus-5-5"; typed.clear()
@@ -697,7 +727,41 @@ for _ in range(100):
         break
     time.sleep(0.1)
 check("with Fable back, a chat left on the stand-in that is not free (a command of its own still running) is moved to Fable where it stands",
-      typed[:3] == ["/model claude-fable-5-2", "Enter", "Enter"] and marks == {("@1", "@model"): "claude-fable-5-2", ("@1", "@inplace"): "1"}, (typed, marks))
+      typed[:3] == ["/model claude-fable-5-2", "Enter", "Enter"] and set(marks) == {("@1", "@model")}
+      and marks[("@1", "@model")] == "claude-fable-5-2", (typed, marks))
+# And so is a free one on the sign-in in force: a model is never a reason to start a chat again (ADR 0078).
+# The rows the /model writes in its record do not make it the chat written to last: the list of chats
+# and the tidy go by that time, so it is put back.
+marks.clear(); marks[("@1", "@model")] = "claude-opus-5-5"; typed.clear()
+screens["@1"] = WORKING
+keep_wtok, keep_tail, keep_wins = c._window_tok, c._open_tail, c._windows
+c._window_tok, c._open_tail = (lambda wid: tok["now"]), (lambda conv: False)
+c._windows = lambda s: [{"wid": "@1", "conv": "c0ffee-1", "active": True}]
+c._live_activity = lambda wid: {"activity": "idle", "helpers": {"agents": 0, "shells": 0}}
+c._TOUCHED.clear()
+rec1 = os.path.join(c._PROJ, "c0ffee-1.jsonl")
+with open(rec1, "w") as f:
+    f.write(json.dumps({"type": "assistant", "timestamp": "2026-12-19T00:00:00.000Z", "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}}) + "\n")
+os.utime(rec1, (T0, T0))
+def tmux_writes(*a, **kw):
+    r = tmux_of(*a, **kw)
+    if a[0] == "send-keys" and screens["@1"] == SET and os.path.getsize(rec1) < 200:
+        with open(rec1, "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "<local-command-stdout>Set model to Fable 5.2</local-command-stdout>"}}) + "\n")
+    return r
+c._tmux = tmux_writes
+free = [c._free(s, w) for s in c._admin_sessions() for w in c._windows(s) if w["wid"] == "@1"]
+c._AHEAD.update(at=0.0, back=0.0, busy=False)
+c.ahead_step(T0 + 90200)
+for _ in range(100):
+    if not c._AHEAD["busy"]:
+        break
+    time.sleep(0.1)
+c._window_tok, c._open_tail, c._windows, c._tmux = keep_wtok, keep_tail, keep_wins, tmux_of
+written = (os.path.getsize(rec1) > 200, os.path.getmtime(rec1) == T0)
+check("and so is a free one, where it stands: a model is never a reason to start a chat again; and its record keeps the time it was last written",
+      free == [True] and typed[:3] == ["/model claude-fable-5-2", "Enter", "Enter"] and marks.get(("@1", "@model")) == "claude-fable-5-2"
+      and written == (True, True), (free, typed, marks, written))
 # A long chat redraws slowly: its box shows the typing only some reads later. It is still moved; and
 # one whose box never shows it whole is given back an empty box, not left with "/model" unsent in it.
 slow, sent = {"reads": 0, "box": ""}, []
@@ -766,44 +830,28 @@ row = {"used": 0.97, "resets": int(T0 + 5 * 86400), "at": int(T0 + 100)}
 older, newer = mark_then_read(T0 + 600, sheet=row), mark_then_read(T0 + 600, sheet=dict(row, at=int(T0 + 900)))
 check("a sheet row read before that reading does not hold the sign-in back, and one read after it does",
       older[0] is False and newer[0] is True, (older, newer))
-# --- the week and Fable spent together (ADR 0064) ----------------------------------------------
-# On Opus while the week has more left than Fable; on Fable once the two shares left meet, and back to
-# Opus when Fable's share left is BALANCE_BAND below the week's. recover_step leaves that stand-in alone.
-c.MODEL, c.FALLBACK, c.BALANCE_BAND = "claude-opus-5-5", "claude-fable-5-2", 0.05
+# Fable is only what runs when Opus is refused or at its wall (ADR 0081): the keeper has no step that puts
+# it in force because Fable has more left, and takes Opus back once it answers.
+c.MODEL, c.FALLBACK = "claude-opus-5-6", "claude-fable-5-2"
 c.SPENT_FILE = os.path.join(c.LIVE_DIR, "model-spent-week.json")
 c._SIGNINS["held"] = {"signins": []}
-for p in (c.OVERRIDE, c.BALANCE_MARK, c.SPENT_FILE):
+for p in (c.OVERRIDE, c.SPENT_FILE):
     if os.path.exists(p):
         os.remove(p)
 moves = []
 c._in_place_all = lambda m: moves.append(m)
 c._answers = lambda m: True
-def meters(week_left, fable_left):
-    c._METER["held"] = {"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")), "windows": {
-        "week": {"used": 1 - week_left, "resets": int(T0 + 86400), "at": int(T0)},
-        "fable": {"used": 1 - fable_left, "resets": int(T0 + 86400), "at": int(T0)}}}
-def look(t):
-    c._BAL["at"] = 0.0
-    return c.balance_step(T0 + t), c.model_now()
-meters(0.51, 0.38); a = look(10)
-meters(0.38, 0.38); b = look(20)
-c._FB.update(recheck=0.0); kept = c.recover_step(T0 + 99999)
-check("on Opus while the week has more left than Fable; on Fable once the two meet, and the keeper's way back leaves that alone",
-      a == (None, "claude-opus-5-5") and b == ("stand-in", "claude-fable-5-2") and os.path.exists(c.BALANCE_MARK)
-      and kept is None and c.model_now() == "claude-fable-5-2" and moves == ["claude-fable-5-2"], (a, b, kept, moves))
-meters(0.38, 0.35); d = look(30)
-meters(0.38, 0.32); e = look(40)
-check("on Fable until its share left is the band below the week's, then back to Opus with the mark gone",
-      d == (None, "claude-fable-5-2") and e == ("own", "claude-opus-5-5") and not os.path.exists(c.BALANCE_MARK)
-      and moves == ["claude-fable-5-2", "claude-opus-5-5"], (d, e, moves))
-# Fable spends the week too: near the week's end nothing moves to it (another sign-in is ahead_step's),
-# and a balance holding Fable lets recover_step act. At the week's start again it is kept, not bounced.
-meters(0.04, 0.38); f = look(50)
-meters(0.38, 0.38); look(60)
-meters(0.04, 0.30); near = c._balance_holds(T0 + 70)
-meters(0.38, 0.38); reset = c._balance_holds(T0 + 2 * 86400)
-check("near the week's end Fable is not put in force and a balance holding it lets go; at the week's start again it holds",
-      f == (None, "claude-opus-5-5") and near is False and reset is True, (f, near, reset))
+c._METER["held"] = {"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")), "windows": {
+    "week": {"used": 0.7, "resets": int(T0 + 86400), "at": int(T0)},
+    "fable": {"used": 0.1, "resets": int(T0 + 86400), "at": int(T0)}}}
+stays = (c.ahead_step(T0 + 10), c.model_now())
+with open(c.OVERRIDE, "w") as f:
+    f.write("claude-fable-5-2\n")
+os.utime(c.OVERRIDE, (T0, T0))
+c._FB.update(recheck=0.0)
+c.recover_step(T0 + 99999)
+check("Fable with more left moves nothing off Opus, and a stand-in goes back to Opus once Opus answers",
+      stays == (None, "claude-opus-5-6") and c.model_now() == "claude-opus-5-6" and moves == ["claude-opus-5-6"], (stays, moves))
 # A long reading (a helper's record of a hundred megabytes, read from its start after a restart) is
 # done with the records lock let go, so the page and every other record go on (2026-12-23: the lock
 # was held five minutes and the watchdog killed the service). It reads the same as a short one.
@@ -825,7 +873,7 @@ c.SIGNIN_NOTE = os.path.join(c.LIVE_DIR, "signin")
 seen_marks = []
 for mark in ("aaaaaaaaaaaa", "bbbbbbbbbbbb"):
     with open(c.SIGNIN_NOTE, "w") as f:
-        f.write(json.dumps({"kind": "plan", "mark": mark, "at": time.time()}) + " " * len(seen_marks))
+        f.write(json.dumps({"kind": "plan", "mark": mark, "at": 1}) + " " * len(seen_marks))
     seen_marks.append(real_tok_now())
 check("the service sees a new sign-in put in force without a restart, and holds no token for it",
       seen_marks == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"] and os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") == keep_tok, seen_marks)
@@ -854,26 +902,32 @@ c._usage_held()
 check("a switch returns once the new sign-in is in force, and its reading is not held off by the old one's",
       name == "nov15" and on_new and c._METER["tried"] == 0.0 and c._METER["ok"] is True, (name, on_new, c._METER["tried"]))
 c.LOGIN_SWITCH, c.SIGNIN_NOTE = keep_sw, keep_note
-# A chat still at work on an earlier sign-in follows that sign-in's own two meters (ADR 0068), not the
-# reading of the one in force: dec17-evening with 33% of its week and 43% of Fable left runs Fable.
-keep = (c._tok_now, c._signin_of, c._signins_held, c._own_meter, c.MODEL, c.FALLBACK)
-c.MODEL, c.FALLBACK = "claude-opus-5-5", "claude-fable-5-2"
-c._tok_now, c._own_meter = (lambda: "newnewnewnew"), (lambda: "week")
-c._signin_of = lambda tok: {"oldoldoldold": "evening"}.get(tok, "")
-T1 = time.time()
-def held_of(week_left, fable_left):
-    return lambda: {"signins": [{"name": "evening", "windows": {
-        "week": {"used": 1 - week_left, "resets": int(T1) + 86400, "at": int(T1)},
-        "fable": {"used": 1 - fable_left, "resets": int(T1) + 86400, "at": int(T1) - 10 * 3600}}}]}
-c._signins_held = held_of(0.33, 0.43)
-a = c._chat_model_for("oldoldoldold", c.MODEL, c.MODEL, T1)
-b = c._chat_model_for("newnewnewnew", c.MODEL, c.MODEL, T1)
-c._signins_held = held_of(0.33, 0.30)
-d = c._chat_model_for("oldoldoldold", c.MODEL, c.FALLBACK, T1)
-c._signins_held = held_of(0.33, 0.27)
-e = c._chat_model_for("oldoldoldold", c.MODEL, c.FALLBACK, T1)
-f = c._chat_model_for("unknownunkno", c.MODEL, c.FALLBACK, T1)
-check("a chat on an earlier sign-in runs by that sign-in's own balance; on the one in force, the model in force",
-      (a, b, d, e, f) == (c.FALLBACK, c.MODEL, c.FALLBACK, c.MODEL, None), (a, b, d, e, f))
-c._tok_now, c._signin_of, c._signins_held, c._own_meter, c.MODEL, c.FALLBACK = keep
+# A swap reaches a chat at work (ADR 0070): between steps at once, with its unsent words held for it;
+# with a helper out it is given SWAP_WAIT, then moved anyway. One on the sign-in in force is left.
+keep = (c._tok_now, c._window_tok, c._free, c._pane, c._read, c._box, c._in_box, c._has_jobs, c._reader,
+        c._transcript, c._restart_chat, c.queue_add)
+state = {"tok": "oldoldoldold", "helpers": {}, "restarts": 0, "held": []}
+c._tok_now, c._window_tok = (lambda: "newnewnewnew"), (lambda wid: state["tok"])
+c._free, c._pane, c._box, c._has_jobs = (lambda s, w: False), (lambda wid: "x"), (lambda p: ([], ["❯"], [])), (lambda wid: False)
+c._read = lambda wid, pane: {"activity": "working", "helpers": state["helpers"]}
+c._in_box = lambda pane: "clean the box"
+c._transcript = lambda conv: "r"
+c._reader = lambda path: {"tail": {"open": True, "stopped": False, "at": 5}}
+def fake_restart(w, really=False):
+    state["restarts"] += 1
+    return True
+c._restart_chat = fake_restart
+c.queue_add = lambda s, text, conv=None: state["held"].append((text, conv))
+W, k1, k2, k3 = {"wid": "@swap", "conv": "conv-swap"}, {}, {}, {}
+moved = c.swap_step("u-t", W, k1, 1000.0)
+state["helpers"] = {"agents": 2}
+waits = c.swap_step("u-t", W, k2, 1000.0)
+late = c.swap_step("u-t", W, k2, 1000.0 + c.SWAP_WAIT + 1)
+state["tok"] = "newnewnewnew"
+same = c.swap_step("u-t", W, k3, 1000.0)
+check("a swap reaches a chat at work: at once between steps, after a wait with helpers out, and it carries on",
+      (moved, waits, late, same) == (True, False, True, False) and state["restarts"] == 2 and k1.get("revive")
+      and state["held"][0] == ("clean the box", "conv-swap"), (moved, waits, late, same, state["restarts"], k1))
+(c._tok_now, c._window_tok, c._free, c._pane, c._read, c._box, c._in_box, c._has_jobs, c._reader,
+ c._transcript, c._restart_chat, c.queue_add) = keep
 sys.exit(1 if bad else 0)

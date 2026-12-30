@@ -15,13 +15,14 @@
 set -euo pipefail
 FIRST="$1"; LAST="$2"; AGENT="$3"
 CHAIN="${CONSOLE_FW_CHAIN:-OPSCONSOLE}"
-JUMP=(OUTPUT -o lo -p tcp -m multiport --dports "$FIRST:$LAST" -j "$CHAIN")
+PORTS="$FIRST:$LAST"; [ "$FIRST" != "$LAST" ] || PORTS="$FIRST"  # (iptables refuses a range of one port)
+JUMP=(OUTPUT -o lo -p tcp -m multiport --dports "$PORTS" -j "$CHAIN")
 {
   echo "*filter"
   echo ":$CHAIN - [0:0]"
   # A packet with no socket behind it is the kernel finishing a connection, never a new one.
   echo "-A $CHAIN -m owner ! --socket-exists -j RETURN"
-  for who in root www-data "$AGENT"; do
+  for who in root ${CONSOLE_FW_WWW-www-data} "$AGENT"; do
     if id "$who" >/dev/null 2>&1; then echo "-A $CHAIN -m owner --uid-owner $(id -u "$who") -j RETURN"; fi
   done
   echo "-A $CHAIN -j REJECT"
@@ -34,7 +35,7 @@ iptables -C "${JUMP[@]}" 2>/dev/null || iptables -I "${JUMP[@]}"
 # restarting, and nginx would then hand that account the operator's requests. An answer from any
 # other account's socket is refused, so such a listener is never heard.
 if [ -n "${CONSOLE_FW_SERVE:-}" ]; then
-  SJUMP=(OUTPUT -o lo -p tcp -m multiport --sports "$FIRST:$LAST" -j "${CHAIN}S")
+  SJUMP=(OUTPUT -o lo -p tcp -m multiport --sports "$PORTS" -j "${CHAIN}S")
   {
     echo "*filter"
     echo ":${CHAIN}S - [0:0]"

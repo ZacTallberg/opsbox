@@ -19,6 +19,7 @@ Endpoints (all JSON):
   GET  /snapshot?key=<sid>  last lines of a conversation (live pane if active, else file)
   GET  /messages            the chat on screen as clean messages (?have=<stamp> answers `same`)
   GET  /wait?since=<stamp>  answers when the chat on screen changes, or after 15 seconds
+  GET  /now?conv=           what the chat is doing this second: its running commands and what they print
   GET  /step?conv=&id=      the whole of one step of a chat: its command and output, its change
                             (&agent=<id> for a step of a helper it started)
   GET  /turn?conv=&id=      what the turn that step is in changed, file by file
@@ -48,6 +49,8 @@ import datetime
 import http.server
 import hashlib
 import json
+import socket
+import stat
 import os
 import re
 import shlex
@@ -66,9 +69,10 @@ STATE_DIR = os.environ.get("CONSOLE_STATE_DIR") or os.path.join(HOME, "claude-co
 LIVE_DIR = os.path.join(STATE_DIR, "live")
 OWNERS_DIR = os.path.join(STATE_DIR, "owners")
 # Chats kept running at once for one admin. Past this, the chats that have sat finished the longest
-# are closed (never one that is working, asking, holding queued messages, or on screen); a closed
-# chat is saved and comes back when opened.
+# are closed (never one that is working, asking, holding queued messages, on screen, or finished
+# under a minute ago); a closed chat is saved and comes back when opened.
 MAX_LIVE = int(os.environ.get("CONSOLE_MAX_LIVE", "8"))
+TIDY_GRACE = 60  # seconds a chat that has just finished is kept open past the limit (ADR 0075)
 USER_RE = re.compile(r"^[a-z0-9]{1,16}$")
 PRIMARY = os.environ.get("TERM_TMUX_SESSION", "")  # the backbone's own session; "" outside the units
 PORT = int(os.environ.get("API_PORT", "7792"))
@@ -568,6 +572,274 @@ def _progress(text):
     return phrase, elapsed, step
 
 
+# --- what is happening on the step in hand, as it happens (ADR 0091) ------------------------------
+# The record says nothing of a step until it ends. The box does: a command is a process under the
+# chat's agent, its programs are named in /proc, and what it prints is a file one of them holds open
+# (Claude Code's own, or the one the command sends it to). Between steps the agent's own status line
+# tells thinking from writing from waiting for an answer.
+_KIDS = [0.0, {}]
+_WROTE = {}   # window -> the record's last growth, the tokens counted then, and whether anything moved since
+_TICKS = os.sysconf("SC_CLK_TCK")
+_TOKENS = re.compile(r"[↓↑]\s*([\d.]+)(k?)\s+tokens")
+_ANY_SPIN = re.compile(r"^[·✢✳✶✻✽*]\s+\S.*…\s*\((.*)\)\s*$")
+_LIVE_BYTES = 6000
+# Programs that hold or trim another's output: named only when nothing else is running.
+_HOLDERS = {"bash", "sh", "dash", "zsh", "timeout", "sudo", "nice", "ionice", "env", "xargs", "time", "tee", "cat", "tail", "head",
+            "cut", "grep", "sed", "awk", "sort", "tr", "wc", "sleep", "conhost", "setsid", "nohup", "flock", "stdbuf"}
+_KEEPS_BACK = {"tail", "head", "cut", "grep", "sed", "awk", "gawk", "mawk", "sort", "uniq", "tr", "wc", "jq"}
+_SECRETISH = re.compile(r"(?i)\b([\w-]*(?:token|secret|passw(?:or)?d|api[_-]?key|authorization)[\w-]*[\"']?\s*[=:]\s*)(?:bearer\s+)?[^\s\"',;]{6,}")
+_LONG_KEY = re.compile(r"(?<![\w/.-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]{32,}(?![\w/.-])")
+
+
+def _cmd_key(command):
+    return re.sub(r"[^a-z0-9]+", "", str(command or "").lower())[:1500]
+
+
+def _kids():
+    """The processes of the box by their parent: {ppid: [(pid, seconds it has run)]}, a second old at most."""
+    at, kids = _KIDS
+    if time.time() - at < 1:
+        return kids
+    kids, up = {}, 0.0
+    try:
+        with open("/proc/uptime") as f:
+            up = float(f.read().split()[0])
+        names = [p for p in os.listdir("/proc") if p.isdigit()]
+    except (OSError, ValueError):
+        names = []
+    for p in names:
+        try:
+            with open("/proc/%s/stat" % p) as f:
+                row = f.read().rsplit(")", 1)[1].split()
+            kids.setdefault(row[1], []).append((p, max(0, up - int(row[19]) / _TICKS)))
+        except (OSError, ValueError, IndexError):
+            continue
+    _KIDS[:] = [time.time(), kids]
+    return kids
+
+
+def _args(pid):
+    try:
+        with open("/proc/%s/cmdline" % pid, encoding="utf-8", errors="replace") as f:
+            return [a for a in f.read().split("\0") if a]
+    except OSError:
+        return []
+
+
+def _under(pid):
+    """A process and everything under it, parents first: [(pid, seconds it has run)]."""
+    kids, out, queue = _kids(), [], [pid]
+    while queue and len(out) < 200:
+        for c in kids.get(queue.pop(0), []):
+            out.append(c)
+            queue.append(c[0])
+    return out
+
+
+def _commands(wid):
+    """The commands running under a chat's agent, its helpers' among them: [{pid, key, secs}]."""
+    pane_pid = _tmux("display-message", "-p", "-t", wid, "#{pane_pid}").stdout.strip()
+    kids, out, queue = _kids(), [], [(pane_pid, 0)]
+    while queue:
+        pid, deep = queue.pop(0)
+        for c, secs in kids.get(pid, []):
+            args = _args(c)
+            text = args[-1] if len(args) > 2 and args[-2] == "-c" else ""
+            if "/shell-snapshots/" in text:
+                out.append({"pid": c, "key": _cmd_key(text.split("eval ", 1)[-1]), "secs": int(secs)})
+            elif deep < 4:
+                queue.append((c, deep + 1))
+    return out
+
+
+def _program(pids):
+    """The program at work in a command, named without its arguments, which may hold anything:
+    "check_page.py", "docker build". The newest that is not only holding another's output."""
+    held = ""
+    for pid in reversed(pids):
+        args = _args(pid)
+        if not args or args[0].startswith("("):
+            continue
+        name, script = os.path.basename(args[0]).lstrip("-"), ""
+        if re.match(r"(python|node|bash|sh|perl|ruby|deno|bun)[\d.]*$", name):
+            for a in args[1:]:
+                if a in ("-c", "-e", "-"):
+                    break
+                if not a.startswith("-"):
+                    script = os.path.basename(a)
+                    break
+            if name in _HOLDERS and not script:
+                continue
+        elif len(args) > 1 and re.fullmatch(r"[a-z][a-z:-]{1,20}", args[1]) and name not in _HOLDERS:
+            script = name + " " + args[1]
+        said = _one_line(script or name, 40)
+        if not re.fullmatch(r"[\w.@+: -]+…?", said):
+            continue
+        if script or name not in _HOLDERS:
+            return said
+        held = held or ("" if name in ("bash", "sh", "dash", "zsh") else said)
+    return held
+
+
+def _printed(pids, secs, lines=3, skip=""):
+    """What a command has printed last: (lines, seconds since, bytes when it is not text, the file they
+    are in, whether lines before them were left off). The copy a `tee` keeps counts too. `skip` is a
+    file not to look in."""
+    best = None
+    for pid in pids:
+        for fd in ("1", "2") + (("3", "4", "5") if os.path.basename((_args(pid) or [""])[0]) == "tee" else ()):
+            p = "/proc/%s/fd/%s" % (pid, fd)
+            try:
+                st, src = os.stat(p), os.readlink(p)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_size and st.st_mtime >= time.time() - secs - 2 and (not best or st.st_mtime > best[0]) and src != skip:
+                best = (st.st_mtime, st.st_size, p, src)
+    if not best:
+        return [], None, 0, "", False
+    room = max(_LIVE_BYTES, lines * 200)
+    src = best[3]
+    try:
+        with open(best[2], "rb") as f:
+            f.seek(max(0, best[1] - room))
+            data = f.read(room)
+    except OSError:
+        return [], None, 0, "", False
+    age = max(0, int(time.time() - best[0]))
+    if b"\0" in data:
+        return [], age, best[1], src, False
+    rows = re.split(r"[\r\n]+", _ANSI.sub("", data.decode("utf-8", "replace")))
+    rows = [re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", r).rstrip() for r in (rows[1:] if best[1] > room and len(rows) > 1 else rows)]
+    rows = [_LONG_KEY.sub("…", _SECRETISH.sub(r"\1…", r))[:300] for r in rows if re.search(r"\w", r)]
+    return rows[-lines:], age, 0, src, best[1] > room or len(rows) > lines
+
+
+def _behind_pipe(pids):
+    """True when a command's output goes through a program that passes it on at the end (`| tail`)."""
+    for pid in pids:
+        if os.path.basename((_args(pid) or [""])[0]) in _KEEPS_BACK:
+            try:
+                if stat.S_ISFIFO(os.stat("/proc/%s/fd/0" % pid).st_mode):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def _live_command(c, lines=3):
+    pids = [c["pid"]] + [p for p, _ in _under(c["pid"])]
+    out, age, wrote = _printed(pids, c["secs"], lines)[:3]
+    return {"secs": c["secs"], "run": _program(pids[1:]), "out": out, "age": age, "wrote": wrote,
+            "held": not out and not wrote and _behind_pipe(pids)}
+
+
+def _between(wid, conv, pane):
+    """Between steps: {is: "thinking" | "writing" | "waiting" | "", secs}, from the agent's status line.
+    Its token count stands still while a step is written out, so "writing" is what follows thinking or
+    a moving count; "waiting" is said only when the step before was seen to end and nothing has moved
+    since."""
+    said = next((m.group(1) for m in (_ANY_SPIN.match(l.strip()) for l in reversed((pane or "").splitlines())) if m), "")
+    m = _TOKENS.search(said)
+    tokens = int(float(m.group(1)) * (1000 if m.group(2) else 1)) if m else 0
+    try:
+        grew = os.path.getmtime(_transcript(conv))
+    except OSError:
+        return None
+    was = _WROTE.get(wid)
+    if not was or was["grew"] != grew:
+        if len(_WROTE) > 64:
+            _WROTE.clear()
+        _WROTE[wid] = was = {"grew": grew, "tokens": tokens, "moved": False, "saw": bool(was)}
+    was["moved"] = was["moved"] or tokens > was["tokens"] or "thinking" in said or "thought for" in said
+    return {"is": "thinking" if "thinking" in said else "writing" if was["moved"] else "waiting" if was["saw"] else "",
+            "secs": max(0, int(time.time() - grew))}
+
+
+def doing_now(s, conv=""):
+    """What a chat is doing this second, for the page to ask about every second or so: {commands: [{id,
+    label, now, secs, run, out, age, wrote}], between}. `now` is the step it waits on; the others were
+    left running. A helper's commands are not among them: they are in the helper's own steps."""
+    conv, cur = _named(s, conv)
+    if not cur:
+        return {"ok": True, "commands": [], "between": None}
+    path, got = _transcript(conv), []
+    with _READ_LOCK:
+        r = _reader(path) if path else None
+        steps = [(k, w["cmd"], w["res"] is None, w["card"].get("label") or "") for k, w in r["steps"].items() if w.get("cmd")] if r else []
+    for c in _commands(cur["wid"]):
+        mine = next((w for w in reversed(steps) if c["key"].startswith(w[1])), None)
+        if mine:
+            got.append(dict(_live_command(c), id=mine[0], label=mine[3], now=mine[2]))
+    got.sort(key=lambda j: (not j["now"], j["secs"]))
+    between = None
+    if not _live_step(conv):
+        pane = _pane(cur["wid"]) or ""
+        if _read(cur["wid"], pane)["activity"] == "working":
+            between = _between(cur["wid"], conv, pane)
+    return {"ok": True, "commands": got[:6], "more": max(0, len(got) - 6), "between": between}
+
+
+def _kept_file(shown):
+    """The file Claude Code said it keeps the output of a command left running in, "" when it named none."""
+    m = re.search(r"written to: (/tmp/claude-\d+/[\w./-]+/tasks/\w+\.output)", shown or "")
+    return m.group(1) if m and ".." not in m.group(1) else ""
+
+
+def _left_output(shown):
+    """What a command left running printed, from the file Claude Code kept it in: "" when it printed
+    nothing, None when that file is gone (what the agent was told then is a note to it about the
+    file, not the command's output). A result that names no file is shown as it is."""
+    path = _kept_file(shown)
+    if not path or os.path.islink(path):
+        return shown or ""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - _STEP_CUT))
+            return _ANSI.sub("", f.read().decode("utf-8", "replace"))
+    except OSError:
+        return None
+
+
+def _shell_file(pid):
+    try:
+        return os.readlink("/proc/%s/fd/1" % pid)
+    except OSError:
+        return ""
+
+
+def _step_command(cmds, key, at, end, kept=""):
+    """Which of a chat's running commands a step started, None when that one is over. The words of a
+    command do not say: on 2026-12-28 a step that had ended minutes before was shown as running, with
+    the lines of the same command started again by a later step. A command left running is the one
+    whose shell writes to the file the step was told of; failing that, and for a step still waited
+    on, it is one that began after the step was asked for (`at`) and before it was answered (`end`).
+    Of two that fit, the one whose words go on least past the step's."""
+    now = time.time()
+    same = sorted((c for c in cmds if key and c["key"].startswith(key)), key=lambda c: len(c["key"]))
+    if kept:
+        named = next((c for c in same if _shell_file(c["pid"]) == kept), None)
+        if named:
+            return named
+    return next((c for c in same if (not at or now - c["secs"] >= at - 5) and (not end or now - c["secs"] <= end + 5)), None)
+
+
+def _command_of(conv, inp, at=0, end=0, shown=""):
+    """The running command a step started, for the step opened on the page; None when it is over.
+    `own` is the last of what it has put out itself (the file Claude Code keeps, which becomes the
+    step's output); `side` the last lines of another file a program of it writes to, named in `file`."""
+    w = next((w for o in _admin_sessions() for w in _windows(o) if w["conv"] == conv), None)
+    c = _step_command(_commands(w["wid"]), _cmd_key(inp.get("command")), at, end, _kept_file(shown)) if w else None
+    if not c:
+        return None
+    pids = [c["pid"]] + [p for p, _ in _under(c["pid"])]
+    own, age, wrote, src, more = _printed(pids[:1], c["secs"], 80)
+    side, side_age, side_wrote, file, side_more = _printed(pids, c["secs"], 80, skip=src or "-")
+    ages = [a for a in (age, side_age) if a is not None]
+    return {"run": _program(pids[1:]), "own": own, "more": more, "file": file, "side": side, "side_more": side_more,
+            "wrote": wrote or side_wrote, "age": min(ages) if ages else None,
+            "held": not (own or side or wrote or side_wrote) and _behind_pipe(pids)}
+
+
 # --- what the agent says between its steps -------------------------------------------------
 # Claude Code writes an answer into the record when a turn ends, and its steps as they are taken. The
 # words it says in between ("Three reviewers are reading the code; meanwhile I am measuring...") are
@@ -583,7 +855,10 @@ _NOTE_HEAD = re.compile(r"^● (?![A-Z][A-Za-z]*\()(\S.*)$")
 _STEP_HEAD = re.compile(r"^(?:● |  )[A-Z][A-Za-z]*\(")  # a tool call: with its bullet, or (while it runs) without
 # Lines Claude Code draws with the same bullet that are its own notices, not the agent's words.
 _NOT_WORDS = re.compile(r"\(ctrl\+o|\(↓ to manage|^● (?:Agent|Background command|Task|Monitor|Workflow) \"|^● \d+ background ")
+# The line that closes a turn: the words above it are its answer, which the record holds whole.
+_TURN_END = re.compile(r"^✻ (?:\w+ for \d|Waiting for \d+ background )")
 _LIST_ITEM = re.compile(r"^(?:[-•*] |\d+[.)] |\s{2,}\S|\||```)")
+_BULLET = re.compile(r"^\s*(?:[-•*]|\d+[.)]) +")
 _NOTES_LOCK = threading.Lock()
 _NOTES_MEM = {}   # conversation -> [{at, text, k}] as kept on disk
 _NOTE_LIVE = {}   # window -> (key of the block now being written, when it was first seen)
@@ -596,8 +871,8 @@ def _note_key(text):
 def _unwrap(block):
     """The lines of one block as the screen drew them (wrapped at its width) put back into
     paragraphs. A blank line parts paragraphs; a list item, a table row or an indented line keeps
-    its own line."""
-    out, para = [], []
+    its own line, and the lines a list item was wrapped onto go back into it."""
+    out, para, item = [], [], None
     for line in block + [""]:
         if not line.strip():
             if para:
@@ -605,7 +880,14 @@ def _unwrap(block):
                 para = []
             if out and out[-1] != "":
                 out.append("")
+            item = None
             continue
+        indent = len(line) - len(line.lstrip())
+        bullet = _BULLET.match(line)
+        if item is not None and not para and not bullet and indent == item:
+            out[-1] += " " + line.strip()
+            continue
+        item = len(bullet.group(0)) if bullet else None
         if _LIST_ITEM.match(line):
             if para:
                 out.append(" ".join(para))
@@ -624,7 +906,7 @@ def _screen_notes(text):
     out, i = [], 0
 
     def more(l):
-        return l.startswith("  ") and not _STEP_HEAD.match(l) and not l.lstrip().startswith("⎿")
+        return l.startswith("  ") and not _STEP_HEAD.match(l) and not l.lstrip().startswith("⎿") and "(ctrl+o" not in l
 
     while i < len(lines):
         m = _NOTE_HEAD.match(lines[i])
@@ -650,10 +932,10 @@ def _screen_notes(text):
         k = j
         while k < len(lines) and not lines[k].strip():
             k += 1
-        settled = k < len(lines) and (lines[k].startswith("● ") or bool(_STEP_HEAD.match(lines[k])))
+        settled = k < len(lines) and (lines[k].startswith("● ") or bool(_STEP_HEAD.match(lines[k])) or "(ctrl+o" in lines[k])
         # A long note is drawn as a short version of itself, marked as one: the mark is not its words.
-        said = re.sub(r"\s*· summary\s*$", "", _unwrap(block))
-        if len(_note_key(said)) >= 8:
+        said = re.sub(r"\s*·\s*summary\s*$", "", _unwrap(block))
+        if len(_note_key(said)) >= 8 and not (k < len(lines) and _TURN_END.match(lines[k])):
             out.append((said, settled))
         i = j
     return out
@@ -739,7 +1021,13 @@ def _live_note(pane):
     if not NOTES:
         return ""
     found = _screen_notes(pane or "")
-    return found[-1][0][:1500] if found and not found[-1][1] else ""
+    return found[-1][0][:6000] if found and not found[-1][1] else ""
+
+
+def _note_pane(wid):
+    """A chat's screen with what has scrolled off it: words longer than the screen begin up there."""
+    r = _tmux("capture-pane", "-p", "-t", wid, "-S", "-250", timeout=6)
+    return r.stdout if r.returncode == 0 else ""
 
 
 def _last_line(text):
@@ -1808,6 +2096,16 @@ _WRAPPER = re.compile(r"<(?:task-notification|command-(?:name|message|args)|loca
                       r"bash-(?:input|stdout|stderr)|user-prompt-submit-hook|[a-z]+(?:-[a-z]+)*-hook)\b")
 
 
+# The rows a command typed into the box writes as the user's (a /model the console typed to move a
+# chat where it stands: the caveat, the command, what it printed). They are no turn of the chat's: a
+# failed answer stays the record's last word, and a dismissed one stays dismissed (ADR 0078).
+_LOCAL_COMMAND = re.compile(r"\s*<(?:local-command-[a-z]+|command-(?:name|message|args))>")
+
+
+def _local_command(content):
+    return bool(_LOCAL_COMMAND.match(_text_of(content)))
+
+
 def _clean_user(text):
     text = (text or "").strip()
     # hide the wrappers Claude Code injects (command markers, caveats, tool bookkeeping).
@@ -2593,13 +2891,38 @@ def step(s, conv, sid, agent=""):
         err = "\n".join(x for x in err.split("\n") if not x.startswith("Shell cwd was reset to "))
         if part and not t:
             out = shown
-        text("out", "Output", out, bad=failed and not err.strip())
+        left = t.get("backgroundTaskId") or (inp.get("run_in_background") and part)
+        run = _command_of(conv, inp, _at(use), _at(res) if part else 0, shown if left else "") if part is None or left else None
+        kept = ""
+        if run:
+            # Zac, 2026-12-28, of "Printed so far": "I have no idea what this is, is it a roll-up of
+            # the system prompt?". So each block says in a sentence what it is and what becomes of it.
+            live = True
+            text("out", "Output so far", "\n".join(run["own"]), tail=True,
+                 note="The command is still running. This is what it has put out up to now: it grows until the command ends, and then its whole output is here."
+                      + (" Only its last %d lines are shown while it runs." % len(run["own"]) if run["more"] else ""))
+            fact("Program at work", run["run"])
+            fact("Last line", "%d seconds ago" % run["age"] if (run["own"] or run["side"]) and run["age"] >= 5 else "")
+            fact("Writing to the file", _from_home(run["file"]))
+            text("out", "The end of that file", "\n".join(run["side"]), tail=True,
+                 note="The command is still running and is writing to the file named above. These are the last %slines of that file; lines that were in it before the command began can be among them."
+                      % ("%d " % len(run["side"]) if run["side_more"] else ""))
+            fact("Written", "%.1f MB so far, and it is not text" % (run["wrote"] / 1048576) if run["wrote"] else "")
+            if not (run["own"] or run["side"] or run["wrote"]):
+                fact("", "Its output comes when it ends" if run["held"] else "No output yet")
+        elif left:
+            kept = _left_output(shown)
+            text("out", "Output", kept or "")
+        if not left:
+            text("out", "Output", out, bad=failed and not err.strip())
         text("out", "Error output", err, bad=failed)
-        fact("", "Left running in the background" if inp.get("run_in_background") or t.get("backgroundTaskId") else "")
+        fact("", ("Running in the background" if run else "Ran in the background") if inp.get("run_in_background") or t.get("backgroundTaskId") else "")
         fact("", "Stopped before it finished" if t.get("interrupted") else "")
         fact("", t.get("returnCodeInterpretation"))
-        if part and not (out.strip() or err.strip() or changes):
-            fact("", "It printed nothing")
+        if kept is None:
+            fact("", "Its output is no longer kept on the box")
+        elif part and not run and not (out.strip() or err.strip() or changes or kept.strip()):
+            fact("", "No output")
     elif name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
         if failed or not changes:
             text("out", "What came back", shown, bad=failed)
@@ -2780,7 +3103,7 @@ def _feed(st, o):
     t = o.get("type")
     m = o.get("message", {})
     c = m.get("content") if isinstance(m, dict) else None
-    if t in ("user", "assistant") and not o.get("isSidechain"):
+    if t in ("user", "assistant") and not o.get("isSidechain") and not (t == "user" and _local_command(c)):
         tail["at"] = _at(o) or tail["at"]
     if t in ("user", "queue-operation", "attachment"):
         # The newest word of each helper (finished, or waiting on its own background work): see _crew.
@@ -2846,6 +3169,8 @@ def _feed(st, o):
                 blocks.append(card)
                 if card.get("id"):
                     st["steps"][card["id"]] = {"use": st["off"], "res": None, "card": card, "at": _at(o)}
+                    if p.get("name") == "Bash" and isinstance(p.get("input"), dict):
+                        st["steps"][card["id"]]["cmd"] = _cmd_key(p["input"].get("command"))
         # An answer is finished when the model ended its turn; a row that stops for a tool is
         # mid-work. A record that ends mid-work with the agent idle was cut off.
         # A request that died on an API error has an error row for an answer: still unfinished.
@@ -3224,9 +3549,10 @@ def _type(target, text):
     return True
 
 
-def send_text(s, text):
+def send_text(s, text, claim=None):
     """Type a message into a chat. `s` is any tmux target: a session (its chat on screen) or one
-    chat's window id."""
+    chat's window id. `claim`, for a held message, is asked under the typing lock the moment before
+    its keys go in whether it is still held: a removal that came first is honoured, not typed (ADR 0074)."""
     text = (text or "").strip()
     if not text:
         return {"ok": False, "error": "empty"}
@@ -3248,6 +3574,8 @@ def send_text(s, text):
         # being started again in its window. Text typed now is lost. It is held until the box is there.
         return {"ok": False, "error": "starting"}
     with _TYPING:
+        if claim and not claim():
+            return {"ok": False, "error": "removed"}
         return _send_typed(s, text)
 
 
@@ -3421,9 +3749,37 @@ def _q_unmark(s, qid):
     seconds after its agent was ready."""
     with _QLOCK:
         items = _q_load(s)
-        hit = [i for i in items if i["id"] == qid and i.pop("sending", None) is not None]
+        hit = [i for i in items if i["id"] == qid and (i.pop("sending", None), i.pop("typing", None)) != (None, None)]
         if hit:
             _q_save(s, items)
+
+
+# A removal tells the truth about the message (ADR 0074). The page used to say "Removed", with an
+# Undo, whatever the answer: on 2026-12-23 a message taken off just as the chat took it was answered
+# all the same, and its Undo would have sent it a second time. So a held message is claimed under
+# the typing lock the moment before its keys go in: a removal that came first stops it, and one
+# that comes after is refused and says it has gone.
+TYPING_HOLD = 15  # seconds a removal is refused after a held message's keys began to go in
+_Q_GONE = {}      # held message id -> "sent" or "removed", for a removal or "Send now" that comes after
+
+
+def _q_claim(s, qid):
+    """True, and noted on the message, when it is still held: its keys go in now."""
+    with _QLOCK:
+        items = _q_load(s)
+        hit = [i for i in items if i["id"] == qid]
+        for i in hit:
+            i["typing"] = time.time()
+        if hit:
+            _q_save(s, items)
+        return bool(hit)
+
+
+def _gone(qid, why):
+    """Note what became of a held message taken off its list."""
+    if len(_Q_GONE) > 300:
+        _Q_GONE.clear()
+    _Q_GONE[qid] = why
 
 
 def _in_record(conv, text, since):
@@ -3447,9 +3803,21 @@ def _in_record(conv, text, since):
 
 def queue_remove(s, qid, conv=""):
     """Drop a held message. The queue answered is that of the chat the page names (`conv`), or of
-    the chat the message was for, never another chat's to be drawn in this one's panel."""
-    hit = _q_take(s, qid)
-    return {"ok": bool(hit), "queue": queue_list(s, conv or (hit.get("conv") if hit else None) or None)}
+    the chat the message was for, never another chat's to be drawn in this one's panel. One whose
+    keys are going into its chat is not dropped ("sending"); one already gone says how ("sent",
+    "removed"), or "gone" when this service no longer knows."""
+    with _QLOCK:
+        items = _q_load(s)
+        hit = next((i for i in items if i["id"] == qid), None)
+        err = "sending" if hit and time.time() - hit.get("typing", 0) < TYPING_HOLD else "" if hit else _Q_GONE.get(qid, "gone")
+        if not err:
+            _q_save(s, [i for i in items if i["id"] != qid])
+    if not err:
+        _gone(qid, "removed")
+    out = {"ok": not err, "queue": queue_list(s, conv or (hit.get("conv") if hit else None) or None)}
+    if err:
+        out["error"] = err
+    return out
 
 
 _YES = re.compile(r"^(?:ok(?:ay)?|k|yes|yep|yeah|y|sure|approved?|allow(?:ed)?|go(?: ahead)?|do it|proceed|confirm(?:ed)?)[.! ]*$", re.I)
@@ -3516,15 +3884,20 @@ def submit(s, text, now=False, conv=""):
         a = _ask(_pane(target))
         if a and a["approve"] and respond(target, "approve").get("ok"):
             return {"ok": True, "state": "answered", "conv": conv, "queue": queue_list(s, conv)}
-    if now or (act in ("idle", "error") and not waiting):
-        r = send_text(target, text)
-        if r.get("ok"):
+    tried = {}
+    # A chat he stopped takes what he writes next at once, ahead of what it holds from before the
+    # stop (see dispatch_step): writing to it is what ends the stop.
+    if now or (act in ("idle", "error") and (not waiting or (w or {}).get("stopped"))):
+        tried = send_text(target, text)
+        if tried.get("ok"):
             return {"ok": True, "state": "sent", "conv": conv, "queue": queue_list(s, conv)}
     r = queue_add(s, text, conv)
     if r.get("ok"):
         r["state"], r["conv"] = "queued", conv
         if act == "needs-you":
             r["held"] = "question"  # it cannot be typed into a question: the page says what it waits for
+        elif tried.get("error") == "starting":
+            r["held"] = "starting"  # no work to wait for: its agent has no input box up yet
     return r
 
 
@@ -3533,7 +3906,7 @@ def queue_send_now(s, qid, named=""):
         items = _q_load(s)
         hit = next((i for i in items if i["id"] == qid), None)
     if not hit:
-        return {"ok": False, "error": "not queued", "queue": queue_list(s, named or None)}
+        return {"ok": False, "error": _Q_GONE.get(qid, "not queued"), "queue": queue_list(s, named or None)}
     conv = hit.get("conv") or None
     wins = _windows(s)
     w = next((x for x in wins if conv and x["conv"] == conv), None) or (_window_for(s, conv) if conv else _current(s, wins))
@@ -3541,12 +3914,13 @@ def queue_send_now(s, qid, named=""):
         return {"ok": False, "error": "no such conversation", "queue": queue_list(s, conv)}
     if w and _live_activity(w["wid"]).get("still"):
         return {"ok": False, "error": "not responding", "queue": queue_list(s, conv)}
-    if not _q_mark(s, qid):  # the dispatcher took it in this very moment
-        return {"ok": False, "error": "not queued", "queue": queue_list(s, conv)}
-    r = send_text(w["wid"] if w else s, hit["text"])
+    if not _q_mark(s, qid):  # the dispatcher took it in this very moment: it is going in, as asked
+        return {"ok": False, "error": _Q_GONE.get(qid, "sending"), "queue": queue_list(s, conv)}
+    r = send_text(w["wid"] if w else s, hit["text"], claim=lambda: _q_claim(s, qid))
     if r.get("ok"):
         _q_take(s, qid)
-    else:
+        _gone(qid, "sent")
+    elif r.get("error") != "removed":
         _q_unmark(s, qid)
     r["queue"] = queue_list(s, conv)
     return r
@@ -3556,6 +3930,11 @@ def dispatch_step(s, w, st):
     """One check of one chat's queue. `w` is the chat's window; `st` its {idle_streak, waiting_since}."""
     with _QLOCK:
         mine = _for(_q_load(s), w["conv"], w["active"])
+    if w.get("stopped"):
+        # He stopped this chat (ADR 0055): what he queued before the stop waits for him, in its
+        # panel, and only what he writes after it goes in by itself. On 2026-12-23 a queued message
+        # went in 1.3 seconds after Stop and the chat was at work again (ADR 0074).
+        mine = [i for i in mine if i.get("at", 0) > w["stopped"]]
     if not mine:
         st["idle_streak"] = 0
         return
@@ -3581,6 +3960,7 @@ def dispatch_step(s, w, st):
         # Typed into the chat just before this service was stopped (a kit install, a crash), and so
         # never taken off the list. It is in the chat's record: sending it again would say it twice.
         _q_take(s, head["id"])
+        _gone(head["id"], "sent")
         return
     pane = _pane(w["wid"]) or ""
     if _box(pane) is None:
@@ -3593,11 +3973,13 @@ def dispatch_step(s, w, st):
     st["nobox"] = 0
     if not _q_mark(s, head["id"]):
         return
-    if send_text(w["wid"], head["text"]).get("ok"):
+    r = send_text(w["wid"], head["text"], claim=lambda: _q_claim(s, head["id"]))
+    if r.get("ok"):
         _q_take(s, head["id"])
+        _gone(head["id"], "sent")
         st["waiting_since"], st["sent"] = time.time(), head["text"]
         st["idle_streak"] = 0
-    else:
+    elif r.get("error") != "removed":
         _q_unmark(s, head["id"])
 
 
@@ -3660,8 +4042,8 @@ def interrupt(s, conv=""):
         la = _live_activity(w["wid"])
         if la.get("still"):
             dismiss(s, w["conv"])
-            if _restart_chat(w):
-                _KEEPER.setdefault(w["conv"], {}).update(moved=time.time(), revive=False, saw=False, state="", froze=None)
+            if _restart_chat(w, really=True):
+                _KEEPER.setdefault(w["conv"], {}).update(moved=time.time(), revive=False, saw=False, state="", froze=None, cut_off=None)
                 _keeper_log(s, w["conv"], "stopped by the admin while not responding: agent started afresh")
             return {"ok": True, "restarted": True}
         agents = _agents(la)
@@ -3993,7 +4375,9 @@ def _has_jobs(wid):
 def _tidy(s):
     """Keep at most MAX_LIVE chats running: close the ones that finished longest ago. A chat that is
     working, asking, running a background command, holding queued messages or on screen is never
-    closed, so the count can stay above the limit while that many are busy."""
+    closed, so the count can stay above the limit while that many are busy. Nor is one whose record
+    changed in the last minute: its Done is said from its window, two looks after it finished, and
+    with that many busy it would be the first to go (ADR 0075)."""
     wins = _windows(s)
     extra = len(wins) - MAX_LIVE
     if extra <= 0:
@@ -4011,6 +4395,8 @@ def _tidy(s):
             at = os.path.getmtime(_transcript(w["conv"]))
         except OSError:
             at = 0
+        if time.time() - at < TIDY_GRACE:
+            continue
         done.append((at, w["wid"]))
     for _, wid in sorted(done)[:extra]:
         _tmux("kill-window", "-t", wid)
@@ -4026,6 +4412,13 @@ def _tidy(s):
 KEEP_TEXT = "Continue from where you stopped. (Sent by the console: the last step ended before the work was finished.)"
 LOST_TEXT = ("The box or its console restarted while helper agents or background commands you had started were still running. "
              "They are gone. Check what they had finished, start again what is still needed, and carry on. (Sent by the console.)")
+# An agent can take another model where it stands, but not another sign-in: a swap, or a frozen agent,
+# starts it again, and the helpers it had at work end with it. It is told which, by name (ADR 0078).
+CUT_TEXT = ("Continue from where you stopped. Your agent was started again, and these helper agents you had at work were cut off: {}. "
+            "Check what they had finished and start again what is still needed. (Sent by the console: the last step ended before the work was finished.)")
+SWAP_TEXT = ("The console started your agent again {} while helper agents or background commands you had "
+             "started were still running{}. They are gone. Check what they had finished, start again what is still needed, and carry on. (Sent by the console.)")
+LOST_BY = {"swap": "on the sign-in now in force", "froze": "after it froze"}
 KEEP_WAITS = (60, 300, 1200)
 KEEP_STILL = 30  # seconds a chat's screen must have been still before it is told to continue
 KEEP_WAITS_FAILED = (120, 600, 1800) + (3600,) * 9  # an API error or a usage limit: keep trying for hours
@@ -4063,10 +4456,12 @@ def keeper_step(s, w, k, now=None):
         tail = dict(r["tail"]) if r else None
     if k.get("lost"):
         # Its own turn had ended and it was waiting on helpers or commands that a restart took away.
+        cut = _cut_off(k)
         if not tail or tail["open"] or tail["stopped"] or (tail["at"] or -1) != k["lost"]:
-            k["lost"] = None  # its record has moved on, or it was the admin who stopped it: not this
-        elif k["idle"] >= 3 and send_text(w["wid"], LOST_TEXT).get("ok"):
-            k["lost"] = None
+            k.update(lost=None, lost_by=None, cut_off=None)  # its record has moved on, or it was the admin who stopped it: not this
+        elif k["idle"] >= 3 and send_text(w["wid"], SWAP_TEXT.format(LOST_BY[k["lost_by"]], ": " + cut if cut else "")
+                                          if k.get("lost_by") in LOST_BY else LOST_TEXT).get("ok"):
+            k.update(lost=None, lost_by=None, cut_off=None)
             return "told-lost"
         else:
             return ""
@@ -4074,7 +4469,7 @@ def keeper_step(s, w, k, now=None):
         # Finished, stopped by the admin, or a cut off chat the admin said to leave: not the keeper's.
         if k.get("stuck", 1):
             _tmux("set-option", "-w", "-u", "-t", w["wid"], "@stuck")
-        k.update(tries=0, next=0, state="", saw=False, revive=False, cut=0, stuck=0)
+        k.update(tries=0, next=0, state="", saw=False, revive=False, cut=0, stuck=0, cut_off=None, lost_by=None)
         return ""
     with _QLOCK:
         held = any(i.get("conv") == w["conv"] for i in _q_load(s))
@@ -4088,6 +4483,16 @@ def keeper_step(s, w, k, now=None):
     born = born if born >= tail["at"] + 1 else 0
     if born:
         k["moved"] = max(k.get("moved", 0), born)
+    if failed and _relayed(w["wid"]):
+        # On the relay a swap made since the refusal has moved the chat already (ADR 0076): it only
+        # has to be told to carry on.
+        try:
+            over = os.path.getmtime(OVERRIDE)
+        except OSError:
+            over = 0
+        swapped = max(float(login_now().get("at") or 0), over)
+        if swapped >= tail["at"] + 1:
+            k["moved"] = max(k.get("moved", 0), swapped)
     behind = failed and (_off_model(w["wid"]) or bool(_tok_now() and _window_tok(w["wid"]) not in ("", _tok_now())))
     if k.get("cut") != tail["at"]:
         k["cut"] = tail["at"]
@@ -4113,6 +4518,12 @@ def keeper_step(s, w, k, now=None):
         did = _fall_back(w, k, now)
         if did:
             return did
+        if _off_model(w["wid"]):
+            # Its move to the model in force could not be typed yet (a question on its screen, words in
+            # its box, helpers at work): "Continue" would be refused on the model that ran out. The
+            # next look tries the move again.
+            k["state"] = "will"
+            return ""
         # Nothing was found to move it to. While what is in force still refuses, "Continue" would
         # only be refused again (on 2026-12-18 thirteen chats were each told three times): the
         # chat waits, says so, and is carried on by the first look after something answers.
@@ -4140,10 +4551,20 @@ def keeper_step(s, w, k, now=None):
         # nothing; this one is doing something, however its screen and its record read.
         k["idle"] = 0
         return ""
-    if not send_text(w["wid"], KEEP_TEXT).get("ok"):
+    cut = _cut_off(k, tail)
+    if not send_text(w["wid"], CUT_TEXT.format(cut) if cut else KEEP_TEXT).get("ok"):
         return ""
-    k.update(tries=tries + 1, next=now + waits[min(tries, len(waits) - 1)], idle=0)
+    k.update(tries=tries + 1, next=now + waits[min(tries, len(waits) - 1)], idle=0, cut_off=None)
     return "continued"
+
+
+def _cut_off(k, tail=None):
+    """The helpers a restart of this chat's agent cut off, by name, as _restart_chat found them at
+    work ("" for none, and for a chat whose record has gone on since: that restart is not what it
+    is carried on from)."""
+    if tail and (tail.get("at") or 0) > k.get("cut_at", float("inf")):
+        return ""
+    return "; ".join(str(x) for x in (k.get("cut_off") or []) if x)[:800]
 
 
 def _restart_in(conv, la):
@@ -4186,11 +4607,19 @@ def _unfreeze(w, k, la, now):
     if now - k.get("moved", 0) <= STUCK_HOLD:
         return ""
     _note_misread(w["conv"], _pane(w["wid"]) or "", "screen read as working and did not move; agent started again", "frozen")
-    if not _restart_chat(w):
+    if not _restart_chat(w, really=True):
         return ""
     k.update(moved=now, tries=0, next=0, revive=True, state="will", stuck=k["stuck"] + 1)
     k.pop("froze", None)
     _tmux("set-option", "-w", "-t", w["wid"], "@stuck", "%d %d" % (k["stuck"], now))
+    if k.get("cut_off"):
+        # Its own turn had ended and it was waiting on the helpers this restart cut off: its record
+        # reads finished, so nothing else would tell it they are gone.
+        with _READ_LOCK:
+            r = _reader(_transcript(w["conv"]))
+            tail = dict(r["tail"]) if r else None
+        if tail and not tail["open"] and not tail["stopped"]:
+            k.update(lost=tail["at"] or -1, lost_by="froze")
     return "restarted"
 
 
@@ -4217,9 +4646,9 @@ def _open_note(s):
 # The operator's order for that case: swap to the other model and keep working. So: when a chat's
 # answer fails for lack of usage, one small real request asks whether CONSOLE_FALLBACK_MODEL
 # answers. If it does, its name is written to live/model-override, which the launcher reads each
-# time it starts an agent; the chat is started again in its own window on that model and carried
-# on. Every 30 minutes the console's own model is asked again; when it answers the override goes
-# and chats sitting finished are started again on it. With no fallback set, nothing here acts.
+# time it starts an agent, and the chat takes that model where it stands (Claude Code's own /model)
+# and is carried on. Every 30 minutes the console's own model is asked again; when it answers the
+# override goes and every chat takes it back where it stands. With no fallback set, nothing here acts.
 MODEL = os.environ.get("CC_MODEL") or "claude-fable-5-2"
 FALLBACK = os.environ.get("CONSOLE_FALLBACK_MODEL", "")
 OVERRIDE = os.path.join(LIVE_DIR, "model-override")
@@ -4228,13 +4657,16 @@ OVERRIDE = os.path.join(LIVE_DIR, "model-override")
 # and nothing moved). So the words are only the fast way: see _not_answering for the sure one.
 _USAGE = re.compile(r"out of usage|usage limit|usage credits|(?:reached|hit) your [^\n]{0,40}?limit|limit reached|/model to switch models|/usage-credits", re.I)
 _PROBE = {"at": 0.0, "bad": 0}
-_PINS = ("ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
-         "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL")
+# The names through which Claude Code takes a model from its environment. Each holds an agent, or
+# the helpers it starts, to one model whatever is chosen after it (ADR 0078): none reaches a request.
+_MODEL_NAMES = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+                "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL")
 _FB = {"asked": 0.0, "told": False, "recheck": 0.0}
 
 
 def _short(model):
-    """claude-fable-5-2 -> Fable, for words the operator reads."""
+    """claude-opus-5-6 -> Opus, for words the operator reads."""
     m = re.match(r"(?:claude-)?([a-z]+)", model or "")
     return m.group(1).capitalize() if m else (model or "the model")
 
@@ -4255,15 +4687,24 @@ def model_now():
     return m or MODEL
 
 
+def _model_env(model):
+    """This service's environment for one request of `model`: none of _MODEL_NAMES but the small
+    model, which is `model` too, so that the request asks that model and no other."""
+    env = {k: v for k, v in os.environ.items() if k not in _MODEL_NAMES}
+    env["ANTHROPIC_SMALL_FAST_MODEL"] = model
+    return env
+
+
 def _claude_p(model, words, system="", timeout=90, more=(), env=None):
     """One request of the model with no tools, no settings and nothing saved: what it printed and
-    its exit code, or None when it could not be made. A service that holds no sign-in of its own
-    (ADR 0071) asks through the switch, which reads the one in force as root and asks as the agent;
-    the words go on standard input there, as sudo writes a command line whole to the system log."""
+    its exit code, or None when it could not be made. Where there is a switch every request goes
+    through it, which reads the one in force as root and asks as the agent (ADR 0071, 0073): a
+    sign-in the service was started with is the one in force only until the next swap. The words go
+    on standard input there, as sudo writes a command line whole to the system log."""
     where = os.path.join(LIVE_DIR, "naming")
     os.makedirs(where, exist_ok=True)
     try:
-        if LOGIN_SWITCH and not (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY")):
+        if LOGIN_SWITCH:
             cmd = LOGIN_SWITCH + ["ask", model]
             if system:
                 told = os.path.join(where, "ask-%s.txt" % hashlib.sha256(system.encode()).hexdigest()[:12])
@@ -4277,7 +4718,7 @@ def _claude_p(model, words, system="", timeout=90, more=(), env=None):
         return subprocess.run(
             [os.environ.get("CLAUDE_BIN", "claude"), "-p", words, *(("--system-prompt", system) if system else ()), "--model", model,
              "--effort", "low", "--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config", *more],
-            cwd=where, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+            cwd=where, env=env or _model_env(model), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -4285,7 +4726,7 @@ def _claude_p(model, words, system="", timeout=90, more=(), env=None):
 def _one_word(model, *more):
     """One small real request of this model, with the sign-in in force: what it printed and its
     exit code, or None when it could not be made."""
-    return _claude_p(model, "Reply with the single word READY.", more=more, env=dict(os.environ, **{p: model for p in _PINS}))
+    return _claude_p(model, "Reply with the single word READY.", more=more)
 
 
 def _answers(model):
@@ -4332,12 +4773,13 @@ def _off_model(wid):
     """This chat's agent runs on the console's model or on its stand-in, and not on the one of the
     two that is in force now. (A model a console's own launch hook chose is not one to move from.)"""
     m = _window_model(wid)
-    return m != model_now() and m in (MODEL, FALLBACK)
+    return m != model_now() and m in (MODEL, FALLBACK) and not _relayed(wid)
 
 
 def _window_born(wid):
-    """When this service last started the chat's agent again: written on its window, so a restart
-    of the service does not forget it. 0 when it never has."""
+    """When this service last started the chat's agent again, or moved it, after its answer failed, to
+    another model where it stood: written on its window, so a restart of the service does not forget
+    it. 0 when it never has."""
     try:
         return float(_tmux("display-message", "-p", "-t", wid, "#{@born}", timeout=6).stdout.strip() or 0)
     except ValueError:
@@ -4345,17 +4787,54 @@ def _window_born(wid):
 
 
 def _window_model(wid):
-    """The model the agent in this window was started on (the launcher writes it on the window)."""
-    return _tmux("display-message", "-p", "-t", wid, "#{@model}", timeout=6).stdout.strip() or MODEL
+    """The model the agent in this window runs on: the one in force for a chat on the relay (it puts
+    that one into each request), else the one it was started on (the launcher writes it on the window)."""
+    got = _tmux("display-message", "-p", "-t", wid, "#{@model}\t#{@relay}", timeout=6).stdout.strip().split("\t")
+    if len(got) > 1 and got[1] == "1" and got[0] in (MODEL, FALLBACK):
+        return model_now()
+    return got[0] or MODEL
 
 
-def _restart_chat(w):
-    """Start a chat's agent again in its own window, on the model now in force. Its conversation is
-    resumed, not lost. Only ever called for a chat that is not at work."""
+_RELAY = {"at": 0.0, "up": False}
+
+
+def _relay_up():
+    """The relay answers (looked at most every 15 s): chats started now reach Claude through it."""
+    now = time.monotonic()
+    if now - _RELAY["at"] < 15:
+        return _RELAY["up"]
+    _RELAY["at"], up = now, False
+    try:
+        with open(os.path.join(STATE_DIR, "relay-port"), encoding="utf-8") as f:
+            port = int(f.read().strip() or 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            up = True
+    except (OSError, ValueError):
+        pass
+    _RELAY["up"] = up
+    return up
+
+
+def _relayed(wid):
+    """This chat's agent reaches Claude through the relay (ADR 0076): the sign-in and the model in force
+    are put into each of its requests and its helpers', so a swap has reached it already."""
+    return _tmux("display-message", "-p", "-t", wid, "#{@relay}", timeout=6).stdout.strip() == "1" and _relay_up()
+
+
+def _restart_chat(w, really=False):
+    """Start a chat's agent again in its own window, on the sign-in and model now in force. Its
+    conversation is resumed, not lost; the helpers it had at work end with it, and their names are
+    kept for the words that carry it on (ADR 0078). Only ever called for a chat that is not at work.
+    A chat on the relay is on what is in force already: it is not started again (nothing of it is
+    stopped) unless `really`, for an agent that froze, that the admin stopped, or that an earlier
+    launcher left pinned to a model; True, so the caller carries it on as it would."""
+    if not really and _relayed(w["wid"]):
+        return True
     env = ["-e", "CC_SESSION_ID=" + w["conv"]]
     if os.environ.get("CONSOLE_STATE_DIR"):
         env += ["-e", "CONSOLE_STATE_DIR=" + STATE_DIR]
     old = _pane_procs(w["wid"])
+    cut = [h["label"] for h in (_crew(w["conv"]) or []) if h.get("state") == "working" and not h.get("under")]
     if _tmux("respawn-window", "-k", "-t", w["wid"], *env, LAUNCH, timeout=10).returncode != 0:
         return False
     # tmux only hangs up on the old agent, and an agent that has frozen may not hear it: two agents
@@ -4363,7 +4842,7 @@ def _restart_chat(w):
     threading.Thread(target=_reap, args=(old, 4), daemon=True).start()
     _tmux("set-option", "-w", "-t", w["wid"], "@model", model_now())
     _tmux("set-option", "-w", "-t", w["wid"], "@born", "%.3f" % time.time())
-    _tmux("set-option", "-w", "-u", "-t", w["wid"], "@inplace")
+    _KEEPER.setdefault(w["conv"], {}).update(cut_off=cut, cut_at=time.time())
     _fix_size(w["wid"])
     _touch(w["wid"], 30)
     return True
@@ -4490,22 +4969,12 @@ def _fall_back(w, k, now):
         return did
     if _window_model(w["wid"]) != cur:
         # Another model is already in force and this chat is still on the one that ran out.
-        if not _restart_chat(w):
-            return ""
-        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
-        return "moved"
+        return "moved" if _move_here(w, k, cur) else ""
     if not FALLBACK or FALLBACK == MODEL:
         return ""  # there is no other model: the usual retries
     if now - _FB["asked"] < 600:
         return ""
     _FB["asked"] = now
-    if cur != MODEL and _balanced() and _answers(MODEL):
-        # Fable, put in force to spend the two meters together (ADR 0064), is refused while the
-        # console's own model still answers: back to it, without waiting for a reading.
-        _balance_drop()
-        if _restart_chat(w):
-            k.update(moved=now, tries=0, next=0, idle=0, revive=True)
-        return "moved"
     if cur != MODEL:
         # The other model is in force and is refused too: the same model on another sign-in is what is left.
         if _other_login_on_other_model(w, k, now):
@@ -4524,9 +4993,32 @@ def _fall_back(w, k, now):
     os.replace(tmp, OVERRIDE)
     _FB.update(told=False, recheck=now)
     _PROBE.update(asked=0.0, bad=0)
-    if _restart_chat(w):
-        k.update(moved=now, tries=0, next=0, idle=0, revive=True)
+    _move_here(w, k, FALLBACK)
     return "fell-back"
+
+
+def _move_here(w, k, model):
+    """Move a chat whose answer failed to `model` where it stands, and have it carried on: Claude
+    Code's own /model, so that its helpers still at work go on and the next ones it starts take
+    `model` with it (ADR 0078). Started again on it only when that cannot be typed (a question on
+    its screen, words in its box) and nothing of its own is running. A chat on the relay is typed
+    nothing: the relay gives its next request the model in force (ADR 0076), and a /model typed
+    there would hold it to that model past the stand-in. True when it moved."""
+    if not _relayed(w["wid"]):
+        _MOVING_IN_PLACE.add(w["wid"])
+        try:
+            ok = _in_place(w["wid"], model)
+        finally:
+            _MOVING_IN_PLACE.discard(w["wid"])
+        if ok:
+            # (Marked as a start is: a restart of this service finds it moved since its answer failed.)
+            _tmux("set-option", "-w", "-t", w["wid"], "@born", "%.3f" % time.time())
+        else:
+            la = _live_activity(w["wid"])
+            if _agents(la) or (la.get("helpers") or {}).get("shells") or _has_jobs(w["wid"]) or not _restart_chat(w):
+                return False
+    k.update(moved=time.time(), tries=0, next=0, idle=0, revive=True)
+    return True
 
 
 def _other_login_on_other_model(w, k, now):
@@ -4575,15 +5067,14 @@ def recover_login(now=None):
 
 def recover_step(now=None):
     """While the override is in force, ask the console's own model every 30 minutes. When it
-    answers: the override goes, and chats that sit finished on the other model are started again
-    (never one at work, asking, cut off, or with a command of its own still running). Returns the
-    notification to send, or None."""
+    answers: the override goes, and every chat takes it back where it stands (_in_place_all).
+    Returns the notification to send, or None."""
     now = now or time.time()
     try:
         since = os.path.getmtime(OVERRIDE)  # (a restart of this service does not forget when the override began)
     except OSError:
         since = 0
-    if model_now() == MODEL or now - max(_FB["recheck"], since) < 1800 or _balance_holds(now):
+    if model_now() == MODEL or now - max(_FB["recheck"], since) < 1800:
         return None
     _FB["recheck"] = now
     # A model a few percent from the end of its week still answers: asked, it would be taken back
@@ -4600,17 +5091,8 @@ def recover_step(now=None):
         pass
     _FB.update(told=False, asked=0.0)
     _PROBE.update(asked=0.0, bad=0)
-    for s in _admin_sessions():
-        for w in _windows(s):
-            if not w["conv"] or _window_model(w["wid"]) == MODEL:
-                continue
-            with _READ_LOCK:
-                r = _reader(_transcript(w["conv"]))
-                still_open = bool(r and r["tail"]["open"])
-            la = _live_activity(w["wid"])
-            if la.get("activity") == "idle" and not _agents(la) and not still_open and not _has_jobs(w["wid"]):
-                _restart_chat(w)
-    return (f"{_short(MODEL)} is back", "New chats use it again; a chat at work, or with a command of its own still running, changes model where it stands.", "")
+    _in_place_all(MODEL)
+    return (f"{_short(MODEL)} is back", "Every chat takes it back where it stands, with nothing stopped, and new chats start on it.", "")
 
 
 # --- before the wall: moving while the model still answers (ADR 0044) -----------------------
@@ -4620,7 +5102,8 @@ def recover_step(now=None):
 # made then: to another kept sign-in not known to be spent, else to the stand-in model. Every
 # chat is moved where it stands, at work or not, by Claude Code's own /model, which it takes for
 # its next step with no restart. The stand-in is kept until that week starts again. A chat's
-# helpers already running, and its small model, stay on the model they started on.
+# helpers already running stay on the model they started on; the next ones it starts take the new
+# one, as nothing in its environment holds them to a model (ADR 0078).
 RESERVE = min(0.5, max(0.0, float(os.environ.get("CONSOLE_MODEL_RESERVE") or 0.05)))
 # Kept apart for each meter: a sign-in spent of Fable is not spent of Opus (ADR 0061).
 SPENT_FILE = os.path.join(LIVE_DIR, "model-spent.json" if _own_meter() == "fable" else "model-spent-week.json")
@@ -4716,8 +5199,8 @@ def _held_back(now):
 def _in_place(wid, model):
     """Move one chat's agent to `model` with Claude Code's own /model, with no restart. Typed only
     into an empty input box with no question on screen; the yes is given only to its own confirm
-    ("Switch model?", the cursor on "1. Yes, switch to ..."). True when the screen says it was set,
-    and the window is then marked with the model, so it is not started again to be moved."""
+    ("Switch model?", the cursor on "1. Yes, switch to ..."). True when the screen says it was set;
+    the window is then marked with the model."""
     with _TYPING:
         pane = _pane(wid)
         box = _box(pane)
@@ -4749,7 +5232,6 @@ def _in_place(wid, model):
         box = _box(pane)
         if box and any(said.search(l) for l in box[2] + [l for l in box[0] if l.strip()][-3:]):
             _tmux("set-option", "-w", "-t", wid, "@model", model)
-            _tmux("set-option", "-w", "-t", wid, "@inplace", "1")  # its helpers are still pinned to the old model
             return True
         lines = pane.splitlines()
         if not yes and any(_SWITCH_ASK.match(l) for l in lines) and any(_SWITCH_YES.match(l) for l in lines):
@@ -4757,43 +5239,67 @@ def _in_place(wid, model):
     return False
 
 
-def _moved_in_place(wid):
-    """The chat took another model where it stood: its own agent is on it, but the helpers it starts
-    and its small model are still on the one it was started on. Started again when it is free."""
-    return _tmux("display-message", "-p", "-t", wid, "#{@inplace}", timeout=6).stdout.strip() == "1"
-
-
 def _in_place_all(model):
-    """Every chat on the other of the console's two models that is not free is moved to `model`
-    where it stands, one after another, away from the keeper's own look (each takes a few seconds).
-    Once at a time. A free one is login_step's, which starts it again on the model in force. Both
-    ways: to the stand-in before the wall, and back from it (a chat with a command of its own
-    still running is never free, and three sat on Opus for hours after Fable came back on
-    2026-12-19 until they were moved by hand)."""
+    """Every chat on one of the console's two models is moved to the one it should run (`model`, on
+    the sign-in in force) where it stands, at work or free, one after another, away from the keeper's
+    own look (each takes a few seconds). Once at a time. Nothing is started again to change model:
+    the helpers a chat starts next take the new one with it (ADR 0078). A free chat still on an
+    earlier sign-in is login_step's, which starts it again on the one in force. Both ways: to the
+    stand-in before the wall, and back from it (three chats sat on Opus for hours after Fable came
+    back on 2026-12-19 until they were moved by hand)."""
     if _AHEAD["busy"]:
         return
     _AHEAD["busy"] = True
 
     def each():
         try:
+            now_tok = _tok_now()
             for s in _admin_sessions():
                 for w in _windows(s):
                     m = _window_model(w["wid"])
-                    if not w["conv"] or m not in (MODEL, FALLBACK) or _free(s, w):
-                        continue  # a free chat is started again on the model in force by login_step
-                    want = _chat_model_for(_window_tok(w["wid"]), model, m, time.time())
-                    if want is None or want == m:
+                    if not w["conv"] or m not in (MODEL, FALLBACK) or _relayed(w["wid"]):
+                        continue  # (a chat on the relay takes the model in force at its next request: ADR 0076)
+                    tok = _window_tok(w["wid"])
+                    if model == m:
                         continue
-                    with _guard("moving before the wall" if want == FALLBACK else "moving back from the stand-in", s, w["conv"]):
+                    free = _free(s, w)
+                    if now_tok and tok and tok != now_tok and free and not _has_jobs(w["wid"]):
+                        continue  # login_step starts it again on the sign-in in force, and so on the model in force
+                    with _guard("moving before the wall" if model == FALLBACK else "moving back from the stand-in", s, w["conv"]):
+                        path = _transcript(w["conv"])
+                        try:
+                            before = os.stat(path) if free else None
+                        except OSError:
+                            before = None
                         _MOVING_IN_PLACE.add(w["wid"])
                         try:
-                            if _in_place(w["wid"], want):
-                                _keeper_log(s, w["conv"], f"moved to {_short(want)} where it stands: {_chat_name(w['conv'])}")
+                            if _in_place(w["wid"], model):
+                                _keeper_log(s, w["conv"], f"moved to {_short(model)} where it stands: {_chat_name(w['conv'])}")
+                                if before:
+                                    _keep_written_time(path, before)
                         finally:
                             _MOVING_IN_PLACE.discard(w["wid"])
         finally:
             _AHEAD["busy"] = False
     threading.Thread(target=each, daemon=True).start()
+
+
+def _keep_written_time(path, before):
+    """Put back when a free chat's record was last written, once the rows the /model typed into it
+    wrote there are in (their size holds still): the list of chats, the tidy and the chat opened
+    next go by that time, and a move of model is no turn of the chat's (ADR 0078). Left as it is
+    while the record still grows: the chat is at work again."""
+    size = before.st_size
+    try:
+        for _ in range(10):
+            time.sleep(0.3)
+            st = os.stat(path)
+            if st.st_size == size != before.st_size:
+                os.utime(path, ns=(st.st_atime_ns, before.st_mtime_ns))
+                return
+            size = st.st_size
+    except OSError:
+        pass
 
 
 def ahead_step(now=None):
@@ -4838,155 +5344,6 @@ def ahead_step(now=None):
     return (f"Chats moved to {_short(FALLBACK)} before {_short(MODEL)} ran out",
             f"{left}% of {_short(MODEL)} was left, and no other sign-in has any. Every chat changed model where it stands, "
             f"with nothing stopped; new chats start on {_short(FALLBACK)}. {_short(MODEL)} comes back by itself{back}.", "")
-
-
-# --- the week and Fable spent together (ADR 0064) --------------------------------------------
-# Opus is held only by the week of every model; Fable by that week and by a smaller week of its own.
-# Zac, 2026-12-23: Opus by default, Fable once the week's share left has come down to Fable's share
-# left. On Fable, Fable's own share falls faster, so once it is BALANCE_BAND below the week's the
-# console goes back to Opus. The two run out together, and neither is left over. The stand-in put in
-# force here is marked (BALANCE_MARK), so that recover_step, which takes back the console's own model
-# whenever it answers, leaves it to this step.
-BALANCE_BAND = min(0.5, max(0.01, float(os.environ.get("CONSOLE_BALANCE_BAND") or 0.05)))
-BALANCE_MARK = os.path.join(LIVE_DIR, "model-balance")
-_BAL = {"at": 0.0}
-
-
-def _balanced():
-    return os.path.exists(BALANCE_MARK)
-
-
-def _balance_drop():
-    for p in (OVERRIDE, BALANCE_MARK):
-        try:
-            os.remove(p)
-        except OSError:
-            pass
-    _FB.update(told=False, asked=0.0)
-    _PROBE.update(asked=0.0, bad=0)
-
-
-def _balance_holds(now):
-    """The stand-in in force is balance_step's and is not for recover_step to take back: the reading
-    held says Fable has room (or its week has just started again, or there is no reading yet: a
-    refusal is read as all used, which lets go) and the week of every model is not near its end
-    (then recover_step asks for another sign-in, as before the wall)."""
-    if not _balanced():
-        return False
-    wins = _usage_held()["windows"]
-    fb, wk = wins.get("fable"), wins.get("week")
-    if _near_end(wk, now):
-        return False
-    return not fb or _ended(fb, now) or 1 - fb["used"] > RESERVE
-
-
-def _stale(wk, fb, now):
-    """Too old to steer by: the week's reading over six hours, Fable's over a day. Opus requests do
-    not refresh Fable's meter, so after a morning on Opus its reading is hours old, and still true:
-    nothing spends it meanwhile but Fable itself (ADR 0068)."""
-    return now - (wk.get("at") or 0) > 6 * 3600 or now - (fb.get("at") or 0) > 24 * 3600
-
-
-def _balance_want(now):
-    """"stand-in" when the stand-in (Fable) should be put in force, "own" when the console's own model
-    (Opus) should come back from a stand-in this step put in force, else None."""
-    if _own_meter() != "week" or not FALLBACK or FALLBACK == MODEL or _short(FALLBACK) != "Fable":
-        return None
-    wins = _usage_held()["windows"]
-    wk, fb = wins.get("week"), wins.get("fable")
-    if not wk or not fb or _ended(wk, now) or _ended(fb, now) or _stale(wk, fb, now):
-        return None  # no reading of both, or one too old to steer by
-    week_left, fable_left = 1 - wk["used"], 1 - fb["used"]
-    if model_now() == MODEL:
-        # (Fable spends the week too: near the week's end the move is ahead_step's, to another sign-in.)
-        return "stand-in" if week_left <= fable_left and fable_left > RESERVE and not _near_end(wk, now) else None
-    if model_now() != FALLBACK or not _balanced():
-        return None  # a stand-in put in force by a refusal or before the wall is not this step's
-    if (fable_left <= week_left - BALANCE_BAND or fable_left <= RESERVE) and not _held_back(now):
-        return "own"
-    return None
-
-
-_SIGNIN_OF = {"at": 0.0, "map": {}}
-
-
-def _signin_of(tok):
-    """The kept sign-in a token's fingerprint belongs to ("" when not known), from the switch's list,
-    read at most once a minute."""
-    if not tok or not LOGIN_SWITCH:
-        return ""
-    if tok not in _SIGNIN_OF["map"] and time.time() - _SIGNIN_OF["at"] > 60:
-        _SIGNIN_OF["at"] = time.time()
-        try:
-            r = subprocess.run(LOGIN_SWITCH + ["list"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
-            rows = [l.split() for l in r.stdout.splitlines()] if r.returncode == 0 else []
-            _SIGNIN_OF["map"] = {x[2]: x[1] for x in rows if len(x) >= 3 and re.fullmatch(r"[0-9a-f]{12}", x[2])}
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return _SIGNIN_OF["map"].get(tok, "")
-
-
-def _chat_model_for(tok, model, cur, now):
-    """The model a chat started on sign-in `tok` should run, while it runs `cur`. On the sign-in in
-    force: `model`, the one in force. A chat still at work on an earlier sign-in (it moves to the new
-    one only when it is free) spends that sign-in's meters, so it follows their balance (ADR 0068):
-    Fable while that week's share left is at or below Fable's, Opus once Fable's is the band below
-    the week's or near its end. None when there is no reading of it to steer by: left as it is."""
-    if not tok or tok == _tok_now():
-        return model
-    if _own_meter() != "week" or not FALLBACK or FALLBACK == MODEL or _short(FALLBACK) != "Fable":
-        return model
-    name = _signin_of(tok)
-    e = next((x for x in _signins_held()["signins"] if x["name"] == name), None) if name else None
-    if not e:
-        return None
-    wk, fb = e["windows"].get("week"), e["windows"].get("fable")
-    if not wk or not fb or _ended(wk, now) or _ended(fb, now) or _stale(wk, fb, now):
-        return None
-    week_left, fable_left = 1 - wk["used"], 1 - fb["used"]
-    if fable_left <= RESERVE or _near_end(wk, now):
-        return MODEL
-    if cur == FALLBACK:
-        return MODEL if fable_left <= week_left - BALANCE_BAND else FALLBACK
-    return FALLBACK if week_left <= fable_left else MODEL
-
-
-def balance_step(now=None):
-    """One look (the keeper's), at most once a minute: move every chat to Fable, or back to Opus, by
-    the two meters of the sign-in in force. Nothing is stopped: a chat at work changes model where it
-    stands, a free one is started again on the model in force. Writes the keeper's log; sends nothing."""
-    now = now or time.time()
-    if now - _BAL["at"] < 60:
-        return None
-    _BAL["at"] = now
-    if model_now() == MODEL and _balanced():
-        try:
-            os.remove(BALANCE_MARK)  # the stand-in went some other way (a sign-in put back in force)
-        except OSError:
-            pass
-    want = _balance_want(now)
-    wins = _usage_held()["windows"]
-    said = lambda: (f"the week has {round((1 - wins['week']['used']) * 100)}% left, "
-                    f"Fable {round((1 - wins['fable']['used']) * 100)}%")
-    if want == "stand-in":
-        _BAL["at"] = now + 540  # a request that fails, or files that cannot be written: again in ten minutes
-        if not _answers(FALLBACK):
-            return None
-        with open(BALANCE_MARK, "w", encoding="utf-8") as f:
-            f.write(str(int(now)) + "\n")
-        with open(OVERRIDE + ".tmp", "w", encoding="utf-8") as f:
-            f.write(FALLBACK + "\n")
-        os.replace(OVERRIDE + ".tmp", OVERRIDE)
-        _BAL["at"] = now
-        _FB.update(told=False, recheck=now)
-        _PROBE.update(asked=0.0, bad=0)
-        _keeper_log("", "", f"{said()}: chats moved to {_short(FALLBACK)}, so the two are spent together")
-        _in_place_all(FALLBACK)
-    elif want == "own":
-        _balance_drop()
-        _keeper_log("", "", f"{said()}: chats moved back to {_short(MODEL)}")
-        _in_place_all(MODEL)
-    return want
 
 
 def _session_born(s):
@@ -5059,7 +5416,7 @@ def revive(s):
                 # a new turn, and this is no longer what it needs to hear.
                 with _READ_LOCK:
                     r = _reader(_transcript(conv))
-                    _KEEPER.setdefault(conv, {})["lost"] = (r["tail"]["at"] if r else 0) or -1
+                    _KEEPER.setdefault(conv, {}).update(lost=(r["tail"]["at"] if r else 0) or -1, lost_by=None)
             if conv in working:
                 _KEEPER.setdefault(conv, {})["revive"] = True
     return back
@@ -5120,7 +5477,11 @@ def _tok_now():
 def _window_tok(wid):
     """The sign-in a chat's agent was started with: what the launcher wrote on the window, or
     (a chat started by an earlier kit, kept for one release) what its launcher's environment holds."""
-    r = _tmux("display-message", "-p", "-t", wid, "#{@tok}\t#{pane_pid}", timeout=6).stdout.rstrip("\n").split("\t")
+    r = _tmux("display-message", "-p", "-t", wid, "#{@tok}\t#{pane_pid}\t#{@relay}", timeout=6).stdout.rstrip("\n").split("\t")
+    if len(r) > 2 and r[2] == "1":
+        # With the relay down a chat on it has no sign-in at all: one that differs from the one in
+        # force, so that it is started again (on the token, by its launcher) like any chat left behind.
+        return _tok_now() if _relay_up() else "relay-down"
     if r and r[0]:
         return r[0]
     try:
@@ -5142,25 +5503,82 @@ def _free(s, w):
 
 
 def login_step(s, w):
-    """One look at one chat: start it again when it runs on a sign-in or a model that is no longer
-    the one in force, or took the model in force where it stood (ADR 0044), and it is free (idle
-    two looks running, nothing held for it, nothing of its own running, no request left open).
-    Returns True when it did."""
+    """One look at one chat: start it again when it runs on a sign-in that is no longer the one in
+    force, or was started by a launcher that left a model pinned in its environment (ADR 0078), or is
+    not on the relay while the relay answers (ADR 0076), and it is free (idle two looks running, nothing held for it, nothing of its own running, no request
+    left open). A model alone is never a reason: a chat takes it where it stands. Returns True
+    when it did."""
     wid, now_tok = w["wid"], _tok_now()
-    if not now_tok or not w["conv"]:
+    if not w["conv"]:
         return False
     if not _free(s, w) or wid in _MOVING_IN_PLACE:
         _MOVING.pop(wid, None)
         return False
-    was = _window_tok(wid)
-    if not ((was and was != now_tok) or _off_model(wid) or _moved_in_place(wid)) or _has_jobs(wid):
+    was, pinned = _window_tok(wid) if now_tok else "", _pinned(wid)
+    # (A chat started before the relay is started again on it once, when free: from then on no swap moves it.)
+    if not ((was and was != now_tok) or pinned or (_relay_up() and not _relayed(wid))) or _has_jobs(wid):
         _MOVING.pop(wid, None)
         return False
     _MOVING[wid] = _MOVING.get(wid, 0) + 1
     if _MOVING[wid] < 2:
         return False
     _MOVING.pop(wid, None)
-    return _restart_chat(w)
+    return _restart_chat(w, really=pinned)
+
+
+def _pinned(wid):
+    """The chat's agent was started by a launcher from before ADR 0078, which left names in its
+    environment holding it and its helpers to one model. Today's writes on the window the names it
+    left (@pins, "none" for none); a chat it started is never started again for them, which would
+    only leave them again."""
+    r = _tmux("display-message", "-p", "-t", wid, "#{@pins}", timeout=6)
+    return r.returncode == 0 and not r.stdout.strip()
+
+
+SWAP_WAIT = int(os.environ.get("CONSOLE_SWAP_WAIT", "600"))
+
+
+def swap_step(s, w, k, now=None):
+    """One look at one chat that is not free: a chat at work on a sign-in that is no longer the one
+    in force is started again on the one in force and carried on (ADR 0070). An agent cannot change
+    its sign-in while it runs, so a swap that waited for each chat to be free never reached the ones
+    that mattered (2026-12-23: seven chats, none moved in an hour). Between two steps it moves at
+    once; with a command, a helper or a shell of its own running it is given SWAP_WAIT to finish
+    them, then moved anyway. What sat unsent in its box is held and sent to it again. True when moved."""
+    now = now or time.time()
+    if _relay_up():
+        return False  # (on the relay a chat is on what is in force; one not on it yet moves when free)
+    wid, now_tok = w["wid"], _tok_now()
+    was = _window_tok(wid) if now_tok and w["conv"] else ""
+    if not was or was == now_tok:
+        k.pop("behind", None)
+        return False
+    if wid in _MOVING_IN_PLACE or time.time() < _TOUCHED.get(wid, 0) or _free(s, w):
+        return False
+    since = k.setdefault("behind", now)
+    pane = _pane(wid) or ""
+    la = _read(wid, pane)
+    if la.get("activity") == "needs-you" or _box(pane) is None:
+        return False
+    h = la.get("helpers") or {}
+    busy = bool(h.get("agents") or h.get("shells") or _has_jobs(wid))
+    if busy and now - since < SWAP_WAIT:
+        return False
+    typed = _in_box(pane)
+    with _READ_LOCK:
+        r = _reader(_transcript(w["conv"]))
+        tail = dict(r["tail"]) if r else None
+    if not _restart_chat(w):
+        return False
+    k.pop("behind", None)
+    if typed and not typed.startswith("/model "):
+        queue_add(s, typed, w["conv"])
+    if tail and tail["open"] and not tail["stopped"]:
+        k.update(moved=now, tries=0, next=0, revive=True, state="will")
+        k.pop("cut", None)
+    elif tail and busy and not tail["stopped"]:
+        k.update(lost=tail["at"], lost_by="swap")
+    return True
 
 
 # --- "sign out every device" reaches what is not a browser session --------------------------
@@ -5213,8 +5631,6 @@ def keeper_loop():
                 for s in _admin_sessions():
                     notify(s, *said)
         with _guard("the keeper"):
-            balance_step()
-        with _guard("the keeper"):
             said = ahead_step()
             if said:
                 for s in _admin_sessions():
@@ -5233,6 +5649,10 @@ def keeper_loop():
                     if not w["conv"]:
                         continue
                     k = _KEEPER.setdefault(w["conv"], {})
+                    if swap_step(s, w, k):
+                        _keeper_log(s, w["conv"], f"moved to the new sign-in while at work, to carry on: {_chat_name(w['conv'])}")
+                        working.append(w["conv"])
+                        continue
                     did = keeper_step(s, w, k)
                     if k.get("saw") or k.get("state") in ("will", "out", "sign-in"):
                         working.append(w["conv"])
@@ -5653,7 +6073,7 @@ def usage_step(wanted, now=None):
     # every model, its own meter, comes with it.
     r = _one_word(FALLBACK if _short(MODEL) != "Fable" and _short(FALLBACK) == "Fable" else MODEL, "--output-format", "stream-json", "--verbose")
     read = _usage_parse(r.stdout if r else "")
-    if not read:
+    if not read or signin_mark() != held["tok"]:
         return False
     keep = {k: w for k, w in wins.items() if k not in read and not _ended(w, now)}
     keep.update({k: dict(w, at=int(now)) for k, w in read.items()})
@@ -5903,8 +6323,8 @@ def signins_now(now=None):
 
 def signin_use(s, name):
     """The operator chose a sign-in on the page: put it in force. Every console follows the file
-    the switch writes (this service takes the backbone's sign-in, without a restart), idle chats
-    within a minute and a chat at work when it finishes. One chosen by hand stays until another is chosen or it stops
+    the switch writes (this service takes the backbone's sign-in, without a restart). Every chat on the
+    relay, and every helper of it, is on it from its next request (ADR 0076). One chosen by hand stays until another is chosen or it stops
     answering (ADR 0031)."""
     name = str(name or "")
     if "usage" not in FEATURES or not LOGIN_SWITCH:
@@ -5981,7 +6401,7 @@ def status(s, conv=""):
         "crew": _crew_view(conv, la["helpers"].get("agents", 0)) if cur else [],
         "queue": queue_list(s, conv),
         # What it is saying right now, between steps: on its screen and not yet in its record.
-        "note": _live_note(pane) if la["activity"] == "working" else "",
+        "note": _live_note(_note_pane(cur["wid"])) if cur and la["activity"] == "working" else "",
         # Whether the chat can be typed into now: with messages held and no input box on its screen
         # (it is starting, or showing something this service cannot read) the page says they wait.
         "box": bool(cur is None or _box(pane or "") is not None or _dialog(pane or "")),
@@ -6154,6 +6574,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                             before=int(before) if before.isdigit() else None))
             if path == "/step":
                 return self._send(200, step(s, conv, q.get("id", [""])[0], q.get("agent", [""])[0]))
+            if path == "/now":
+                return self._send(200, doing_now(s, conv))
             if path == "/turn":
                 return self._send(200, turn(s, conv, q.get("id", [""])[0]))
             if path == "/helpers":

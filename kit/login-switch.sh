@@ -95,8 +95,7 @@ answers() {  # <name> <model>
   out="$(
     cd "$(mktemp -d /tmp/login-switch.XXXXXX)" && chmod 755 . && {
       export CLAUDE_CODE_OAUTH_TOKEN="$tok" HOME="$home" DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-        ANTHROPIC_SMALL_FAST_MODEL="$2" ANTHROPIC_DEFAULT_HAIKU_MODEL="$2" ANTHROPIC_DEFAULT_SONNET_MODEL="$2" \
-        ANTHROPIC_DEFAULT_OPUS_MODEL="$2" CLAUDE_CODE_SUBAGENT_MODEL="$2"
+        ANTHROPIC_SMALL_FAST_MODEL="$2"
       set -- "$CLAUDE" -p "Reply with the single word READY." --model "$2" --effort low --tools "" \
         --no-session-persistence --disable-slash-commands --strict-mcp-config
       if [ -n "$AGENT" ] && [ "$(id -u)" = 0 ]; then timeout 90 runuser -u "$AGENT" -- "$@" || true; else timeout 90 "$@" || true; fi
@@ -125,8 +124,7 @@ reading() {  # <name> <model> <a folder of its own to run in>
   (
     cd "$d" || exit 0
     export CLAUDE_CODE_OAUTH_TOKEN="$tok" HOME="$home" DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-      ANTHROPIC_SMALL_FAST_MODEL="$2" ANTHROPIC_DEFAULT_HAIKU_MODEL="$2" ANTHROPIC_DEFAULT_SONNET_MODEL="$2" \
-      ANTHROPIC_DEFAULT_OPUS_MODEL="$2" CLAUDE_CODE_SUBAGENT_MODEL="$2"
+      ANTHROPIC_SMALL_FAST_MODEL="$2"
     set -- "$CLAUDE" -p "Reply with the single word READY." --model "$2" --effort low --tools "" \
       --no-session-persistence --disable-slash-commands --strict-mcp-config --output-format stream-json --verbose
     if [ -n "$AGENT" ] && [ "$(id -u)" = 0 ]; then timeout 90 runuser -u "$AGENT" -- "$@" || true; else timeout 90 "$@" || true; fi
@@ -157,8 +155,7 @@ ask() {  # <model> [--system <file>] [--stream]
     unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
     if good_token "$tok"; then export CLAUDE_CODE_OAUTH_TOKEN="$tok"; fi
     export HOME="$home" DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-      ANTHROPIC_SMALL_FAST_MODEL="$model" ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model" \
-      ANTHROPIC_DEFAULT_OPUS_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
+      ANTHROPIC_SMALL_FAST_MODEL="$model"
     set -- "$CLAUDE" -p --model "$model" --effort low --tools "" --no-session-persistence --disable-slash-commands --strict-mcp-config
     [ -z "$sys" ] || set -- "$@" --system-prompt-file "$sys"
     [ -z "$stream" ] || set -- "$@" --output-format stream-json --verbose

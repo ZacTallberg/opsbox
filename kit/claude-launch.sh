@@ -113,41 +113,70 @@ while true; do
   # working copy and `ship` records who shipped.
   export CONSOLE_CHAT="$id"
   start=$(date +%s)
-  # Fable always (operator order 2026-12-11, ADR 0005): the main agent, and through the units'
-  # ANTHROPIC_*_MODEL / CLAUDE_CODE_SUBAGENT_MODEL, every model Claude Code would otherwise
-  # pick for itself. Effort is set with the flag, not with emphatic words in the brief.
-  # While the console's own model is out of usage, live/model-override names the one to carry on
-  # with (ADR 0014): every model Claude Code would pick for itself is pointed at it too.
-  # The name "opus" is left meaning Opus for the agent itself, so that `/model opus` typed in the
-  # terminal view is a way out by hand (on 2026-12-18 it answered "Set model to Fable" while Fable
-  # was the model that had run out). Nothing picks that name by itself: helpers are pinned above.
-  model="${CC_MODEL:-claude-fable-5-2}"; menv=(env -u ANTHROPIC_DEFAULT_OPUS_MODEL)
-  # The console's own model as its bring-up names it in $STATE/console-model (ADR 0061: Opus for
-  # everything, Zac 2026-12-23), which outranks the tmux unit's CC_MODEL and pins: changing that
-  # unit ends every conversation. Every model Claude Code would pick for itself follows it.
+  # The model the agent starts on: the console's own, as its bring-up names it in
+  # $STATE/console-model (ADR 0061), else the unit's CC_MODEL; or, while live/model-override names
+  # one (ADR 0014, 0064), that one. Effort is set with the flag, not with emphatic words in the brief.
+  model="${CC_MODEL:-claude-fable-5-2}"
   if [ -s "$STATE/console-model" ]; then
     c="$(head -c 80 "$STATE/console-model" | tr -dc 'A-Za-z0-9._-')"
-    if [ -n "$c" ] && [ "$c" != "$model" ]; then
-      model="$c"
-      menv=(env -u ANTHROPIC_DEFAULT_OPUS_MODEL "ANTHROPIC_SMALL_FAST_MODEL=$c" "ANTHROPIC_DEFAULT_HAIKU_MODEL=$c" "ANTHROPIC_DEFAULT_SONNET_MODEL=$c" "CLAUDE_CODE_SUBAGENT_MODEL=$c")
-    fi
+    [ -n "$c" ] && model="$c"
   fi
-  if [ -s "$LIVE/model-override" ]; then
+  own="$model"
+  # The relay (ADR 0076): with it answering, this agent and its helpers reach Claude through it, and
+  # it puts in the sign-in and the model in force at each request. A swap then reaches this chat
+  # without starting it again, so the agent holds no token and is started on the console's own model.
+  relay=""
+  rp="$(head -c 8 "$STATE/relay-port" 2>/dev/null | tr -dc 0-9)"
+  if [ -n "$rp" ] && (exec 3<>"/dev/tcp/127.0.0.1/$rp") 2>/dev/null; then
+    relay=1
+    export ANTHROPIC_BASE_URL="http://127.0.0.1:$rp"
+    export CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat01-console-relay" _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1
+    unset ANTHROPIC_API_KEY
+  elif [ "${ANTHROPIC_BASE_URL:-}" = "http://127.0.0.1:$rp" ] || [ "${CLAUDE_CODE_OAUTH_TOKEN:-}" = "sk-ant-oat01-console-relay" ]; then
+    # The relay was this loop's last time and is gone now: the sign-in in force, as the backbone holds it.
+    unset ANTHROPIC_BASE_URL _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL
+    t="$(tmux show-environment -g CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null | sed -n 's/^CLAUDE_CODE_OAUTH_TOKEN=//p')"
+    if [ -n "$t" ]; then export CLAUDE_CODE_OAUTH_TOKEN="$t"; else unset CLAUDE_CODE_OAUTH_TOKEN; fi
+    unset t
+  fi
+  if [ -z "$relay" ] && [ -s "$LIVE/model-override" ]; then
     o="$(head -c 80 "$LIVE/model-override" | tr -dc 'A-Za-z0-9._-')"
-    if [ -n "$o" ]; then
-      model="$o"
-      menv=(env "ANTHROPIC_SMALL_FAST_MODEL=$o" "ANTHROPIC_DEFAULT_HAIKU_MODEL=$o" "ANTHROPIC_DEFAULT_SONNET_MODEL=$o" "ANTHROPIC_DEFAULT_OPUS_MODEL=$o" "CLAUDE_CODE_SUBAGENT_MODEL=$o")
-    fi
+    [ -n "$o" ] && model="$o"
   fi
+  # Nothing else about models is fixed when the agent starts (ADR 0078, Zac 2026-12-23: "chats should
+  # NEVER be pinned to any specific model"). The tmux unit still points every model name at Fable
+  # (ADR 0005; changing that unit ends every conversation), and a chat started while Fable stood in
+  # took "opus" to mean Fable for its whole life: its helpers were refused with Fable spent while
+  # Opus had the week. So none of those names reaches the agent, nor a model for its helpers: a
+  # helper runs on the model its chat is on when it starts, which the console moves with /model where
+  # the chat stands, and a model asked for by name is that model. Claude Code's own background model
+  # (a chat's title, a web page's reading) is the console's own model where that is held only by the
+  # week of every model (Opus), and never Fable, whose week of its own can end under a working chat.
+  menv=(env -u ANTHROPIC_MODEL -u ANTHROPIC_DEFAULT_MODEL -u ANTHROPIC_DEFAULT_OPUS_MODEL -u ANTHROPIC_DEFAULT_SONNET_MODEL
+        -u ANTHROPIC_DEFAULT_HAIKU_MODEL -u ANTHROPIC_DEFAULT_FABLE_MODEL -u ANTHROPIC_SMALL_FAST_MODEL
+        -u CLAUDE_CODE_SUBAGENT_MODEL -u CLAUDE_CODE_SUBAGENT_MODEL_FORCE -u CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL)
+  for small in "$own" "${CONSOLE_FALLBACK_MODEL:-}"; do
+    case "$small" in ""|*fable*) ;; *) menv+=("ANTHROPIC_SMALL_FAST_MODEL=$small"); break ;; esac
+  done
   # A console may have a step of its own before its agent starts (CC_LAUNCH_HOOK, a file its bring-up
   # installs, read here): it may change `model`, add to `menv`, and export what Claude should see.
   # What only one console does (another login to fall back to, switches for its own mode) lives there.
   if [ -n "${CC_LAUNCH_HOOK:-}" ] && [ -r "$CC_LAUNCH_HOOK" ]; then . "$CC_LAUNCH_HOOK"; fi
-  [ -n "${TMUX_PANE:-}" ] && tmux set-option -w -t "$TMUX_PANE" @model "$model" 2>/dev/null
+  if [ -n "${TMUX_PANE:-}" ]; then
+    tmux set-option -w -t "$TMUX_PANE" @model "$model" 2>/dev/null
+    # The model names this agent's environment still points somewhere ("none" from this launcher on).
+    # A window without the word holds an agent from a launcher that pinned them all: the console
+    # starts it again once, when it is free (ADR 0078).
+    pins="$("${menv[@]}" env | sed -n 's/^\(ANTHROPIC_DEFAULT_[A-Z]*_MODEL\|ANTHROPIC_MODEL\|CLAUDE_CODE_[A-Z_]*SUBAGENT_MODEL[A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
+    tmux set-option -w -t "$TMUX_PANE" @pins "${pins:-none}" 2>/dev/null
+  fi
   # Which sign-in this chat starts with (its mark, never the token): the control service starts an
   # idle chat again when the sign-in in force is no longer this one. The one in this environment is
   # the one Claude Code signs in with; with none here, live/signin names the one in force (ADR 0071).
-  if [ -n "${TMUX_PANE:-}" ]; then
+  if [ -n "${TMUX_PANE:-}" ] && [ -n "$relay" ]; then
+    tmux set-option -w -t "$TMUX_PANE" @relay 1 2>/dev/null; tmux set-option -wu -t "$TMUX_PANE" @tok 2>/dev/null
+  elif [ -n "${TMUX_PANE:-}" ]; then
+    tmux set-option -wu -t "$TMUX_PANE" @relay 2>/dev/null
     m="${CLAUDE_CODE_OAUTH_TOKEN:-${ANTHROPIC_API_KEY:-}}"
     if [ -n "$m" ]; then m="$(printf %s "$m" | sha256sum | cut -c1-12)"
     else m="$(sed -n 's/.*"mark": *"\([0-9a-f]\{12\}\)".*/\1/p' "$LIVE/signin" 2>/dev/null | head -n 1)"; fi
@@ -156,7 +185,7 @@ while true; do
   # The shells the agent starts hold neither sign-in (ADR 0071): bash reads the file BASH_ENV names
   # before it runs anything, and this one takes both away, and itself, so that a shell started on
   # purpose with a key of its own keeps it. Claude Code itself keeps the sign-in it starts with.
-  if printf 'unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY BASH_ENV\n' > "$LIVE/bash-env.$$" 2>/dev/null \
+  if printf 'unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BASE_URL BASH_ENV\n' > "$LIVE/bash-env.$$" 2>/dev/null \
     && mv -f "$LIVE/bash-env.$$" "$LIVE/bash-env"; then
     menv+=("BASH_ENV=$LIVE/bash-env")
   fi
@@ -175,10 +204,10 @@ while true; do
   esac
   effort=(--effort "$e")
   [ -n "${effort[1]}" ] || effort=()
-  # Helpers work at the top effort whatever the chat's own is (ADR 0062, Zac 2026-12-23: helpers must
+  # Helpers have an effort of their own, `high` as the chats have (ADR 0083; `max` before, ADR 0062: they must
   # be as capable as a main chat, the highest quality): without this they took the chat's, `medium`
   # in the usage trial. live/subagent-effort, when it holds a level, is used in its place.
-  se="${CC_SUBAGENT_EFFORT-max}"
+  se="${CC_SUBAGENT_EFFORT-high}"
   case "$(head -c 12 "$LIVE/subagent-effort" 2>/dev/null | tr -dc 'a-z')" in
     low|medium|high|xhigh|max) se="$(head -c 12 "$LIVE/subagent-effort" | tr -dc 'a-z')" ;;
   esac
