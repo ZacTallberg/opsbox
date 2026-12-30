@@ -76,8 +76,10 @@ You do not follow these files by hand. You give them to an agent and answer its 
 
 1. Have a machine with **Ubuntu 24.04** you can SSH into with sudo (a spare PC, a mini PC, a VM, a VPS),
    a **domain whose DNS is on Cloudflare**, and a **Claude Pro, Max or Team subscription**.
-2. On that machine, start Claude Code (`npm install -g @anthropic-ai/claude-code`, then `claude`).
-3. Paste the prompt in **[PROMPT.md](PROMPT.md)**.
+2. Have an invitation. The repository is private, so the one who gave you this sends you
+   **[PROMPT.md](PROMPT.md)** with a key of your own in it: one block to paste in a terminal on that
+   machine, which fetches the kit and starts Claude Code.
+3. Paste the prompt from the same page into Claude Code.
 
 The agent reads this repository, looks at your machine, installs everything that makes sense there, and
 stops only for the handful of things that have to be you: **[docs/HUMAN-STEPS.md](docs/HUMAN-STEPS.md)**
@@ -111,6 +113,11 @@ of, the one its author uses every day, at the commit named in `KIT-SOURCE` ([doc
   command and what it printed, or the change line by line.
 - Messages sent while the agent is busy are held and delivered in order; "Send now" cuts in.
 - A chat that was cut off (a crash, an API error, a reboot) is picked up again by itself.
+- How much of your subscription's week is left is drawn beside the menu. When the model you chose has
+  spent its share, every chat and helper carries on with the stand-in at its next request, and goes back
+  when the first is there again; nothing is restarted and nothing is lost
+  ([docs/ADR/K013](docs/ADR/K013-every-agent-reaches-claude-through-a-relay.md)).
+- A long step shows what is happening on it while it runs.
 - Notifications to your own browser or phone when a chat finishes, needs you, or stops.
 - A chat at work always says so: the page does not trust one reading of the screen to call it stopped.
 - An agent that freezes is named within a minute ("Not responding") and started again by itself on
@@ -179,7 +186,8 @@ should treat a machine that is different or already in use.
   instructions in English. Use a long password; the console will not open until its second step is
   set up. Read **[docs/SECURITY.md](docs/SECURITY.md)**: what protects it, what that cannot promise,
   and what an independent review found that is still open.
-- **It spends your subscription.** Every chat, subagent and background request uses the model you chose.
+- **It spends your subscription.** Every chat, subagent and background request uses the model you chose: Claude Fable 5.2, with Claude Opus 5.6 while Fable is
+  spent, unless you set another.
 - **Your Claude plan's terms apply.** This runs Claude Code under your own subscription on your own
   machine for your own use. Sharing one subscription between people is not what it is for.
 - **It reads Claude Code's screen.** The console tells "working" from "waiting" by reading the CLI's own

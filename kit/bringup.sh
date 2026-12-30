@@ -25,13 +25,15 @@ U="${OPSBOX_AGENT_USER:-opsagent}"
 APP="${OPSBOX_OPS_APP:-ops}"
 HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"
 OPERATOR="${OPSBOX_OPERATOR:-operator}"
-MODEL="${OPSBOX_MODEL:-claude-opus-5-6}"
+MODEL="${OPSBOX_MODEL:-claude-fable-5-2}"
 EFFORT="${OPSBOX_EFFORT:-high}"
 FLAGS="${OPS_CLAUDE_FLAGS:-${OPSBOX_CLAUDE_FLAGS:---permission-mode auto}}"
 FALLBACK="${OPSBOX_FALLBACK_MODEL:-}"
 ASK_WAIT="${OPSBOX_ASK_WAIT:-180}"
 TERM_PORT="${OPSBOX_TERM_PORT:-7795}"
 API_PORT="${OPSBOX_API_PORT:-7796}"
+RELAY_PORT="${OPSBOX_RELAY_PORT:-7790}"
+FEATURES="${OPSBOX_FEATURES-usage}"
 MAX_LIVE="${OPSBOX_MAX_LIVE:-8}"
 MEMORY_MAX="${OPSBOX_MEMORY_MAX:-}"
 RESTRICTED="${OPSBOX_RESTRICTED_USERS:-}"
@@ -41,6 +43,9 @@ CTRL=$H/claude-control
 STORAGE=/var/lib/dokku/data/storage/$APP
 ORIGIN_RE="^https://$(printf '%s' "$HOST" | sed 's/\./\\./g')\$"
 [ "$API_PORT" -gt "$TERM_PORT" ] || { echo "FATAL: OPSBOX_API_PORT must be above OPSBOX_TERM_PORT" >&2; exit 1; }
+if [ "$RELAY_PORT" -ge "$TERM_PORT" ] && [ "$RELAY_PORT" -le "$API_PORT" ]; then
+  echo "FATAL: OPSBOX_RELAY_PORT must be outside OPSBOX_TERM_PORT to OPSBOX_API_PORT" >&2; exit 1
+fi
 
 for f in *.sh *.py; do sed -i 's/\r$//' "$f"; done
 
@@ -81,7 +86,9 @@ install -d -o "$U" -g "$U" -m 755 "$CTRL/live" "$CTRL/owners"
 # unit on daemon-reload, so they can be corrected without ending anyone's conversation.
 backbone_sig() { { cat "$CTRL/tmux-backbone.sh" || true; grep -vE '^(#|Memory[A-Za-z]*=|OOMPolicy=|$)' /etc/systemd/system/opsbox-tmux.service || true; } 2>/dev/null | sha256sum; }
 BACKBONE_BEFORE=$(backbone_sig)
-for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh login-apply.sh login-switch.sh box-health.sh box-tidy.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh login-apply.sh login-switch.sh claude-relay.py box-health.sh box-tidy.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+# The console's own model, where the launcher and the relay read it.
+printf '%s\n' "$MODEL" > "$CTRL/console-model"; chmod 644 "$CTRL/console-model"
 touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
 # What every chat ships with and works in: `ship <app>` and `chatwork <repo>` (see each file's head).
 install -o root -g root -m 755 ship.sh /usr/local/bin/ship
@@ -275,7 +282,7 @@ pre.append({"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [{"type": "command"
             "command": "/usr/bin/env OPERATOR_GUARD_UNIT=opsbox-tmux OPERATOR_GUARD_SETTINGS=0 OPERATOR_GUARD_KEEP=%s /usr/bin/python3 /usr/local/lib/opsbox/operator-guard.py"
                        % shlex.quote(os.environ.get("GUARD_KEEP", ""))}]})
 step = [{"type": "command", "timeout": 5, "command": "/usr/bin/python3 /usr/local/lib/opsbox/step-nudge.py"}]
-pre.append({"matcher": "Agent|Task", "hooks": step})
+pre.append({"matcher": "Agent|Task|Bash", "hooks": step})
 d["hooks"]["PreToolUse"] = pre
 d["hooks"]["PostToolUse"] = [g for g in d["hooks"].get("PostToolUse") or []
                              if not any("step-nudge.py" in h.get("command", "") for h in g.get("hooks", []))] + [{"matcher": "*", "hooks": step}]
@@ -392,7 +399,7 @@ $pin
 Environment=\"CC_CLAUDE_FLAGS=$FLAGS\"
 Restart=always
 RestartSec=3"
-# Only the backbone holds the sign-in to Claude (docs/ADR/00XX): the bridge and the control service
+# Only the backbone holds the sign-in to Claude (docs/ADR/K013): the bridge and the control service
 # hold none, so nothing they start can read it. What the control service asks of Claude goes through
 # the switch, which reads the one in force as root, and live/signin names it, never the token.
 services="$(printf '%s\n' "$common" | grep -vx 'EnvironmentFile=-/etc/opsbox/claude.env')"
@@ -444,6 +451,9 @@ Requires=opsbox-firewall.service
 Type=simple
 $services
 Environment=API_PORT=$API_PORT
+# How much of the subscription's week is left, drawn in the console and told before it runs out: one
+# small request now and then while a chat is at work (OPSBOX_FEATURES; empty turns it off).
+Environment=CONSOLE_FEATURES=$FEATURES
 Environment=HEALTH_HOST=$HOST APP_SLUG=$APP CONSOLE_MAX_LIVE=$MAX_LIVE
 Environment=CONSOLE_SIGNOUT_MARK=$SIGNOUT_MARK
 # The name nginx hands requests on under: the service answers to it and to this machine only.
@@ -517,6 +527,28 @@ RemainAfterExit=yes
 Restart=on-failure
 RestartSec=10
 ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOX CONSOLE_FW_SERVE=$U /bin/bash $CTRL/console-firewall.sh $TERM_PORT $API_PORT $U
+# The relay to Claude: the agent's alone (docs/ADR/0076).
+ExecStart=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOXRELAY CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root /bin/bash $CTRL/console-firewall.sh $RELAY_PORT $RELAY_PORT $U
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# The relay to Claude (docs/ADR/0076): every agent and helper reaches Claude through it, and it puts in
+# the sign-in and the model in force at each request, so a change of either restarts nobody. It runs as
+# root and the token stays with it. It is never in the tmux unit: the backbone's text is unchanged.
+cat > /etc/systemd/system/opsbox-claude-relay.service <<UNIT
+[Unit]
+Description=Operator console: relay to Claude with the sign-in and model in force
+After=network-online.target opsbox-firewall.service
+Before=opsbox-tmux.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I $CTRL/claude-relay.py $RELAY_PORT /etc/opsbox/claude.env $CTRL/live/model-override $CTRL/console-model
+Restart=always
+RestartSec=1
 
 [Install]
 WantedBy=multi-user.target
@@ -525,7 +557,7 @@ UNIT
 # The sign-in to Claude is the one file /etc/opsbox/claude.env. When it changes, the backbone's
 # environment follows by itself (login-apply.sh), live/signin then names the new one, and the control
 # service moves each chat over once it is idle. Nobody has to restart anything by hand. No service is
-# named to it: the two that used to hold the sign-in hold none (docs/ADR/00XX).
+# named to it: the two that used to hold the sign-in hold none (docs/ADR/K013).
 cat > /etc/systemd/system/opsbox-login.service <<UNIT
 [Unit]
 Description=Operator console: follow a changed sign-in to Claude
@@ -581,7 +613,7 @@ Description=Operator console: clear what the box's own work left behind
 [Service]
 Type=oneshot
 Nice=10
-Environment=KIT_KINDS=opsbox-kit
+Environment=KIT_KINDS=opsbox-kit TMP_DAYS=10
 ExecStart=/bin/bash $CTRL/box-tidy.sh
 UNIT
 cat > /etc/systemd/system/opsbox-box-tidy.timer <<UNIT
@@ -614,6 +646,15 @@ systemctl disable -q --now opsbox-box-notices.path 2>/dev/null || true
 rm -f /etc/systemd/system/opsbox-box-notices.path /etc/systemd/system/opsbox-box-notices.service
 systemctl start --no-block opsbox-box.service
 /usr/local/bin/opsbox-key take "$KEYS"
+# The relay is up before the backbone, and is started again only when it changed: a restart cuts the
+# answers on their way through it.
+systemctl enable -q opsbox-claude-relay.service
+relay_sig="$(cat "$CTRL/claude-relay.py" /etc/systemd/system/opsbox-claude-relay.service | sha256sum)"
+if [ "$(cat "$CTRL/.relay-started" 2>/dev/null)" != "$relay_sig" ] || ! systemctl is-active -q opsbox-claude-relay.service; then
+  systemctl restart opsbox-claude-relay.service
+  printf '%s\n' "$relay_sig" > "$CTRL/.relay-started"
+fi
+printf '%s\n' "$RELAY_PORT" > "$CTRL/relay-port"
 systemctl enable -q opsbox-tmux.service opsbox-termd.service opsbox-api.service
 if [ "$(backbone_sig)" != "$BACKBONE_BEFORE" ] \
    || ! systemctl is-active -q opsbox-tmux.service; then
@@ -629,7 +670,7 @@ systemctl enable -q --now opsbox-login.path
 bash "$CTRL/login-apply.sh" "$U" ops 2>&1 | sed 's/^/   /' \
   || echo "   WARN: the sign-in to Claude was not applied (the line above says why); the rest is installed"
 sleep 2
-for s in opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
+for s in opsbox-claude-relay opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
 
 # The routes hand requests to the app's own container, so they are written once it has one: an app
 # that exists but was never deployed (a first ship that failed) is treated as not there yet, where
@@ -710,12 +751,18 @@ for a in $(getent passwd | awk -F: '$3 >= 1000 && $3 < 65000 {print $1}') nobody
   [ "$a" = "$U" ] && continue
   id "$a" >/dev/null 2>&1 || continue
   others=$((others + 1))
-  for port in $TERM_PORT $API_PORT; do
+  for port in $TERM_PORT $API_PORT $RELAY_PORT; do
     if sudo -u "$a" curl -s -m 3 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
       echo "FATAL: the $a account can reach operator console port $port" >&2; exit 1
     fi
   done
 done
+# The relay holds the sign-in, so its port is the agent's and root's alone; nginx has no business there.
+if id www-data >/dev/null 2>&1 && sudo -u www-data curl -s -m 3 -o /dev/null "http://127.0.0.1:$RELAY_PORT/" 2>/dev/null; then
+  echo "FATAL: the www-data account can reach the relay to Claude on port $RELAY_PORT" >&2; exit 1
+fi
+if sudo -u "$U" bash -c "exec 3<>/dev/tcp/127.0.0.1/$RELAY_PORT" 2>/dev/null; then echo "   the relay to Claude answers $U on port $RELAY_PORT, and no other account"
+else echo "   WARN: the relay to Claude does not answer $U on port $RELAY_PORT (journalctl -u opsbox-claude-relay); chats use the sign-in directly" >&2; fi
 echo "   nginx reaches ports $TERM_PORT-$API_PORT; $others other accounts on the box cannot"
 printf '{"at": "bring-up check"}\n' | sudo -u "$U" tee -a "$ALOG" >/dev/null || { echo "FATAL: the agent cannot add to $ALOG" >&2; exit 1; }
 if [ "$APPEND_ONLY" = 1 ]; then

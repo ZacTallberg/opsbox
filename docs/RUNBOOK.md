@@ -57,7 +57,9 @@ the page shows (a one-time code, not the token), and it stores the token without
 how this was done on the box this kit came from, when one account ran out of usage mid-task.
 
 **When usage runs out:** the console says so on the chat, and the keeper retries for hours. Nothing is
-lost. Either wait for the limit to reset, switch account as above, or change model below.
+lost. With `OPSBOX_FALLBACK_MODEL` set (new boxes have it), every chat carries on with that model at its
+next request and returns by itself. Otherwise wait for the limit to reset, switch account as above, or
+change model below.
 
 **A spare account, so that nobody has to be there** ([K008](ADR/K008-the-box-watches-itself-and-a-spare-sign-in.md)):
 if you have a second Claude subscription, run `claude setup-token` signed in as it, then
@@ -66,8 +68,7 @@ if you have a second Claude subscription, run `claude setup-token` signed in as 
     sudo opsbox-setup agent sign-ins           # every sign-in kept, in order, and which is in force
 
 From then on, when the account in force runs out of usage or its token stops working, the console
-moves every chat to the next one that answers (an idle chat within a minute, a chat at work when its
-step ends) and goes back to the first when it is good again. No token is shown by either command.
+moves every chat to the next one that answers, at each one's next request, and goes back to the first when it is good again. No token is shown by either command.
 
 ## Changing the model or how freely the agent acts
 
@@ -140,7 +141,8 @@ check and ships the app and the kit; each ship puts the previous one back if it 
 taken back out with it. Code taken this way runs as root on your box: it comes only over https or ssh,
 and a version that does not continue the last one taken is refused ([SECURITY.md](SECURITY.md)). If the
 repository is private, `sudo opsbox-setup updates key` gives the box a key of its own and points its
-upstream at it over ssh; add the key it prints to the repository as a read-only deploy key (K009). In a
+upstream at it over ssh; add the key it prints to the repository as a read-only deploy key (K009). A
+box installed from an invitation has its key already (K014). In a
 chat, "update yourself from upstream" does the same. Changes you or your agent made are kept. Where one
 of them and an upstream change touch the same lines, nothing is merged and the files are named: ask
 the agent to settle them by reading both. The files in `KIT-SOURCE` are made upstream; the checks

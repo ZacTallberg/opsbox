@@ -17,6 +17,9 @@
     │   opsbox-api     console_api.py: reads chats, sends messages, queue, keeper, push  │
     │   opsbox-termd   term_server.py: the raw terminal view over a WebSocket            │
     │   opsbox-firewall  only root, nginx and the agent may reach 7795-7796              │
+    │ as root:                                                                           │
+    │   opsbox-claude-relay  127.0.0.1:7790, the agent's alone: every request to Claude  │
+    │                  goes through it and gets the sign-in and model in force           │
     │                                                                                    │
     │ dokku: one container per app · /srv/git: bare repositories · cloudflared: the tunnel│
     └────────────────────────────────────────────────────────────────────────────────────┘
@@ -80,6 +83,8 @@ The agent has passwordless sudo. Everything below exists to make sure only the o
 - **Nothing is exposed but the tunnel.** ufw allows SSH; the public reaches nginx only through
   Cloudflare; nginx gives no answer for names no app claimed.
 - **Secrets stay in files root owns.** The token never appears on a command line or in the settings file.
+  Chats reach Claude through a relay that runs as root and puts the token in, so no chat holds it; the
+  relay's port is closed to every account but root and the agent.
   Repositories in `/srv/git` refuse pushes that contain key material.
 - **A record the agent cannot rewrite.** Every command, edit and fetch is appended to the action log
   before it runs. The file is append-only for the agent's account; with `OPSBOX_ACTION_LOG_COPY` set, a

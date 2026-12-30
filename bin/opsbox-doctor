@@ -23,7 +23,7 @@ if [ ! -r "$CONF" ]; then fail "$CONF is missing: nothing is installed (install/
 # shellcheck disable=SC1090
 . "$CONF"
 APP="${OPSBOX_OPS_APP:-ops}"; HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"; U="${OPSBOX_AGENT_USER:-opsagent}"
-OPERATOR="${OPSBOX_OPERATOR:-operator}"; TP="${OPSBOX_TERM_PORT:-7795}"; AP="${OPSBOX_API_PORT:-7796}"
+OPERATOR="${OPSBOX_OPERATOR:-operator}"; TP="${OPSBOX_TERM_PORT:-7795}"; AP="${OPSBOX_API_PORT:-7796}"; RP="${OPSBOX_RELAY_PORT:-7790}"
 ok "domain $OPSBOX_DOMAIN · console https://$HOST · agent $U · operator '$OPERATOR' · model ${OPSBOX_MODEL:-?}"
 info "opsbox commands from commit $(cat /usr/local/share/opsbox/VERSION 2>/dev/null || echo '?')"
 page() { local p=$1; shift; curl -s -m 10 "$@" -H "Host: $HOST" -H "X-Forwarded-Proto: https" "http://127.0.0.1$p"; }
@@ -86,13 +86,14 @@ else
 fi
 
 sec "console services"
-for s in opsbox-tmux opsbox-termd opsbox-api; do
+for s in opsbox-claude-relay opsbox-tmux opsbox-termd opsbox-api; do
   if systemctl is-active -q "$s"; then ok "$s running"; else fail "$s is not running: journalctl -u $s -n 30"; fi
 done
 c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TP/healthz"); [ "$c" = 200 ] && ok "terminal bridge healthy (:$TP)" || fail "terminal bridge /healthz answered ${c:-nothing}"
 c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AP/status"); [ "$c" = 403 ] && ok "control plane refuses a request with no signed-in operator (:$AP)" || fail "control plane answered ${c:-nothing} to an anonymous request (want 403)"
-if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ":($TP|$AP)$" | grep -vq '^127\.0\.0\.1:'; then fail "a console port listens beyond loopback"; else ok "console ports listen on loopback only"; fi
+if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ":($TP|$AP|$RP)$" | grep -vq '^127\.0\.0\.1:'; then fail "a console port listens beyond loopback"; else ok "console ports listen on loopback only"; fi
 if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$AP/" 2>/dev/null; then fail "another account on the box can reach the console's ports (opsbox-firewall.service)"; else ok "other accounts on the box are refused the console's ports"; fi
+if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$RP/" 2>/dev/null; then fail "another account on the box can use your Claude sign-in through the relay on :$RP (opsbox-firewall.service)"; else ok "other accounts on the box are refused the relay to Claude (:$RP)"; fi
 # One file a month; an install from before that has the single file.
 ALOG=/var/log/opsbox/actions-$(date -u +%Y-%m).jsonl; [ -e "$ALOG" ] || ALOG=/var/log/opsbox/actions.jsonl
 if [ -e "$ALOG" ]; then

@@ -39,11 +39,17 @@ for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush
   grep -q "for f in .*$f.*; do install" "$b" || { echo "FAIL: bringup.sh does not install $f"; exit 1; }
 done
 # The box's watch, tidy, guard, nudge and spare sign-in (docs/ADR/K008).
-for f in login-switch.sh box-health.sh box-tidy.sh; do
+for f in login-switch.sh claude-relay.py box-health.sh box-tidy.sh; do
   grep -q "for f in .*$f.*; do install" "$b" || { echo "FAIL: bringup.sh does not install $f"; exit 1; }
 done
 grep -q 'enable -q --now opsbox-box-health.timer opsbox-box-tidy.timer' "$b" && grep -q 'kernel.panic = 10' "$b" && grep -q 'CONSOLE_LOGIN_SWITCH=sudo -n' "$b" \
   || { echo "FAIL: bringup.sh does not start the box's watch and tidy, restart on a panic, or name the sign-in switcher"; exit 1; }
+# The relay to Claude (docs/ADR/K013): it holds the sign-in, so its port is the agent's alone, it is up
+# before the backbone, and it is never in the backbone's own text.
+grep -q 'claude-relay.py $RELAY_PORT /etc/opsbox/claude.env $CTRL/live/model-override $CTRL/console-model' "$b" && grep -q 'enable -q opsbox-claude-relay.service' "$b" \
+  && grep -q '"$CTRL/relay-port"' "$b" && grep -q '> "$CTRL/console-model"' "$b" || { echo "FAIL: bringup.sh does not start the relay, or does not tell the launcher its port and the console's model"; exit 1; }
+grep -q 'CONSOLE_FW_CHAIN=OPSBOXRELAY .*CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root .*console-firewall.sh $RELAY_PORT $RELAY_PORT $U' "$b" || { echo "FAIL: another account could use the operator's Claude sign-in through the relay"; exit 1; }
+python3 "$tmp/tools/test_claude_relay.py" "$tmp/kit/claude-relay.py"
 python3 "$tmp/tools/test_operator_guard.py" "$tmp/kit/operator-guard.py"
 python3 "$tmp/tools/test_step_nudge.py" "$tmp/kit/step-nudge.py"
 # The guard as this kit sets it: its own tmux unit is kept, and the agent's settings are its own.

@@ -154,23 +154,38 @@ case "$cmd" in
     ;;
   verify)
     grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$TOKFILE" || die "no token in $TOKFILE yet: sudo install/30-agent.sh token"
-    model="${OPSBOX_MODEL:-claude-opus-5-6}"
-    say "one real request: model $model, effort ${OPSBOX_EFFORT:-high}"
+    model="${OPSBOX_MODEL:-claude-fable-5-2}"; spare="${OPSBOX_FALLBACK_MODEL:-}"
+    say "one real request: model $model"
     # As nobody, in an empty folder, with nothing saved: the answer says only whether the token and model work.
     d=$(mktemp -d); chmod 755 "$d"; chown nobody "$d"
-    set +e
-    # The token goes down in the environment, which other accounts cannot read; a command line they can.
-    out=$(cd "$d" && set -a && . "$TOKFILE" && set +a && \
-      runuser -u nobody -- env HOME="$d" DISABLE_AUTOUPDATER=1 \
-        timeout 120 claude -p "Reply with the single word READY." --model "$model" --effort low --tools "" \
-        --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
-    rc=$?
-    set -e
+    ask() { # one word from the model named, into $out and $rc
+      # The token goes down in the environment, which other accounts cannot read; a command line they can.
+      out=$(cd "$d" && set -a && . "$TOKFILE" && set +a && \
+        runuser -u nobody -- env HOME="$d" DISABLE_AUTOUPDATER=1 \
+          timeout 120 claude -p "Reply with the single word READY." --model "$1" --effort low --tools "" \
+          --no-session-persistence --disable-slash-commands --strict-mcp-config 2>&1)
+      rc=$?
+      [ $rc = 0 ] && printf '%s' "$out" | grep -q READY
+    }
+    spare_ok=0
+    if ask "$model"; then ok=1; else
+      ok=0; said=$out; said_rc=$rc
+      if [ -n "$spare" ] && [ "$spare" != "$model" ] && ask "$spare"; then spare_ok=1; fi
+      out=$said; rc=$said_rc
+    fi
     rm -rf "${d:?}"
-    if [ $rc = 0 ] && printf '%s' "$out" | grep -q READY; then
+    if [ $ok = 1 ]; then
       note "the subscription answered with $model: READY"
     else
       printf '%s\n' "$out" | tail -5 | sed 's/^/    | /'
+      # The token works and the first model does not: either the plan has no such model, or its share
+      # of the week is spent. The lines above say which, and only the first needs a setting changed.
+      if [ $spare_ok = 1 ]; then
+        note "the token works: $spare answered READY, and $model did not (the lines above say why)."
+        note "If its usage is spent, leave the settings: chats run on $spare until it is back."
+        note "If your plan does not include $model, set OPSBOX_MODEL=$spare in $CONF and run this again."
+        exit 0
+      fi
       die "the request failed (exit $rc). A model the plan does not include, an expired or mistyped token, or a usage limit: the lines above are what Claude Code said. Set OPSBOX_MODEL in $CONF (for example 'opus' or 'sonnet') if the model is the problem"
     fi
     ;;

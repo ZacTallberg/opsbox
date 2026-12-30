@@ -42,5 +42,10 @@ else
   git -C "$work" remote add upstream "$url"
 fi
 echo "upstream: $url"
+# A key that came with an invitation (docs/ADR/K014) is on the repository already.
+if GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10" timeout 30 git -C "$work" ls-remote -q upstream HEAD </dev/null >/dev/null 2>&1; then
+  echo "This box can read it already: opsbox-update --check"
+  exit 0
+fi
 echo "Add this as a read-only deploy key on $repo, then: opsbox-update --check"
 cat "$key.pub"

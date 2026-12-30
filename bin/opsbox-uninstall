@@ -44,7 +44,7 @@ elif [ "${OPSBOX_UNINSTALL_CONFIRM:-}" != "$(hostname)" ]; then
 fi
 set +e
 for u in $units cloudflared.service; do systemctl disable -q --now "$u" 2>/dev/null; done
-for c in OPSBOX OPSBOXS; do
+for c in OPSBOX OPSBOXS OPSBOXRELAY OPSBOXRELAYS; do
   iptables -S OUTPUT 2>/dev/null | grep -- "-j $c\$" | sed 's/^-A/-D/' | while read -r r; do iptables $r; done
   iptables -F "$c" 2>/dev/null; iptables -X "$c" 2>/dev/null
 done

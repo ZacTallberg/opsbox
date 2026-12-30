@@ -33,9 +33,8 @@ on the box first and through Cloudflare once the tunnel exists.
   outbound internet and nothing inbound: no port forwarding, no static address.
 - **A way in:** an account with `sudo` that you can reach with SSH (or a keyboard). The install creates
   a separate account for the agent; yours stays yours.
-- **Claude Code on it,** to run the install: `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -`,
-  `sudo apt-get install -y nodejs`, `sudo npm install -g @anthropic-ai/claude-code`, then `claude` and
-  sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
+- **Claude Code on it,** to run the install: the first block of [PROMPT.md](../PROMPT.md) puts it there
+  (`curl -fsSL https://claude.ai/install.sh | bash`) and starts it; sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
 
 ## 1. The domain's DNS on Cloudflare
 
@@ -92,8 +91,9 @@ not an API key and nothing is billed per request.
    shown, and it is stored in `/etc/opsbox/claude.env`, readable by root only.
 
 The agent then runs `sudo install/30-agent.sh verify`, which makes one real request and says exactly
-what came back. If your plan does not include the configured model, that is where you find out: set
-`OPSBOX_MODEL` in `/etc/opsbox/opsbox.env` (for example `opus` or `sonnet`) and verify again.
+what came back. If your plan does not include the configured model (`claude-fable-5-2`), that is where you
+find out: it tries the stand-in as well, and says which `OPSBOX_MODEL` line to put in
+`/etc/opsbox/opsbox.env` before verifying again.
 
 Switching to another Claude account later is the same four steps, with `sudo opsbox-setup agent token`
 for the last one (it runs the box's current script; the folder you installed from grows old). The

@@ -1,6 +1,6 @@
 # K009: A private kit is read with each box's own key
 
-Date: 2026-12-23. Status: accepted.
+Date: 2026-12-23. Status: accepted; amended by K014.
 
 ## Context
 Zac made the kit's GitHub repository private on 2026-12-22 ("make it private from my GitHub").

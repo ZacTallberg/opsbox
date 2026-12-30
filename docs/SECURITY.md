@@ -21,6 +21,9 @@ Report a weakness to the address in the repository's profile, not in a public is
   rule admits only root, nginx and the agent's account, nginx asks the app about every request before
   passing it on, sets the header that names the operator itself, refuses a foreign `Origin`, and does
   not pass the visitor's cookie along.
+- **The relay to Claude** holds your subscription's sign-in and puts it into each request, so an agent
+  and the commands it runs hold none. Its port is open to root and the agent's account and refused to
+  every other, or another account could spend your subscription.
 - **What the agent prints is words, never page.** Text from the agent, or from a web page or search it
   passes on, cannot add styles, forms or controls to the console.
 - **Other accounts and app containers** cannot read the agent's home, the console's database, the action

@@ -1,16 +1,43 @@
 # The prompt
 
-Paste everything in the box below into Claude Code running **on the machine that will become the box**
-(or on your own computer if you would rather it work over SSH: say so in the first line and give it the
-SSH address). Replace the two things in CAPITALS first.
+The kit's repository is private, so it is given to people one at a time: whoever invited you sends this
+page with a key in it that is yours, can only read the kit, and can be taken back
+([docs/ADR/K014](docs/ADR/K014-an-invitation-is-a-key-of-its-own.md)). There are two things to paste.
+
+**First, have ready:** a machine with Ubuntu 24.04 (x86_64, 4 GB of memory or more, 40 GB of disk) that
+you can reach with SSH and that has `sudo`; a domain whose DNS is on Cloudflare (the free plan); a paid
+Claude subscription. [docs/HUMAN-STEPS.md](docs/HUMAN-STEPS.md) says more about each.
+
+## 1. In a terminal on that machine
+
+This puts your key in place, fetches the kit and Claude Code, and starts Claude Code in the kit's
+folder. Sign in to Claude when it asks. Paste it in the terminal, not into a chat: the key is in it.
+
+```
+{
+command -v git >/dev/null && command -v curl >/dev/null || { sudo apt-get update && sudo apt-get install -y git curl; }
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+( umask 077; cat > ~/.ssh/opsbox_invite ) <<'KEY'
+INVITATION-KEY
+KEY
+echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/opsbox_known_hosts
+git clone -c opsbox.invitekey="$HOME/.ssh/opsbox_invite" -c core.sshCommand="ssh -i $HOME/.ssh/opsbox_invite -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/opsbox_known_hosts -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes" git@github.com:ZacTallberg/opsbox.git ~/opsbox &&
+{ command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash; } &&
+cd ~/opsbox && PATH="$HOME/.local/bin:$PATH" claude
+}
+```
+
+## 2. In Claude Code
+
+Replace the two things in CAPITALS and paste it all.
 
 ```
 Set up an "opsbox" on this machine: a self-hosted app platform with a browser console where I can ask
 a Claude agent to build, change and deploy apps on my own domain. Everything you need is in the
-repository https://github.com/ZacTallberg/opsbox. Clone it to ~/opsbox and work from it.
+repository in this folder, ~/opsbox. Work from it.
 
 My domain is MY-DOMAIN (its DNS is on Cloudflare, or will be: check, and walk me through moving it if
-not). I want to sign in to the console as MY-USERNAME.
+not). I want to sign in to the console as MY-USERNAME. If either of those is still in capitals, ask me.
 
 How to work:
 
