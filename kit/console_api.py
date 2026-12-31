@@ -152,6 +152,13 @@ _DIALOG_ON_YES = re.compile(r"^\s*No\s*\n\s*❯\s*Yes\s*$", re.M)
 # "Allow this read outside the working directories?" is what auto mode asks the first time a file
 # tool reaches outside the work folder (tools/fixtures/claude-2.1.322-read-outside.txt).
 _DIALOG_ASK = re.compile(r"^\s*(Do you want[^?]*\?|Would you like[^?]*\?|Allow this [^?]*\?|.*requires confirmation.*)\s*$", re.I)
+# Two questions Claude Code draws in other shapes since 2.1.358 (tools/fixtures/claude-2.1.358-*). One that
+# comes while text sits unsent in the input box is drawn over the box, with no cursor on an answer:
+# keys go to the text until it is sent or put aside. And a usage limit is followed by a question of
+# its own, what to do until the reset, in place of the input box.
+_DRAFT_HINT = re.compile(r"^\s*Send or clear your message to answer\b", re.I)
+_DRAFT_YES = re.compile(r"^\s*1\.\s*Yes\b")
+_LIMIT_ROW = re.compile(r"^\s*(?:❯\s*)?\d\.\s*Stop and wait for (?:the )?limit to reset\b", re.I)
 _CHROME = re.compile(r"bypass permissions|shift\+tab|for shortcuts|auto-?accept|"
                      r"^\?|^/|esc to (cycle|undo)|tokens used|ctrl\+", re.I)
 
@@ -196,14 +203,36 @@ def _box(text):
     return lines[:top], inside, under
 
 
+def _over_draft(text):
+    """The screen above the input box, when a question waits there for the text in the box to be sent
+    or put aside; else None."""
+    box = _box(text)
+    above = [l for l in box[0] if l.strip()] if box else []
+    return "\n".join(box[0]) if above and _DRAFT_HINT.match(above[-1]) else None
+
+
+def _limit_menu(text):
+    """True while Claude Code asks what to do about a usage limit it has just reached. It is no
+    question for the admin: the console moves the chat on, or waits, by itself."""
+    foot = _foot(text, 16)
+    return bool(foot and _DIALOG_HINT.search(foot[-1]) and any(_LIMIT_ROW.match(l) for l in foot[-6:-1]))
+
+
 def _dialog(text):
     """The question Claude Code is asking in place of its input box, or None.
 
     A dialog ends the screen with its key hints ("Esc to cancel · Tab to amend") and has no input box
     or mode line under it. `approve` is true when it is an approval with the cursor on "1. Yes", where
-    Enter means yes, or one with "No" and "Yes" alone and the cursor on "No" (`down`). Anything else on screen, whatever it says, is not a dialog."""
+    Enter means yes, or one with "No" and "Yes" alone and the cursor on "No" (`down`).
+    Anything else on screen, whatever it says, is not a dialog.
+    `draft` is there, and true, when text unsent in the input box has to be out of the way first."""
+    over = _over_draft(text)
+    if over is not None:
+        foot = _foot(over, 16)
+        ask = next((i for i in range(len(foot) - 2, -1, -1) if _DIALOG_ASK.match(foot[i])), None)
+        return {"approve": ask is not None and any(_DRAFT_YES.match(l) for l in foot[ask + 1:-1]), "draft": True}
     foot = _foot(text, 16)
-    if not foot or not _DIALOG_HINT.search(foot[-1]) or _RUN.search(foot[-1]):
+    if not foot or not _DIALOG_HINT.search(foot[-1]) or _RUN.search(foot[-1]) or _limit_menu(text):
         return None
     ask = next((i for i in range(len(foot) - 2, -1, -1) if _DIALOG_ASK.match(foot[i])), None)
     approve = ask is not None and any(_DIALOG_YES.match(l) for l in foot[ask + 1:-1])
@@ -251,14 +280,22 @@ def _helpers(text):
 
 def _spinner_zone(text):
     """Where Claude Code draws its spinner: the four lines above the input box, no further. A
-    spinner line higher up is an old one left on screen."""
+    spinner line higher up is an old one left on screen. A question drawn between the two ("Switch
+    model?" during a turn, since 2.1.358) is stepped over."""
     box = _box(text)
-    return [l for l in box[0] if l.strip()][-4:] if box else _foot(text, 8)
+    if not box:
+        return _foot(text, 8)
+    above = [l for l in box[0] if l.strip()]
+    if above and _DIALOG_HINT.search(above[-1]):
+        above = above[:max([i for i, l in enumerate(above) if l.startswith("────────")], default=len(above))]
+    return above[-4:]
 
 
 def _classify(text):
     if _dialog(text):
         return "needs-you"
+    if _limit_menu(text):
+        return "error"
     # The spinner line starts at the left edge; the agent's own text is indented, so a line of
     # output that looks like a spinner is not one.
     if any(_RUN.search(l) for l in _status_area(text)) or \
@@ -3770,7 +3807,7 @@ def send_text(s, text, claim=None):
     text = (text or "").strip()
     if not text:
         return {"ok": False, "error": "empty"}
-    pane = _pane(s)
+    pane = _past_limit_menu(s, _pane(s))
     if _read(s, pane).get("activity") == "needs-you":
         # Claude Code is showing a dialog in place of its input box: typed text would land in it and
         # the Enter would answer it. Answer the dialog first, or queue the message.
@@ -3800,9 +3837,11 @@ def _send_typed(s, text):
     # be reported as a failure to send: the page would send it again and it would be said twice.
     try:
         time.sleep(0.05)
-        if _dialog(_pane(s) or ""):
+        d = _dialog(_pane(s) or "")
+        if d and not d.get("draft"):
             # A question came up in the moment between the look above and the typing: an Enter now
             # would answer it. What was typed went to the dialog, not the chat: it is held and typed again.
+            # (One that waits for the text in the box leaves the Enter to the message.)
             return {"ok": False, "error": "waiting-on-approval"}
         _tmux("send-keys", "-t", s, "Enter")
         # A chat that has only just started takes the text and can drop the Enter that follows it, which
@@ -3810,7 +3849,8 @@ def _send_typed(s, text):
         probe = " ".join(text.split())[:24]
         for _ in range(3):
             time.sleep(0.35)
-            if probe not in _in_box(_pane(s) or ""):
+            pane = _pane(s) or ""
+            if _dialog(pane) or probe not in _in_box(pane):
                 break
             _tmux("send-keys", "-t", s, "Enter")
     except (OSError, subprocess.SubprocessError):
@@ -3864,9 +3904,9 @@ def _starting(target, pane):
 
 
 def _in_box(pane):
-    """What is typed in Claude Code's input box, when the box is on screen and no dialog is up."""
+    """What is typed in Claude Code's input box, when the box is on screen and takes the keys."""
     box = _box(pane)
-    if not box or _dialog(pane):
+    if not box or not (_dialog(pane) or {"draft": True}).get("draft"):
         return ""
     return " ".join(" ".join(box[1]).replace("❯", " ").split())
 
@@ -4210,7 +4250,7 @@ def dispatch_step(s, w, st):
         _q_take(s, head["id"])
         _gone(head["id"], "sent")
         return
-    pane = _pane(w["wid"]) or ""
+    pane = _past_limit_menu(w["wid"], _pane(w["wid"]) or "")
     if _box(pane) is None:
         # Its agent has no input box up yet: looked at again in a moment, with no mark left. A
         # screen that stays that way is one this service cannot read: it is kept, like any other.
@@ -4436,9 +4476,24 @@ def _bypass_notice(pane):
     above them. On 2026-12-31 a chat that had printed a scratch agent's notice was taken for one
     being asked: the page covered itself with it again after every tap, and his messages were held."""
     foot = _foot(pane, 16)
-    return bool(len(foot) > 2 and foot[-1].strip().startswith("Enter to confirm")
+    return bool(len(foot) > 2 and foot[-1].strip().lower().startswith("enter to confirm")
                 and any(_ACCEPT_ROW.match(l) for l in foot[-4:-1])
                 and any("Bypass Permissions mode" in l for l in foot))
+
+
+def _past_limit_menu(target, pane):
+    """`pane`, with Claude Code's question about a usage limit put away first (Esc: neither answer is
+    given) when that is what is on screen. Until then the chat has no input box: nothing can be typed
+    and it cannot be moved to another model."""
+    if not _limit_menu(pane):
+        return pane
+    _tmux("send-keys", "-t", target, "Escape")
+    for _ in range(20):
+        time.sleep(0.1)
+        pane = _pane(target) or ""
+        if not _limit_menu(pane):
+            break
+    return pane
 
 
 def accept_notice(s):
@@ -4473,6 +4528,24 @@ def respond(s, decision, seen=None):
             return {"ok": False, "error": "changed"}
     if decision == "approve" and not d["approve"]:
         return {"ok": False, "error": "not-a-yes-no"}
+    if d.get("draft"):
+        # Text left unsent in the box holds the keys: Claude Code's own ctrl+s puts it aside. The
+        # answer is given only to the same question, once it takes keys.
+        first = _ask(before)
+        _tmux("send-keys", "-t", s, "C-s")
+        for _ in range(20):
+            time.sleep(0.2)
+            before = _pane(s)
+            d = _dialog(before)
+            if d and not d.get("draft"):
+                break  # (between the two drawings there is a moment with neither on screen)
+        now = _ask(before)
+        if not d:
+            return {"ok": False, "error": "no-prompt"}
+        if d.get("draft"):
+            return {"ok": False, "error": "still-asking"}
+        if (now["command"], now["what"]) != (first["command"], first["what"]) or (decision == "approve" and not d["approve"]):
+            return {"ok": False, "error": "changed"}
     if decision == "approve" and d.get("down"):
         _tmux("send-keys", "-t", s, "Down")
         for _ in range(15):
@@ -4508,7 +4581,7 @@ def _ask(pane):
     d = _dialog(pane)
     if not d:
         return None
-    lines = (pane or "").splitlines()
+    lines = ((_over_draft(pane) if d.get("draft") else pane) or "").splitlines()
     top = max([i for i, l in enumerate(lines) if l.startswith("────────")], default=-1)
     body = [l for l in lines[top + 1:] if l.strip()]
     clean = lambda l: re.sub(r"^\s*│ ?", "", l).rstrip() if l.lstrip().startswith("│") else l.strip()  # noqa: E731
@@ -4722,6 +4795,8 @@ def keeper_step(s, w, k, now=None):
     now = now or time.time()
     la = _live_activity(w["wid"])
     act = la.get("activity")
+    if act == "error":
+        _past_limit_menu(w["wid"], _pane(w["wid"]) or "")
     if act == "working" or _agents(la):
         k["worked"] = now  # (it, or a helper of its, is spending usage: see _usage_wanted)
     if act == "working":
@@ -5593,7 +5668,7 @@ def _in_place(wid, model):
     ("Switch model?", the cursor on "1. Yes, switch to ..."). True when the screen says it was set;
     the window is then marked with the model."""
     with _TYPING:
-        pane = _pane(wid)
+        pane = _past_limit_menu(wid, _pane(wid))
         box = _box(pane)
         if not box or _dialog(pane) or len(box[1]) != 1 or box[1][0].strip() != "❯":
             return False

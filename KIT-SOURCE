@@ -1,8 +1,8 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit f8dad7f
-f4ed1a49c393dba940bbad39a00b931fe5106a5c7deb0d152649fea086d07665  kit/console_api.py
+commit 9346056
+d9c0ace4f766667f53139a3beb934710d5eb5cb98940d6de3832a4e1452bbbb0  kit/console_api.py
 1d230f3448902a66fd7a6caebac99d4f0d1764c1b688d5aeff805aea7ea68eda  kit/term_server.py
 b8be06f6051020baa8481e14efe24b45ac1d9d62008956d74adc317aca0504f3  kit/claude-launch.sh
 316eebe6bcc7aba0b8918e400e4f146dc8259225c09b2ed40f68f163b68f7d68  kit/claude-relay.py
@@ -15,7 +15,7 @@ bbfe2a6efd3d561887285e0cee9772ffbbaf1cdb5f9624cf4f60f24245954e4c  kit/tool-log.p
 db19e884fa71bbb6db4ed35075122e990b2043f4a0427b185a9504010f39beb1  kit/storage-gate.sh
 df2717faffc9527fa8b57d6199cb79de28feadc4c1de4db748b05a4dad3b681e  kit/log-files.sh
 ad6f9b5db6cabbd1343f06858a8eecd7615240c0d0e206e2aaef0fe701ed8aa1  kit/login-apply.sh
-4c2c043cccd6aa71b02ab349cab978ef99dd8f9ddb83c6907c2153bc61c92110  kit/login-switch.sh
+df5189882125e4bc62173dc4862048211829814a51f2bea09cda0910f35a4b91  kit/login-switch.sh
 e67fe1727f020f54b0f1eaaa28cd3f147d81e4de8225dc0a21303764ec5ae61e  kit/box-health.sh
 60ebe24c3e7b417dbd13feddbbdadeebe37982c6e12f5ed156266cc165aec287  kit/box-tidy.sh
 735b318796043674e05a2e1def09edbe5a8a02e55da685898f492977fbcd4b93  kit/operator-guard.py
@@ -43,9 +43,9 @@ b1653eaaa492a50319e1055846fc6524664c604d3667171c4af977e1ede2f077  console/studio
 eb45d9ec07fa30147e8a20a1a4f5bb8b58fa1f6abde9b2eab559c07246f706b0  console/studio/static/studio/console-sw.js
 15fabce5b65898b32b03f5ed25e9f891a729ad4c0d6d877110a7744aa847a894  console/studio/static/studio/vendor/marked.min.js
 aaf5b285046aa3a9ac0c70611ed7f01fd0177b9b57fcadfc2a677518b6aa4e42  console/studio/static/studio/vendor/purify.min.js
-234f8ead0b1f9d291dc71e00aca5e2b6a53196bb3c8cb8b749954f9920977691  tools/test_console_queue.py
+5ab29e541756b5076dea947e7de4a265000e898089dc6f92bd042af343b28faa  tools/test_console_queue.py
 0870f655ab20ba27555a3caa3636a9787fb4dd31d2c8a67185a0b85b59e2d4a8  tools/test_console_chats.py
-1ab50930afe75c26cf8c30ad637fada8ea4088214cf0d35e586feea4d5b491fc  tools/test_console_windows.py
+0f4288798e84cac753970b399cb6b77af4d40949a03af54990490c0d9e2bf805  tools/test_console_windows.py
 fe1937de50c1c22702fb71fa06ae0522cb08d4879208df23ab465f8e74137ac4  tools/test_console_hooks.py
 5248bf88421bf95c9bbf8766b9621aedeac0b05c24fc62aca55fa546486fe954  tools/test_console_firewall.sh
 1cdae51c8680260c15d867ec3cd558a024f7d28645a741053d59d9a625e87a2c  tools/test_storage_gate.sh
@@ -105,6 +105,20 @@ b22ce5ca229e1bb16ccf7730cef4b7b9b4d1cc37b1ed4c2aee79a7b52a881266  tools/fixtures
 dbcbf7db45552a24d17ea7b247ff5ecabd843cedbcbfb98a299311e1929384af  tools/fixtures/claude-2.1.322-waiting-on-a-helper.txt
 3cec381a9a7601bcbeb408f2dd63b68cda06a88869d92d94c18b76854bd742ca  tools/fixtures/claude-2.1.322-working-helpers-reporting.txt
 00d704f09f0f205747c6839f289f8a61dbbd2d9fcc81a395f9f52844918f397e  tools/fixtures/claude-2.1.322-working-six-helpers.txt
+1168d4623748c02757571779d7f30dd6f10f83b2ab4742383757a42f24f6725a  tools/fixtures/claude-2.1.358-ask-behind-a-draft.txt
+e2f81e0823f66e5088a9b4be7be746a3f1547fb1710b425a46a9868a04f298d9  tools/fixtures/claude-2.1.358-bash-approval.txt
+1ef4294688566a48933bdcbedc3950ff33d86d22b9840403abac1adf578ba575  tools/fixtures/claude-2.1.358-bypass-notice.txt
+7ef7e9c045a67b0e1d9e4ec1cd50a4c8abc385c1e383a8d5ea53a53c8d17fc0c  tools/fixtures/claude-2.1.358-helpers-working.txt
+f77979a620b24fd98e713360fe19350b2250f731f04584e5e972af8ba025deb9  tools/fixtures/claude-2.1.358-idle-after-helpers.txt
+39e77ab70311e8821b8bdee0dce22927b17ea32b9cfd97a8ddd6e650d4dcd085  tools/fixtures/claude-2.1.358-limit-after-menu.txt
+91283919b3e36ef46a68bac3eee2815a1c1f56767c7a1598db6dfc7fc8e9e974  tools/fixtures/claude-2.1.358-limit-menu.txt
+b5cb4ecb7f5a2ffa0acba973e5ca9bc60150152aed1dc2ef8b64d6c97e73b494  tools/fixtures/claude-2.1.358-model-switch-confirm.txt
+82054d2f29aa0d32f8787a033332f903672ef295f3af38fafce93aa0345ac1b3  tools/fixtures/claude-2.1.358-model-switch-set.txt
+02ef18e7d19bdb4f55e5a3cf1314fd0096caba3cbb790cb2aa30366e77dc183c  tools/fixtures/claude-2.1.358-notes-between-steps.txt
+d41fd112e50c6e807e77d7878453facc962e5205560fbe8d1056c2b4051ad7b7  tools/fixtures/claude-2.1.358-read-outside.txt
+2eba62874dc01fd14f399332f58f83f654fa50370a5767efae0894647b07a91a  tools/fixtures/claude-2.1.358-rm-check-countdown.txt
+2b2a219b6f35e47e99c35a74c97cb7b84aa445deda59a6ff290a114d12fef8c0  tools/fixtures/claude-2.1.358-trust.txt
+f77e8f71109a6572621e0618c1a6d0324d3227cfc1387e610d511140d7fb85c0  tools/fixtures/claude-2.1.358-turn-ended-helpers-running.txt
 ca534de5b8f0e82bfd53b992c80abb6cefa444e187ba3ba1800090070c76dc2b  tools/fixtures/hothouse-helpers-2026-12-23.json
 5d2f200e303a865066c7b3b86a3a2e367b84f8a8631d564e869dd8da5f3feb27  console/app/templates/app/home.html
 55f274ff027807df26b0bb8577022f326221aedb4917b31d391cac2382e3cc47  console/app/views.py

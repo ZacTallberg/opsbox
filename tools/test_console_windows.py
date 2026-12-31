@@ -24,7 +24,7 @@ os.makedirs(os.path.join(home, "state", "owners"))
 env = {
     "HOME": home, "TERM_TMUX_SOCKET": sock, "TERM_CWD": work, "TERM_CMD": "bash " + launch_path,
     "CONSOLE_STATE_DIR": os.path.join(home, "state"), "CLAUDE_BIN": os.path.join(here, "fake_claude.sh"),
-    "FAKE_DIALOG": os.path.join(here, "fixtures", "claude-2.1.322-bash-approval.txt"),
+    "FAKE_DIALOG": os.path.join(here, "fixtures", "claude-2.1.358-bash-approval.txt"),
     "CC_CLAUDE_FLAGS": "--dangerously-skip-permissions", "CONSOLE_MAX_LIVE": "3", "TERM_TMUX_SESSION": "keep",
     # The tmux unit names every model, as it did before ADR 0078: the launcher takes them all out.
     "ANTHROPIC_DEFAULT_OPUS_MODEL": "pinned-model", "ANTHROPIC_DEFAULT_SONNET_MODEL": "pinned-model",

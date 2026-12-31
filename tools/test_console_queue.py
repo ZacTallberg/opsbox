@@ -50,7 +50,8 @@ want = {k: k.split(" (")[0] for k in cases}
 bad = 0
 # Every way Claude Code has said a plan has nothing left is one the console moves to another sign-in on.
 said_out = ["You're out of usage credits. /model to switch models.", "Claude usage limit reached. Your limit will reset at 5pm.",
-            "You've reached your Fable limit. /model to switch models.", "You've reached your weekly limit.", "Youve reached your Opus 5.5 limit"]
+            "You've reached your Fable limit. /model to switch models.", "You've reached your weekly limit.",
+            "You've hit your Fable limit · resets Jan 4, 2027, 10pm (UTC)", "Youve reached your Opus 5.5 limit"]
 said_other = ["API Error: 529 overloaded", "The page limits uploads to 25 MB.", "It reached your inbox.", "Please run /login"]
 ok = all(c._USAGE.search(x) for x in said_out) and not any(c._USAGE.search(x) for x in said_other)
 bad += not ok
@@ -60,6 +61,51 @@ for name, pane in cases.items():
     ok = got == want[name]
     bad += not ok
     print(("ok  " if ok else "FAIL"), f"classify {name}: {got}")
+
+# Claude Code 2.1.358's own screens. Its key hints are in small letters, "Switch model?" during a turn has
+# hints of its own over the input box, a usage limit is followed by a question about it, and a question
+# that comes while text sits unsent in the box is drawn over the box and waits for the text.
+def new(name):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.358-" + name + ".txt"), encoding="utf-8") as f:
+        return f.read()
+for name, act, dialog in (("bash-approval", "needs-you", {"approve": True}), ("rm-check-countdown", "needs-you", {"approve": True}),
+                          ("ask-behind-a-draft", "needs-you", {"approve": True, "draft": True}), ("trust", "needs-you", {"approve": False}),
+                          ("bypass-notice", "needs-you", {"approve": False}), ("limit-menu", "error", None), ("limit-after-menu", "error", None),
+                          ("model-switch-confirm", "working", None), ("model-switch-set", "working", None), ("helpers-working", "working", None),
+                          ("notes-between-steps", "working", None), ("read-outside", "idle", None), ("turn-ended-helpers-running", "idle", None),
+                          ("idle-after-helpers", "idle", None)):
+    p = new(name)
+    got = (c._classify(p), c._dialog(p), c._limit_menu(p), c._bypass_notice(p))
+    ok = got == (act, dialog, name == "limit-menu", name == "bypass-notice")
+    bad += not ok
+    print(("ok  " if ok else "FAIL"), f"2.1.358, {name}: {got}")
+held = c._ask(new("ask-behind-a-draft"))
+ok = (held["command"], held["what"], held["approve"]) == ("touch probe2.txt", "Create empty file probe2.txt", True) \
+    and c._in_box(new("ask-behind-a-draft")) == "half a thought" and c._in_box(new("bash-approval")) == "" \
+    and [t for t, _ in c._screen_notes(new("notes-between-steps"))] == ["I'll run a 3-second sleep first.", 'I\'ll echo "two" next.', "I'll sleep for 12 seconds now."] \
+    and c._helpers(new("turn-ended-helpers-running"))["agents"] == 3 and c._helpers(new("idle-after-helpers"))["agents"] == 0
+bad += not ok
+print(("ok  " if ok else "FAIL"), "2.1.358: what is asked, the words in the box, the notes and the count of helpers are read", held)
+# The keys: a held question is answered only once the text is put aside and the same question takes keys;
+# the usage limit's question is put away with Esc and nothing is typed before it is gone.
+keepk = c._tmux, c._pane, c.time.sleep
+MOVED = new("ask-behind-a-draft").replace("   1. Yes\n", " ❯ 1. Yes\n").split("  Send or clear")[0] + " tab to amend · esc to cancel\n"
+def drive(shots, call):
+    keys, left = [], list(shots)
+    c._tmux = lambda *a, **k: keys.append(a[-1]) or c._NoAnswer()
+    c._pane = lambda s: left.pop(0) if len(left) > 1 else left[0]
+    return call(), keys
+c.time.sleep = lambda s: None
+held, idle = new("ask-behind-a-draft"), new("idle-after-helpers")
+got = [drive([held, held, idle, MOVED, idle], lambda: c.respond("x", "approve")), drive([held, MOVED, idle], lambda: c.respond("x", "deny")),
+       drive([held, MOVED.replace("probe2", "other"), idle], lambda: c.respond("x", "approve")), drive([held, held], lambda: c.respond("x", "approve")),
+       drive([new("limit-menu"), new("limit-after-menu")], lambda: c._past_limit_menu("x", new("limit-menu")) == new("limit-after-menu")),
+       drive([idle], lambda: c._past_limit_menu("x", idle) == idle)]
+c._tmux, c._pane, c.time.sleep = keepk
+ok = got == [({"ok": True}, ["C-s", "Enter"]), ({"ok": True}, ["C-s", "Escape"]), ({"ok": False, "error": "changed"}, ["C-s"]),
+             ({"ok": False, "error": "still-asking"}, ["C-s"]), (True, ["Escape"]), (True, [])]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "2.1.358: a held question is answered after ctrl+s and only if it is the same one; the limit's question is put away", got)
 
 # A console whose agent runs in auto mode is asked this the first time a file tool reaches outside the
 # work folder. It is a yes/no the page can answer, not a question to send the operator to a terminal for.

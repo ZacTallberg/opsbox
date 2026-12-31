@@ -104,7 +104,7 @@ answers() {  # <name> <model>
   )"
   case "$out" in
     *READY*) echo ok ;;
-    *"out of usage"*|*"usage limit"*|*"usage credits"*|*"Credit balance is too low"*|*"eached your"*"limit"*|*"limit reached"*|*"/model to switch"*|*"/usage-credits"*|*"witch to another model"*) echo out ;;
+    *"out of usage"*|*"usage limit"*|*"usage credits"*|*"Credit balance is too low"*|*"eached your"*"limit"*|*"hit your"*"limit"*|*"limit reached"*|*"/model to switch"*|*"/usage-credits"*|*"witch to another model"*) echo out ;;
     *"Invalid API key"*|*"Please run /login"*|*"expired"*|*"revoked"*|*"authentication"*|*"Not logged in"*) echo broken ;;
     *) echo none ;;
   esac
