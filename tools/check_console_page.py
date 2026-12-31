@@ -1137,7 +1137,7 @@ with sync_playwright() as pw:
     page.click("#permyes")
     page.wait_for_function("!document.getElementById('permyes')", timeout=8000)
     check("Allow sends the answer for this chat and this question, and the card goes",
-          posted("/respond")[-1] == {"decision": "approve", "conv": B, "command": HELPER["command"], "what": HELPER["what"]}
+          posted("/respond")[-1] == {"decision": "approve", "conv": B, "who": HELPER["who"], "command": HELPER["command"], "what": HELPER["what"]}
           and "Allowed. Its helper carries on" in page.inner_text("#toast"), state["posts"][-2:])
     # Another question straight after: it shows at once (it used to be held off the page for eight
     # seconds), and an answer that arrives after the question has changed answers nothing.
