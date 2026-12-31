@@ -116,8 +116,8 @@ Care: this box will hold an agent with root that takes instructions through a we
 anything docs/ARCHITECTURE.md "What protects it" describes to get past a problem; tell me instead.
 ```
 
-Your agent does the rest, and stops for the few steps that have to be you. Allow an hour: the machine's own part took a
-little over 20 minutes where it was measured, and a domain that still has to move to Cloudflare can take a few hours more.
+Your agent does the rest, and stops for the few steps that have to be you. Allow an hour: the machine's own part took
+12 minutes where it was measured, and a domain that still has to move to Cloudflare can take a few hours more.
 [Every one of your steps, click by click](docs/HUMAN-STEPS.md).
 
 Gemini and ChatGPT ask before a command that needs the internet or administrator rights, so they will ask often
