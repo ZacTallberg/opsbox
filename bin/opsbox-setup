@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opsbox-setup <step> [...]: run one of this kit's setup steps as it stands on this box today.
-#   sudo opsbox-setup agent sign-in | verify                           link your account with the agent's maker; ask it one question
-#   sudo opsbox-setup agent use claude | gemini | chatgpt              move this box to another agent, its chats with it
+#   sudo opsbox-setup agent sign-in [key] | verify                     link your account with the agent's maker; ask it one question
+#   sudo opsbox-setup agent use claude | gemini | chatgpt [key]        move this box to another agent, its chats with it
 #   sudo opsbox-setup agent install | move-chats                       the pinned program again; restart idle chats
 #   sudo opsbox-setup agent token | previous | another <name> | sign-ins   Claude only: its token, the one before, spares
 #   sudo opsbox-setup console password                                 the console password

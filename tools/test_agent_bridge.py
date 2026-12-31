@@ -203,7 +203,10 @@ def returns():
     check("a chat brought back shows what was said", "the first thing" in pane(a), pane(a))
     send("LAST")
     check("and still knows it", said(a, "Before this you said: the first thing"), answers(a))
-    os.unlink(os.path.join(c._PROJ, a, "agent.json"))
+    # Claude has it for a while: it writes the record itself, and leaves this agent's own note of the chat alone.
+    with open(os.path.join(c._PROJ, a + ".jsonl"), "a") as f:
+        for kind, words in (("user", "what Claude was asked"), ("assistant", "what Claude said")):
+            f.write(json.dumps({"type": kind, "uuid": words, "version": "2.1.300", "message": {"role": kind, "content": [{"type": "text", "text": words}]}}) + "\n")
     pid = c._tmux("display-message", "-p", "-t", window(a), "#{pane_pid}").stdout.strip()
     old = [p for p in under(pid) if p != pid]
     subprocess.run(["pkill", "-f", "agent-" + agent + ".*" + a])
@@ -216,7 +219,7 @@ def returns():
         send("who had this chat before?")
         said(a, "who had this chat before?")
         log = f.read()
-    check("a chat another agent held is handed over with its record", "The owner: the first thing" in log, (pid, log[-1500:]))
+    check("a chat another agent held is handed over with its record", "The owner: the first thing" in log and "The agent: what Claude said" in log, (pid, log[-1500:]))
 
 
 def model():

@@ -38,12 +38,13 @@ You need a shell on the box (SSH).
 ## Changing agent: Claude, Gemini or ChatGPT
 
     sudo opsbox-setup agent use gemini        # or claude, or chatgpt
+    sudo opsbox-setup agent use gemini key    # the same, with an API key in place of a plan (gemini or chatgpt)
 
 It installs that maker's program, asks for the sign-in if there is none yet ([HUMAN-STEPS.md](HUMAN-STEPS.md) step 3), asks
 it one real question, and only when it has answered moves the console over. Until then nothing is changed. The move
 restarts the conversations' backbone: chats stop, and come back on the new agent when opened, each told what was
-said in it before (the last 40,000 characters of it). Going back is the same command with the other name; a chat that agent held before
-picks up its own memory of it, and is not told what the other one did in between unless you say so
+said in it before (the last 40,000 characters of it). Going back is the same command with the other name, and it works
+the same way: the agent you go back to is told what the other one said and was asked in between
 ([K017](ADR/K017-claude-gemini-or-chatgpt.md)).
 
 **Another Google or ChatGPT account:** `sudo opsbox-setup agent sign-in`, then `sudo opsbox-setup agent verify`. An open chat uses it

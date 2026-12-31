@@ -298,7 +298,7 @@ case "$cmd" in
     bash "$0" install "$AI"
     agent_account
     if [ "$AI" = claude ]; then signed_in || claude_token
-    else signed_in || sign_in; verify_other "$model" "$spare"; fi
+    else signed_in || sign_in "${3:-}"; verify_other "$model" "$spare"; fi
     set_conf OPSBOX_AGENT "$AI"; set_conf OPSBOX_MODEL "$model"
     if grep -q '^OPSBOX_FALLBACK_MODEL=' "$CONF" || [ -n "$spare" ]; then set_conf OPSBOX_FALLBACK_MODEL "$spare"; fi
     [ "$AI" != claude ] || bash "$0" verify || { [ "$was" = claude ] || { set_conf OPSBOX_AGENT "$was"; set_conf OPSBOX_MODEL "${OPSBOX_MODEL:-}"; set_conf OPSBOX_FALLBACK_MODEL "${OPSBOX_FALLBACK_MODEL:-}"; }; die "Claude did not answer, so nothing was changed"; }

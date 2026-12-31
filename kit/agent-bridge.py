@@ -153,13 +153,17 @@ class Record:
 
     def __init__(self, path, conv, cwd, agent=""):
         self.path, self.conv, self.cwd, self.agent, self.last = path, conv, cwd, agent, None
+        self.claudes = False  # its last words came while the chat was Claude's, which writes this file itself
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             with open(path, "rb") as f:
                 f.seek(max(0, os.path.getsize(path) - 200000))
                 for l in f.read().split(b"\n"):
                     try:
-                        self.last = json.loads(l).get("uuid") or self.last
+                        o = json.loads(l)
+                        self.last = o.get("uuid") or self.last
+                        if o.get("type") in ("user", "assistant"):
+                            self.claudes = o.get("version") != "opsbox-bridge"
                     except (ValueError, AttributeError):
                         pass
         except OSError:
@@ -212,7 +216,7 @@ def said_before(path, limit=40000):
     out, size = collections.deque(), 0
     try:
         with open(path, "rb") as f:
-            f.seek(max(0, os.path.getsize(path) - 8 << 20) if os.path.getsize(path) > 8 << 20 else 0)
+            f.seek(max(0, os.path.getsize(path) - (8 << 20)))
             rows = f.read().split(b"\n")
     except OSError:
         return []
@@ -1440,8 +1444,11 @@ class Chat:
                 seen = json.load(f)
         except (OSError, ValueError):
             pass
+        # Claude had the chat since this agent last did: what this agent remembers of it stops short, so it takes
+        # it up from the record, as any other agent's.
+        had = seen.get(self.kind.name, "") if isinstance(seen, dict) and not self.rec.claudes else ""
         try:
-            sid = self.maker.start(seen.get(self.kind.name, "") if isinstance(seen, dict) else "")
+            sid = self.maker.start(had)
         except Refused as e:
             self.trouble = e
         except (OSError, KeyError) as e:
@@ -1460,6 +1467,7 @@ class Chat:
         with open(self.o.map + ".tmp", "w", encoding="utf-8") as f:
             json.dump({self.kind.name: sid}, f)
         os.replace(self.o.map + ".tmp", self.o.map)
+        self.rec.claudes = False
 
     def submit(self, text, written=False):
         if not written:
