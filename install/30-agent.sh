@@ -168,7 +168,7 @@ PROFILE
   elif [ ! -e /etc/apparmor.d/bwrap-userns-restrict ]; then
     local p=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
     [ -e "$p" ] || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq apparmor-profiles >/dev/null; }
-    if [ -e "$p" ] && install -o root -g root -m 644 "$p" /etc/apparmor.d/bwrap-userns-restrict && apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict; then
+    if [ -e "$p" ] && install -o root -g root -m 644 "$p" /etc/apparmor.d/bwrap-userns-restrict && echo "# put here by opsbox" >> /etc/apparmor.d/bwrap-userns-restrict && apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict; then
       note "AppArmor lets Codex make its sandbox"
     else warn "AppArmor did not take the profile for Codex's sandbox: its automatic mode will ask before each command"; fi
   fi

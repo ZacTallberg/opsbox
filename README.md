@@ -335,7 +335,8 @@ On fresh Ubuntu 24.04 machines (4 CPUs), December 2026, this version or the one 
 - The first step on this page (`install/start.sh`), on a new Ubuntu 24.04 as somebody whose `sudo` asks for a password:
   answering no changed nothing, answering yes installed Claude Code and opened it, and running it again was safe. It
   also runs in the version of bash that macOS has.
-- The installer ran to the end in about 20 minutes on a busy host, and `opsbox-doctor` found nothing wrong.
+- The installer ran to the end in about 20 minutes on a busy host, with Claude, with Gemini and with ChatGPT, each on a
+  machine of its own, and `opsbox-doctor` found nothing wrong.
 - The console's own checks (`tools/check-console.sh`, run before every ship) passed: 924 assertions, the
   page in a real browser at phone size among them.
 - One sentence to a real chat, signed in through nginx as a browser would be, had a small app live on the
@@ -349,6 +350,20 @@ On fresh Ubuntu 24.04 machines (4 CPUs), December 2026, this version or the one 
   shipped. That update restarts the conversations' backbone once; both open chats came back by themselves,
   one of them still knowing what it had been told before. A chat opened after a restart of the machine worked.
 - `opsbox-uninstall` took the kit off again and left the app that had been made there.
+
+**Gemini and ChatGPT** were tried with Google's and OpenAI's own programs, as this kit installs them, talking to a stand-in
+for their servers: no model of theirs has answered through this console yet, and nobody has signed in to it with a real
+Google or ChatGPT plan. If you are the first, your agent should check step 3 of the install with you. What was done, from the console's
+real page, signed in with the password and the second step:
+
+- A chat answers and remembers; commands run by themselves inside the maker's sandbox and write in the work folder; one that needs
+  `sudo` is let out by a card on the page (Gemini) or by the maker's reviewer (ChatGPT), and what the reviewer refuses does not run.
+- Stop, going on after it, a spent allowance said in plain words, the move to the spare model and back, every step in the action log.
+- One machine went from Gemini to ChatGPT to Claude and back to Gemini. Its chats went with it, and a real Claude model
+  told correctly what had been said and run under the other two.
+- Google's automatic mode was not on offer to the test's account (one with an API key), so what is described for Gemini here is how the
+  kit works without it: more cards. The mode itself, on a personal plan, has not been seen by the author.
+- Their builds for ARM computers were started, and no more than that.
 
 Earlier versions, on machines of the same kind:
 

@@ -78,6 +78,7 @@ for c in agy codex; do case "$(readlink /usr/local/bin/$c 2>/dev/null)" in /opt/
 rm -rf /opt/opsbox-agents
 rm -f "$H"/.gemini/antigravity-cli/antigravity-oauth-token* "$H"/.gemini/antigravity-cli/antigravity-unified-session* "$H/.gemini/opsbox-api-key" "$H/.codex/auth.json"
 if [ -e /etc/apparmor.d/opsbox-agy ]; then apparmor_parser -R /etc/apparmor.d/opsbox-agy 2>/dev/null; rm -f /etc/apparmor.d/opsbox-agy; fi
+if grep -qs '^# put here by opsbox' /etc/apparmor.d/bwrap-userns-restrict; then apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict 2>/dev/null; rm -f /etc/apparmor.d/bwrap-userns-restrict; fi
 # The kit's hooks are taken out of root's settings for Claude Code; anything else there is left.
 python3 - <<'PY'
 import json, os

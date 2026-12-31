@@ -121,6 +121,8 @@ December 2026. Each line says what was done, so you know what is new ground on t
   checks, but for one with a stopwatch in it: the emulation is some thirty times slower than a real machine.
   The same thing stopped the installer in its last step, so that step was not carried to its end, and a
   new app was not run there.
+- **Google's and OpenAI's programs on ARM** were unpacked and started (`--version`) under emulation, and nothing more was done
+  with them there. On x86_64 the whole install ran with each ([README](../README.md#what-was-tested)).
 - **A Mac's own shell tools:** every script that runs on the person's computer was run under bash 3.2, the
   version macOS has, `install/start.sh` with it.
 - **New ground:** a real Mac, and a real Windows computer (`awake` with it). The settings for both are
