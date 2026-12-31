@@ -59,3 +59,4 @@ Decisions of this kit's own carry a K:
 - [K019](K019-an-update-finishes-or-goes-back-whole.md) An update finishes by itself, or goes back whole
 - [K020](K020-an-encrypted-backup-that-is-restored.md) An encrypted backup, restored as practice every week
 - [K022](K022-the-keys-that-sign-releases-can-change.md) The keys that sign releases can change: a signed release names who signs the next
+- [K023](K023-proved-from-the-public-link.md) A release is proved the way a stranger meets it

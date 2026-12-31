@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The same five requests to each agent, and what came of them side by side. It spends a real plan: about an hour of
+# work for an agent. Run it when the brief, the template or an agent's version has changed, and look at the pictures.
+#
+#   five-apps here <console user> [<request>...]   on this box, at its own console, with the plan it is signed in with
+#   five-apps rig <agent> <port> [<request>...]    in a new test machine (tools/rig), with the plan held by a relay on
+#                                                  127.0.0.1:<port> of this computer; no sign-in goes into the machine.
+#                                                  KIT=<bundle> takes an unpublished version, MACHINE=<name> one that was kept
+#   five-apps page <file.html> <results>...        one page of all the results: a row for each request, a column for each agent
+#
+# Results go to ~/.local/state/opsbox-five/<agent>-<day>, or OUT.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"; kit="$(cd "$here/../.." && pwd)"
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+place() { OUT="${OUT:-$HOME/.local/state/opsbox-five/$1-$(date +%Y%m%d)}"; mkdir -p "$OUT"; }
+what=${1:-}; shift || usage
+case "$what" in
+  here)
+    owner=${1:-}; [ -n "$owner" ] || usage; shift
+    # shellcheck disable=SC1091
+    . /etc/opsbox/opsbox.env
+    AGENT=$(sed -n 's/^OPSBOX_AGENT=//p' /etc/opsbox/opsbox.env | tr -d '"'); AGENT=${AGENT:-claude}; place "$AGENT"
+    read -rsp "The console's password for $owner: " PW; echo
+    export PW AGENT OWNER="$owner" HOSTN="ops.$OPSBOX_DOMAIN"
+    python3 -u "$here/ask.py" "$OUT" "$@"; echo "$OUT" ;;
+  rig)
+    agent=${1:-} port=${2:-}; [ -n "$port" ] || usage; shift 2; place "$agent"
+    case "$agent" in claude) maker=api.anthropic.com ;; gemini) maker=generativelanguage.googleapis.com ;; chatgpt) maker=api.openai.com ;; *) usage ;; esac
+    rig="$kit/tools/rig/rig"; n=${MACHINE:-}
+    if [ -z "$n" ]; then
+      "$rig" fresh "$agent" ${KIT:+--bundle "$KIT"} --keep | tee "$OUT/machine.txt"
+      n=$(sed -n 's/^machine //p' "$OUT/machine.txt")
+    fi
+    for f in ask.py asks.json through.py; do "$rig" put "$n" "$here/$f"; done
+    "$rig" put "$n" "$kit/tools/rig/drive.py"
+    "$rig" sh "$n" "sudo cp through.py /opt/standin/through.py; sudo mkdir -p /etc/systemd/system/standin.service.d
+      printf '[Service]\nExecStart=\nExecStart=/usr/bin/python3 /opt/standin/through.py $maker 17790\n' | sudo tee /etc/systemd/system/standin.service.d/through.conf >/dev/null
+      sudo systemctl daemon-reload; sudo systemctl restart standin"
+    # The way to the relay is this connection, and is gone with it.
+    RIG_SSH="-R 127.0.0.1:17790:127.0.0.1:$port -o ExitOnForwardFailure=yes" "$rig" sh "$n" \
+      "PW=\$(cat ~/.pw) AGENT=$agent python3 -u ask.py ~/five $*" </dev/null | tee -a "$OUT/run.txt"
+    "$rig" sh "$n" 'tar -C ~/five -cf - .' | tar -C "$OUT" -xf -
+    echo "$OUT   (the machine is kept: tools/rig/rig rm $n)" ;;
+  page) [ $# -ge 2 ] || usage; python3 -I "$here/page.py" "$here/asks.json" "$@" ;;
+  *) usage ;;
+esac

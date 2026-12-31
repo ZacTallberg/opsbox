@@ -163,6 +163,12 @@ Ask it. The agent's brief (`kit/operator-CLAUDE.md.tmpl`) tells it how: work in 
 then `tools/ship-console.sh app` or `kit`. Both run the full checks first (`kit` straight after `app` does
 not repeat them) and put the previous version back on failure.
 
+**Trying it on a new computer first:** on a Linux computer with docker and `/dev/kvm`, `tools/rig/rig fresh claude` makes an Ubuntu
+machine, installs the kit from its public address, uses it, restarts it and uses it again (15 minutes; `gemini` and `chatgpt`
+too, and `rig update` starts from the release before). `git bundle create kit.bundle HEAD`, then `--bundle kit.bundle`, tries
+what you have committed. To see what your agent makes of five everyday requests, with pictures, run
+`tools/five-apps/five-apps here <console user>` on the box: it uses the plan you are signed in with, for about an hour (K023).
+
 **Taking improvements from upstream:** `opsbox-update --check` says how far behind the repository you
 installed from this box is, lists the changes, names the changed files that run as root here, and gives
 the exact version. `opsbox-update --to <that version>` merges it into the box's own copy and

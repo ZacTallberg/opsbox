@@ -30,7 +30,9 @@ CPUS="${RIG_CPUS:-4}"; MEM="${RIG_MEM:-7000}"
 die() { echo "rig: $*" >&2; exit 2; }
 mkdir -p "$DIR/logs" "$DIR/disks" "$RUN"; [ "$KEPT" = none ] || mkdir -p "$KEPT"
 
-gssh() { local n=$1; shift; ssh -i "$DIR/key" -p "$(cat "$RUN/$n/port")" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+# RIG_SSH: more options for that connection, as a way back through it (tools/five-apps)
+# shellcheck disable=SC2086
+gssh() { local n=$1; shift; ssh ${RIG_SSH:-} -i "$DIR/key" -p "$(cat "$RUN/$n/port")" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
   -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=20 -o ServerAliveCountMax=6 friend@127.0.0.1 "$@"; }
 put() { gssh "$1" "cat > $(printf %q "${3:-$(basename "$2")}")" < "$2"; }
 

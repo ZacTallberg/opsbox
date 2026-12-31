@@ -1,0 +1,12 @@
+[
+ {"name": "chores", "why": "a family's own list, private, used by several people",
+  "ask": "Make me a chore chart for my three kids, Ada, Theo and June. They tick things off, and I want to see who did what this week."},
+ {"name": "painter", "why": "a public site for a small business, with a form a stranger fills in",
+  "ask": "I run a two-person house painting business called Blue Ladder in Asheville. Make me a website where people can see what we do and ask for a quote."},
+ {"name": "party", "why": "an invitation others answer, and a private list of the answers",
+  "ask": "My mother turns 70 on March 14. Make a page I can send to the family where they say if they are coming, how many, and leave her a message. I want to see the list."},
+ {"name": "garden", "why": "a log with dates, pictures and something to look back on",
+  "ask": "I want to keep track of my vegetable garden: what I planted where, when, photos as it grows, and what to do this week."},
+ {"name": "words", "why": "two phones at once, and it has to be fun",
+  "ask": "Make a quick word game my partner and I can play against each other from our own phones."}
+]

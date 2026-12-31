@@ -3,9 +3,10 @@
 It signs in with the password, sets up the second step the first time, and drives chats by the console's own
 interface. The makers' real programs answer, from the stand-in servers of tools/standin_models.py.
     PW=... python3 drive.py <claude|gemini|chatgpt> <part> [<part>...]      the parts are the functions named part_*
+tools/five-apps/ask.py uses its hands on any box: HOSTN is the console's web name, OWNER who signs in there.
 """
 import base64, hashlib, hmac, http.client, json, os, re, struct, subprocess, sys, time
-HOSTN = "ops.example.test"; PW = os.environ["PW"]; jar = {}; SECRET_FILE = os.path.expanduser("~/.totp")
+HOSTN = os.environ.get("HOSTN", "ops.example.test"); OWNER = os.environ.get("OWNER", "friend"); PW = os.environ["PW"]; jar = {}; SECRET_FILE = os.path.expanduser("~/.totp")
 def req(method, path, body=None, form=None, raw=False):
     h = {"Host": HOSTN, "X-Forwarded-Proto": "https", "Origin": "https://" + HOSTN, "Referer": "https://" + HOSTN + "/"}
     if jar: h["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
@@ -39,9 +40,9 @@ def page_token(path):
 def sign_in():
     secret = open(SECRET_FILE).read().strip() if os.path.exists(SECRET_FILE) else ""
     req("GET", "/", raw=True)  # the sign-in page hands out the token every form needs
-    s, d = req("POST", "/studio/login", {"username": "friend", "password": PW})
+    s, d = req("POST", "/studio/login", {"username": OWNER, "password": PW})
     if s == 401 and isinstance(d, dict) and d.get("need") == "code":
-        s, d = req("POST", "/studio/login", {"username": "friend", "password": PW, "code": fresh_code(secret)})
+        s, d = req("POST", "/studio/login", {"username": OWNER, "password": PW, "code": fresh_code(secret) if secret else input("The six numbers from your authenticator: ").strip()})
     print("sign-in:", s, "ok" if s == 200 else d)
     s, out, hd = req("GET", "/studio/console/", raw=True)
     if s == 302 and "second-step" in hd.get("location", ""):
@@ -200,6 +201,7 @@ def part_log():
 
 if not sign_in():
     sys.exit(1)
-for w in WHAT:
-    globals()["part_" + w]()
-sys.exit(bool(bad))
+if __name__ == "__main__":
+    for w in WHAT:
+        globals()["part_" + w]()
+    sys.exit(bool(bad))
