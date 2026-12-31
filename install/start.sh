@@ -27,12 +27,13 @@ ask() {   # ask <question>: yes only when somebody types y
   read -r a || true
   case "$a" in y|Y|yes|Yes|YES) return 0 ;; *) return 1 ;; esac
 }
-# Each maker's own program, and the maker's own way of installing it.
+# Each maker's own program, and the maker's own way of installing it. OpenAI's installer ends by asking
+# "Start Codex now?", and a yes there opens it before step 2 has been offered: it is told not to ask.
 facts() {
   case "$1" in
     claude) label=Claude maker=Anthropic prog="Claude Code" cmd=claude via=bash url=https://claude.ai/install.sh account="Claude account" ;;
-    gemini) label=Gemini maker=Google prog="Antigravity CLI" cmd=agy via=bash url=https://antigravity.google/cli/install.sh account="Google account, the one with your Google AI plan" ;;
-    chatgpt) label=ChatGPT maker=OpenAI prog="Codex CLI" cmd=codex via=sh url=https://chatgpt.com/codex/install.sh account="ChatGPT account" ;;
+    gemini) label=Gemini maker=Google prog="Antigravity CLI" cmd=agy via=bash url=https://antigravity.google/cli/install.sh account="Google account (the one with your Google AI plan)" ;;
+    chatgpt) label=ChatGPT maker=OpenAI prog="Codex CLI" cmd=codex via="CODEX_NON_INTERACTIVE=1 sh" url=https://chatgpt.com/codex/install.sh account="ChatGPT account" ;;
   esac
 }
 here() { command -v "$cmd" >/dev/null 2>&1; }
@@ -72,7 +73,7 @@ else
   if [ "$look" = 0 ]; then
     command -v curl >/dev/null 2>&1 || { say "   It needs curl, which is not here. Add it with your package manager, then run this script again."; exit 1; }
     ask "   Install $prog?" || { say "   Left as it is. Install it your own way, then run this again."; exit 1; }
-    curl -fsSL "$url" | "$via"
+    curl -fsSL "$url" | env $via
     here || { say "   $prog did not install. What is above says why."; exit 1; }
   fi
 fi

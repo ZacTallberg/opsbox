@@ -39,6 +39,8 @@ check "the first paste is a download and a script, with no key in it" "$([ "$(wc
 before=$(find "$t" | sort); start() { env PATH="$t/bin:/usr/bin:/bin" HOME="$t" "$sh" "$root/install/start.sh" "$@" </dev/null 2>&1; }
 out=$(start --look); rc=$?
 check "start.sh --look says what it would do on a Mac and changes nothing" "$([ "$rc" = 0 ] && grep -q '^1. Claude Code is' <<<"$out" && grep -q 'administrator rights stay as they are' <<<"$out" && [ "$before" = "$(find "$t" | sort)" ] && echo ok)" "$out"
+out=$(start chatgpt --look)
+check "OpenAI's installer is told not to open its program before the script is done" "$(grep -q 'install.sh | CODEX_NON_INTERACTIVE=1 sh$' <<<"$out" && grep -qF 'curl -fsSL "$url" | env $via' "$root/install/start.sh" && echo ok)" "$out"
 out=$(start); rc=$?
 check "start.sh does nothing where nobody can answer it" "$([ "$rc" = 2 ] && grep -q 'terminal window' <<<"$out" && [ "$before" = "$(find "$t" | sort)" ] && echo ok)" "$out"
 exit $bad

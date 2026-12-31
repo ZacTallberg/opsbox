@@ -10,7 +10,8 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 app="${OPSBOX_OPS_APP:-ops}"
 D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; else sudo docker "$@"; fi; }
 tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:?}"' EXIT
-git -C "$repo" archive HEAD | tar -x -C "$tmp"
+at=$(git -C "$repo" rev-parse HEAD)   # what is checked, whatever is committed while this runs
+git -C "$repo" archive "$at" | tar -x -C "$tmp"
 echo "==> the files made from the upstream console are as they were made (KIT-SOURCE)"
 n=0
 while read -r sum f; do
@@ -163,7 +164,7 @@ python3 "$tmp/tools/test_console_windows.py" "$tmp/kit/console_api.py" "$tmp/kit
 echo "==> ship pipeline and per-chat working copies"
 bash "$tmp/tools/test_ship.sh" "$tmp/kit"
 echo "==> app image: sign-in, console, upload, outbox, single sign-on"
-sha=$(git -C "$repo" rev-parse --short=7 HEAD)
+sha=$(git -C "$repo" rev-parse --short=7 "$at")
 echo "$sha" > "$tmp/console/app/build_sha.txt"
 mkdir -p "$tmp/console/notices" && cp "$tmp/THIRD-PARTY.md" "$tmp/console/notices/" && cp -R "$tmp/licenses" "$tmp/console/notices/"
 D build -q -t "$app:$sha" "$tmp/console" >/dev/null
@@ -196,6 +197,6 @@ bash "$tmp/tools/test_canary.sh" "$tmp/bin/opsbox-canary"
 # must have passed before the kit is published.
 if [ "${SKIP_BROWSER:-0}" != 1 ]; then
   seen="${XDG_STATE_HOME:-$HOME/.local/state}/opsbox-checked"
-  mkdir -p "$(dirname "$seen")"; git -C "$repo" rev-parse "HEAD^{tree}" >> "$seen"
+  mkdir -p "$(dirname "$seen")"; git -C "$repo" rev-parse "$at^{tree}" >> "$seen"
 fi
 echo "checks passed for $sha (image $app:$sha is built)"
