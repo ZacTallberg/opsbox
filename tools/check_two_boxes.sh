@@ -46,5 +46,5 @@ PY
 exec uvicorn project_site.asgi:application --host 127.0.0.1 --port 8000 --workers 1 --log-level warning' >/dev/null
 for _ in $(seq 1 60); do [ -s "$tmp/share/rig.json" ] && break; sleep 1; done
 [ -s "$tmp/share/rig.json" ] || { echo "FAIL: the app did not start"; sudo docker logs "$srv" 2>&1 | tail -20; exit 1; }
-sudo docker run --rm --network "container:$srv" -v "$here:/tools:ro" -v "$tmp/share:/share:ro" "$pw" python /tools/check_two_boxes.py \
+sudo docker run --rm --tmpfs /tmp:exec --network "container:$srv" -v "$here:/tools:ro" -v "$tmp/share:/share:ro" "$pw" python /tools/check_two_boxes.py \
   || { echo "---- the app said:"; sudo docker logs "$srv" 2>&1 | tail -30; exit 1; }

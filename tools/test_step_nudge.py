@@ -91,6 +91,14 @@ for cmd in ("second 'npx vitest run src/a.test.ts'", "ship tally", "docker ps", 
 ENV["STEP_NUDGE_LOAD"] = ""
 assert hook("PreToolUse", "Bash", {"command": "docker run --rm x"}, chat="room")[:2] == (0, "")
 
+# A container that installs its browser kit at every start is told of the image that has it (ADR 0111).
+PIP = "docker run --rm -v /w:/w mcr.microsoft.com/playwright/python:v1.49.0-noble bash -c 'pip install -q playwright==1.49.0 2>/dev/null; python /w/s.py'"
+for i, cmd in enumerate((PIP, "cd /x && sudo " + PIP, "second \"%s\"" % PIP)):
+    assert "ops-pagecheck:1.49.0" in hook("PreToolUse", "Bash", {"command": cmd}, chat="pip%d" % i)[1], cmd
+    assert hook("PreToolUse", "Bash", {"command": cmd}, chat="pip%d" % i)[:2] == (0, ""), "said twice: " + cmd
+for cmd in ("docker run --rm -v /w:/w ops-pagecheck:1.49.0 python /w/s.py", "docker run --rm x pip install pillow; echo playwright"):
+    assert hook("PreToolUse", "Bash", {"command": cmd}, chat="made")[:2] == (0, ""), cmd
+
 # A helper runs on the model in force, whatever it was asked for on: Fable, or Opus while Fable is spent
 # (ADR 0092).
 live = os.path.join(ENV["HOME"], "claude-control", "live")

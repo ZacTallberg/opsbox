@@ -46,6 +46,6 @@ PY
 exec uvicorn project_site.asgi:application --host 127.0.0.1 --port 8000 --workers 1 --log-level warning' >/dev/null
 for _ in $(seq 1 60); do [ -s "$tmp/share/session" ] && break; sleep 1; done
 [ -s "$tmp/share/session" ] || { echo "FAIL: the app did not start"; sudo docker logs "$srv" 2>&1 | tail -20; exit 1; }
-sudo docker run --rm --network "container:$srv" -e LOOK="${LOOK:-}" -v "$here:/tools:ro" -v "$tmp/share:/share:ro" \
+sudo docker run --rm --tmpfs /tmp:exec --network "container:$srv" -e LOOK="${LOOK:-}" -v "$here:/tools:ro" -v "$tmp/share:/share:ro" \
   -v "$tmp/data/media/outbox:/outbox" -v "$here/out:/out" "$pw" python /tools/check_files_page.py "$@" \
   || { echo "---- the app said:"; sudo docker logs "$srv" 2>&1 | tail -30; exit 1; }

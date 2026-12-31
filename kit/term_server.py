@@ -41,6 +41,8 @@ USER_RE = re.compile(r"^[a-z0-9]{1,16}$")
 
 try:
     import websockets
+    # The interface this is written for, by its own name: since 14, websockets.serve is another one.
+    from websockets.legacy.server import serve
 except ImportError:
     sys.stderr.write("termd: missing dependency 'websockets' (pip install websockets)\n")
     raise SystemExit(1)
@@ -274,7 +276,7 @@ async def handler(ws):
 async def main():
     sys.stderr.write(f"termd v4 (tmux): port={PORT} sock={SOCK} session={SESSION} "
                      f"cwd={CWD} launch={LAUNCH}\n")
-    async with websockets.serve(handler, HOST, PORT, max_size=None,
+    async with serve(handler, HOST, PORT, max_size=None,
                                 ping_interval=20, ping_timeout=60,
                                 process_request=_health):
         await asyncio.Future()

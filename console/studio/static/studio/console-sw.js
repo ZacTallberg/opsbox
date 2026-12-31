@@ -74,7 +74,7 @@ self.addEventListener('push', function (e) {
     body: d.body || '', tag: d.tag || 'console', renotify: true,
     icon: ICONS + 'note-' + kind + '.png', badge: ICONS + 'badge.png',
     timestamp: d.at > 0 ? d.at * 1000 : Date.now(), requireInteraction: kind === 'ask',
-    data: { url: d.url || '/studio/console/', chat: d.chat || '' } };
+    data: { url: d.url || '/studio/console/', chat: d.chat || '', page: d.page || '' } };
   // Word that is there to be read and not to interrupt (a chat pausing on its own background work)
   // makes no sound; a browser refuses a silent notification that also names a buzz.
   if (d.quiet) options.silent = true; else options.vibrate = KINDS[kind];
@@ -86,6 +86,8 @@ self.addEventListener('push', function (e) {
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();
   var d = e.notification.data || {};
+  // Word about one of the console's own pages opens that page, and leaves an open chat where it is.
+  if (/^\/studio\/console\/[a-z0-9-]+\/$/.test(d.page || '')) { e.waitUntil(self.clients.openWindow(d.page)); return; }
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       if (list[i].url.indexOf('/studio/console') >= 0) { if (d.chat) list[i].postMessage({ console: 'open', chat: d.chat }); return list[i].focus(); }

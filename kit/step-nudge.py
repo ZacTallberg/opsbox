@@ -25,6 +25,9 @@ the chat that started it is told the model those replies came from, once, and ag
 A build, a test run or a container started here while this box is crowded is met with one line, at most
 every twenty minutes, naming the second server (ADR 0094). It is never refused.
 
+A container that installs its browser kit each time it starts is met with one line naming the image that
+has it already (ADR 0111).
+
 What an agent says between two steps reaches the admin whole only while it is short: a longer note is
 sent back by Claude as a rewrite of itself, and its own words are nowhere on this box (ADR 0090). The
 record shows when that happened, and the agent is told, so that what it said goes into its answer.
@@ -74,6 +77,10 @@ HEAVY = {"playwright", "pytest", "vitest", "ffmpeg", "cargo", "webpack", "vite",
 CROWDED = ("This box also serves the live sites and is crowded (load %d on %d threads). Run this on the second server "
            "instead: `second '<the same command>'` from this folder sends the copy, runs it there and brings "
            "back what it wrote (ADR 0094; briefs/second.md).")
+INSTALLS = re.compile(r"\bdocker\s+run\b.*\bpip3?\s+install\b[^;&|]*\bplaywright\b", re.S)
+BROWSER = ("This container downloads and installs Playwright every time it starts, 126 to 282 MB written to the disk "
+           "for each run (ADR 0111). `ops-pagecheck:1.49.0` is the same image with it installed, on both servers: use it, "
+           "drop the pip install, and add `--tmpfs /tmp:exec`. For pictures of a page, `look-app` does all of this.")
 WRAP = {"sudo", "nice", "npx", "exec", "time", "bash", "sh", "python3", "python"}
 
 
@@ -368,6 +375,8 @@ def main():
             command, words = str(ti.get("command") or ""), []
             if whole_suite(command):
                 words.append(SUITE)
+            if INSTALLS.search(command) and not told_before(data, [str(int(time.time() // 1200))], ":browser"):
+                words.append(BROWSER)
             busy = crowded() if heavy(command) else None
             if busy and not told_before(data, [str(int(time.time() // 1200))], ":crowded"):
                 words.append(CROWDED % tuple(busy))

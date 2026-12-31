@@ -56,6 +56,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -122,6 +123,8 @@ def _site(hook, *args):
 # changes with the commits: CONSOLE_CHANGES_LOG=<kind>:<path of a .jsonl of {at, summary} rows>.
 CHANGES_KIND, _, CHANGES_LOG = os.environ.get("CONSOLE_CHANGES_LOG", "").partition(":")
 UNDO_CMD = shlex.split(os.environ.get("CONSOLE_UNDO_CMD", ""))
+# Whether that command also takes "-1": the version after the live one, put back after a Restore.
+UNDO_FORWARD = os.environ.get("CONSOLE_UNDO_FORWARD", "") == "1"
 
 _PROJ = os.path.join(HOME, ".claude", "projects",
                      re.sub(r"[/.]", "-", CWD))
@@ -142,6 +145,10 @@ _ERR = re.compile(r"^(?:[ \t]*⎿[ \t\xa0]*)?(?:API Error\b|You'?re out of usage
                   r"Invalid API key|Please run /login|OAuth token (?:has )?expired)", re.I | re.M)
 _DIALOG_HINT = re.compile(r"Esc to cancel|Enter to confirm|Tab to amend", re.I)
 _DIALOG_YES = re.compile(r"^\s*❯\s*1\.\s*Yes\b")
+# The question auto mode asks when no safety check reaches the session has two bare rows with the cursor on
+# "No" (tools/fixtures/claude-2.1.322-auto-mode-cannot-check.txt): yes is one row down, then Enter.
+_DIALOG_NO_FIRST = re.compile(r"^\s*❯\s*No\s*\n\s*Yes\s*$", re.M)
+_DIALOG_ON_YES = re.compile(r"^\s*No\s*\n\s*❯\s*Yes\s*$", re.M)
 # "Allow this read outside the working directories?" is what auto mode asks the first time a file
 # tool reaches outside the work folder (tools/fixtures/claude-2.1.322-read-outside.txt).
 _DIALOG_ASK = re.compile(r"^\s*(Do you want[^?]*\?|Would you like[^?]*\?|Allow this [^?]*\?|.*requires confirmation.*)\s*$", re.I)
@@ -193,14 +200,15 @@ def _dialog(text):
     """The question Claude Code is asking in place of its input box, or None.
 
     A dialog ends the screen with its key hints ("Esc to cancel · Tab to amend") and has no input box
-    or mode line under it. `approve` is true when it is an approval with the cursor on "1. Yes", the
-    only case where Enter means yes. Anything else on screen, whatever it says, is not a dialog."""
+    or mode line under it. `approve` is true when it is an approval with the cursor on "1. Yes", where
+    Enter means yes, or one with "No" and "Yes" alone and the cursor on "No" (`down`). Anything else on screen, whatever it says, is not a dialog."""
     foot = _foot(text, 16)
     if not foot or not _DIALOG_HINT.search(foot[-1]) or _RUN.search(foot[-1]):
         return None
     ask = next((i for i in range(len(foot) - 2, -1, -1) if _DIALOG_ASK.match(foot[i])), None)
     approve = ask is not None and any(_DIALOG_YES.match(l) for l in foot[ask + 1:-1])
-    return {"approve": approve}
+    down = ask is not None and bool(_DIALOG_NO_FIRST.search("\n".join(foot[ask + 1:-1])))
+    return {"approve": True, "down": True} if down else {"approve": approve}
 
 
 def _status_area(text):
@@ -1636,18 +1644,26 @@ def _publish_seq():
 
 
 def _site_health():
-    """(how the site says it is, the build it serves), asked of the site itself."""
-    try:
-        # nginx on loopback with the public Host header; the Cloudflare tunnel terminates TLS
-        # in front of this box, so the local hop is plain HTTP.
-        import urllib.request
-        req = urllib.request.Request("http://127.0.0.1/health/", headers={
-            "Host": HEALTH_HOST, "X-Forwarded-Proto": "https"})
-        with urllib.request.urlopen(req, timeout=6) as r:
-            j = json.loads(r.read().decode())
-        return _health_word(j), j.get("build", "")
-    except Exception:  # noqa: BLE001
-        return "unreachable", ""
+    """(how the site says it is, the build it serves), asked of the site itself: /health/ (JSON), or
+    where a site has none, /healthz ("ok build-<sha>")."""
+    # nginx on loopback with the public Host header; the Cloudflare tunnel terminates TLS
+    # in front of this box, so the local hop is plain HTTP.
+    import urllib.request
+    for path in ("/health/", "/healthz"):
+        try:
+            req = urllib.request.Request("http://127.0.0.1" + path, headers={
+                "Host": HEALTH_HOST, "X-Forwarded-Proto": "https"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                said = r.read(4096).decode()
+            if path == "/health/":
+                j = json.loads(said)
+                return _health_word(j), j.get("build", "")
+            m = re.match(r"(\w+) (build-[0-9a-f]+)\s*$", said)
+            if m:
+                return m.group(1), m.group(2)
+        except Exception:  # noqa: BLE001
+            continue
+    return "unreachable", ""
 
 
 def _live_sha():
@@ -1658,8 +1674,8 @@ def _live_sha():
 def versions():
     """Published versions newest-first, marking whichever is actually live (after an undo the
     live build is an earlier publish, not the newest row). `back` is how many publishes before
-    the live one a row is: what Restore asks for. A row newer than the live one has none: `undo`
-    only goes back. When the site cannot say what it serves, the newest row stands for it, the
+    the live one a row is: what Restore asks for. A row newer than the live one (a Restore went past
+    it) counts below zero where the site's command goes forward too, and has none where it does not. When the site cannot say what it serves, the newest row stands for it, the
     same rule start_undo uses."""
     live = _live_sha()
     out = [{"sha": o.get("sha", ""), "summary": o.get("summary", ""), "at": o.get("at", 0)}
@@ -1668,11 +1684,23 @@ def versions():
     cur = next((i for i, e in enumerate(out) if live and e["sha"] == live), 0)
     for i, e in enumerate(out):
         e["current"] = i == cur
-        e["back"] = max(0, i - cur)
+        e["back"] = i - cur if UNDO_FORWARD else max(0, i - cur)
     return out
 
 
-def start_undo(n):
+def _undo_asked(who, target, summary, ok):
+    """Who pressed Restore, on what, and whether it took: the ledger's own row has no name, and the
+    operator is texted what a studio's admin does (tools/studio-heard.py, ADR 0060)."""
+    try:
+        with open(os.path.join(LIVE_DIR, "undone.jsonl"), "a") as f:
+            f.write(json.dumps({"at": int(time.time()), "who": who, "sha": target, "summary": summary, "ok": ok}) + "\n")
+    except OSError as exc:
+        # live/ is the service's own; claude-control/ is root's in a studio, and written there it was
+        # refused in silence, so no Restore was ever texted (2026-12-31).
+        print(f"restore not written down: {exc}", file=sys.stderr, flush=True)
+
+
+def start_undo(n, who=""):
     """Kick off `site undo` in the background (a rebuild outlasts the proxy timeout) and
     return the build it will land on, so the console can poll until it's live."""
     if "versions" not in FEATURES or not UNDO_CMD:
@@ -1681,7 +1709,7 @@ def start_undo(n):
         n = int(n)
     except (TypeError, ValueError):
         n = 0
-    if n < 1:
+    if n == 0 or (n < 0 and not UNDO_FORWARD):
         # Never guessed at: a page that asked for "0 back" once had the newest version, the live
         # one, rolled away.
         return {"ok": False, "error": "that is the version that is live"}
@@ -1692,7 +1720,7 @@ def start_undo(n):
     pos = next((i for i in range(len(seq) - 1, -1, -1) if seq[i].get("sha") == live), len(seq) - 1)
     t = pos - n
     if not (0 <= t < len(seq)):
-        return {"ok": False, "error": "there's no earlier version to go back to yet"}
+        return {"ok": False, "error": "there's no version there to put back"}
     target = seq[t].get("sha", "")
     with _undo_lock:
         if _undo["running"]:
@@ -1700,15 +1728,19 @@ def start_undo(n):
         _undo.update(running=True, target=target, since=int(time.time()), error="")
 
     def run():
+        ok = False
         try:
             logp = os.path.join(HOME, "claude-control", "undo.log")
             with open(logp, "ab") as logf:
-                subprocess.run([*UNDO_CMD, str(n)], cwd=CWD,
-                               stdout=logf, stderr=logf, timeout=1800)
+                ok = subprocess.run([*UNDO_CMD, str(n)], cwd=CWD,
+                                    stdout=logf, stderr=logf, timeout=1800).returncode == 0
         except Exception as exc:  # noqa: BLE001
             _undo["error"] = str(exc)
         finally:
+            if not ok and not _undo["error"]:
+                _undo["error"] = "it was not put back"
             _undo["running"] = False
+            _undo_asked(who, target, seq[t].get("summary", ""), ok)
 
     threading.Thread(target=run, daemon=True).start()
     return {"ok": True, "target": target}
@@ -2025,14 +2057,14 @@ def _say_done(s, conv, asked, said, facts, fallback, priority, tags, left=None):
         notify(s, f"Done: {name}", "\n".join(x for x in (got[0] if got else _blurb(said) or fallback, facts) if x), conv, "normal", priority, tags)
 
 
-def notify(s, title, message, conv="", urgency="normal", priority="default", tags="", relay=True, quiet=False):
+def notify(s, title, message, conv="", urgency="normal", priority="default", tags="", relay=True, quiet=False, page=""):
     """Tell the admin something happened in a chat: on their phone or browser by Web Push, and by
     ntfy where that is set up (`relay` is off for word that already went there by its own road).
     `conv` lets a tap on the notification open that chat. `quiet` is word that should be there to
-    read and not make the phone sound."""
+    read and not make the phone sound. `page` is one of the console's own pages a tap opens instead."""
     kind = next((k for tag, k in _NOTE_KINDS if tag in (tags or "")), "info")
     payload = {"title": title, "body": message, "tag": conv or "console", "chat": conv, "url": CONSOLE_URL,
-               "kind": kind, "at": int(time.time()), **({"quiet": True} if quiet else {})}
+               "kind": kind, "at": int(time.time()), **({"quiet": True} if quiet else {}), **({"page": page} if page else {})}
     said = _notify_owner(title, message, priority, tags) if relay else "off"
     reached, failed = _push_all(s, _subs(s) if webpush else [], payload, urgency)
     _noted(s, title, message, kind, conv, reached, said, len(failed))
@@ -4423,7 +4455,7 @@ def accept_notice(s):
 
 
 def respond(s, decision, seen=None):
-    """Answer the dialog Claude Code is showing. Approve presses Enter on "1. Yes"; deny cancels the
+    """Answer the dialog Claude Code is showing. Approve presses Enter on "Yes"; deny cancels the
     pending action (Esc). A key is sent only while that dialog is on screen, so a repeated click
     cannot answer the next one or type into the conversation, and the answer is only reported as
     given once the dialog has gone. `seen` is the question as the page showed it ({command, what}):
@@ -4441,6 +4473,18 @@ def respond(s, decision, seen=None):
             return {"ok": False, "error": "changed"}
     if decision == "approve" and not d["approve"]:
         return {"ok": False, "error": "not-a-yes-no"}
+    if decision == "approve" and d.get("down"):
+        _tmux("send-keys", "-t", s, "Down")
+        for _ in range(15):
+            time.sleep(0.1)
+            before = _pane(s)
+            if _DIALOG_ON_YES.search("\n".join(_foot(before, 16))):
+                break
+        else:
+            return {"ok": False, "error": "still-asking"}
+        # The same question still, not one that took its place while the cursor moved.
+        if seen is not None and (_ask(before) or {}).get("command", "") != str(seen.get("command") or ""):
+            return {"ok": False, "error": "changed"}
     _tmux("send-keys", "-t", s, "Enter" if decision == "approve" else "Escape")
     asked = _foot(before, 16)
     for _ in range(15):
@@ -7143,7 +7187,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not title:
                     return self._send(200, {"ok": False, "error": "empty"})
                 urgent = b.get("priority") in ("high", "urgent")
-                notify(s, title, message, "", "high" if urgent else "normal", "high" if urgent else "default", str(b.get("tags") or "")[:40], relay=False)
+                page = str(b.get("open") or "")
+                notify(s, title, message, "", "high" if urgent else "normal", "high" if urgent else "default", str(b.get("tags") or "")[:40], relay=False,
+                       page=page if re.fullmatch(r"/studio/console/[a-z0-9-]{1,40}/", page) else "")
                 return self._send(200, {"ok": True})
             if path == "/new":
                 return self._send(200, new_conversation(s, str(self._body().get("id") or "")))
@@ -7154,7 +7200,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/resume":
                 return self._send(200, resume(s, self._body().get("id", "")))
             if path == "/undo" and "versions" in FEATURES:
-                return self._send(200, start_undo(self._body().get("n", 1)))
+                return self._send(200, start_undo(self._body().get("n", 1), s))
             if path == "/usage/signins" and "usage" in FEATURES:
                 signins_read()
                 return self._send(200, signins_now())

@@ -32,6 +32,11 @@ done
 [ "$(find "$t/box" -maxdepth 1 -type f | wc -l)" = 3 ] || fail "a refused name left a file behind: $(ls -A "$t/box")"
 cp "$t/src/draft.html" "$t/src/Shout.HTML"
 run "$t/src/Shout.HTML" | grep 'files/Shout.HTML?open=1' >/dev/null || fail "an ending in capitals was said to download, though the page opens it"
+run "$t/src/draft.html" --as invite --opens https://site.test/in/abc >/dev/null
+sent="$(cd "$t/box" && ls | grep '^invite' || true)"
+echo "$sent" | grep -E '^invite-[0-9a-f]{24}\.html$' >/dev/null || fail "a file that sends a stranger on was kept under a name that can be guessed: $sent"
+run "$t/src/draft.html" --as "$sent" --opens https://site.test/in/def >/dev/null
+[ "$(cd "$t/box" && ls | grep -c '^invite')" = 1 ] || fail "a link already sent was not kept when its file was left again"
 if run "$t/src/draft.html" "$t/src/draft.html" >/dev/null 2>&1; then fail "the same name twice in one go was taken"; fi
 if run "$t/src/none.txt" >/dev/null 2>&1; then fail "a file that is not there was taken"; fi
 run --list | grep 'march report.pdf' >/dev/null || fail "--list does not name what is there"

@@ -60,5 +60,5 @@ PY
 chmod -R a+rX /page'
 # CONSOLE_RENDER_TO=<dir>: stop here and leave the rendered page there (tools/look_console.sh takes pictures of it).
 if [ -n "${CONSOLE_RENDER_TO:-}" ]; then mkdir -p "$CONSOLE_RENDER_TO"; cp -r "$tmp/page/." "$CONSOLE_RENDER_TO/"; exit 0; fi
-sudo docker run --rm --network none -e CONSOLE_MENU_ROWS="${CONSOLE_MENU_ROWS:-}" -v "$here:/tools:ro" -v "$tmp/page:/page:ro" -v "$here/out:/out" "$pw" \
+sudo docker run --rm --tmpfs /tmp:exec --network none -e CONSOLE_MENU_ROWS="${CONSOLE_MENU_ROWS:-}" -v "$here:/tools:ro" -v "$tmp/page:/page:ro" -v "$here/out:/out" "$pw" \
   python /tools/check_console_page.py

@@ -132,6 +132,25 @@ ok = c._classify(listed) == "needs-you" and c._dialog(listed) == {"approve": Tru
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a dialog with the helpers' list drawn under it is still a dialog")
 
+# Auto mode with no safety check behind it asks with "No" first (2026-12-31): Allow moves down to Yes, sees the cursor
+# there under the same question, and only then presses Enter.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "claude-2.1.322-auto-mode-cannot-check.txt"), encoding="utf-8") as f:
+    NO_FIRST = f.read()
+keys, real = [], (c._pane, c._tmux)
+def _press(*a):
+    keys.append(a[-1])
+def _screen(stuck):
+    on_yes = NO_FIRST.replace(" ❯ No\n   Yes", "   No\n ❯ Yes")
+    return lambda s: PROMPT + BOX if "Enter" in keys else on_yes if "Down" in keys and not stuck else NO_FIRST
+asked = {"command": "sudo -n id -un", "what": "Run the stand-in's command"}
+c._tmux, c._pane = _press, _screen(False)
+ok = c._classify(NO_FIRST) == "needs-you" and c._dialog(NO_FIRST) == {"approve": True, "down": True}
+ok = ok and c.respond("x", "approve", asked) == {"ok": True} and keys == ["Down", "Enter"]
+keys.clear(); c._pane = _screen(True)
+ok = ok and c.respond("x", "approve", asked)["ok"] is False and keys == ["Down"]
+c._pane, c._tmux = real
+bad += not ok
+print(("ok  " if ok else "FAIL"), "Allow answers a question whose cursor starts on No, and presses nothing when the cursor did not move", "" if ok else keys)
 ok = c._dialog(DIALOG) == {"approve": True} and c._permission_prompt(DIALOG)["command"] == "touch probe.txt" \
     and c._dialog(cases["needs-you (a dialog that is not a yes/no)"]) == {"approve": False} \
     and c._dialog(cases["idle (prompt and status wording in its output)"]) is None
@@ -1150,15 +1169,46 @@ c._site_health = lambda: ("ok", "build-ccc")
 newest = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
 c._site_health = lambda: ("ok", "build-bbb")
 undone = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
+c.UNDO_FORWARD = True
+forward = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
+c.UNDO_FORWARD = False
 c._site_health = lambda: ("unreachable", "")
 blind = [(v["sha"], v["current"], v["back"]) for v in c.versions()]
 c.FEATURES, c.UNDO_CMD = {"versions"}, ["true"]
 zero = c.start_undo(0)
 ok = newest == [("ccc", True, 0), ("bbb", False, 1), ("aaa", False, 2)] and undone == [("ccc", False, 0), ("bbb", True, 0), ("aaa", False, 1)] \
-    and blind == newest and zero.get("ok") is False and not c._undo["running"]
+    and forward == [("ccc", False, -1), ("bbb", True, 0), ("aaa", False, 1)] and c.start_undo(-1).get("ok") is False and blind == newest and zero.get("ok") is False and not c._undo["running"]
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"the version that is live is marked, Restore counts back from it, and 'none back' is refused: {undone} {zero}")
+# Who pressed Restore is written down with whether it took: the operator's texts are read from it (ADR 0060).
+c._site_health = lambda: ("ok", "build-ccc")
+for cmd in ("true", "false"):
+    c.UNDO_CMD = [cmd]
+    c._undo["error"] = ""
+    c.start_undo(1, "u-ann")
+    for _ in range(100):
+        if not c._undo["running"]:
+            break
+        time.sleep(0.05)
+    time.sleep(0.1)
+with open(os.path.join(c.LIVE_DIR, "undone.jsonl"), encoding="utf-8") as f:
+    asked = [(o["who"], o["sha"], o["summary"], o["ok"]) for o in map(json.loads, f)]
+ok = asked == [("u-ann", "bbb", "second", True), ("u-ann", "bbb", "second", False)] and c.undo_status()["error"] == "it was not put back"
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"who pressed Restore is written down, and whether it took: {asked}")
 c._publish_seq, c._site_health, c.FEATURES, c.UNDO_CMD = keepv
+# A site with no /health/ (404) is asked at /healthz, so the version that is live is marked there too.
+import io, urllib.error  # noqa: E401
+def _only_healthz(req, timeout=0):  # noqa: E302
+    if req.full_url.endswith("/health/"):
+        raise urllib.error.HTTPError(req.full_url, 404, "not found", {}, None)
+    return io.BytesIO(b"ok build-c27f6f0\n")
+urllib.request.urlopen, keepu = _only_healthz, urllib.request.urlopen
+said = c._site_health()
+urllib.request.urlopen = keepu
+ok = said == ("ok", "build-c27f6f0")
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a site that says its build at /healthz only is still read: {said}")
 
 # --- a message is not typed into a chat that is still starting, nor twice ---
 keeps = (c._tmux, c._pane, c._live_activity)

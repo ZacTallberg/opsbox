@@ -3816,8 +3816,8 @@
         var main = '<span class="vdot"></span><div class="vmain"><div class="vt">' + esc(v.summary || 'a change') + '</div><div class="vw">' + ago(v.at || 0) + '</div></div>';
         if (v.current) return '<div class="ver current">' + main + '<span class="cur">Live</span></div>';
         // Restore asks for "this many publishes before the live one", which the service worked out.
-        // A version newer than the live one was undone: going forward is not something undo does.
-        if (!(v.back > 0)) return '<div class="ver">' + main + '<span class="cur">Undone</span></div>';
+        // A version newer than the live one (below zero) can be put back too, where the site's command does that.
+        if (!v.back) return '<div class="ver">' + main + '<span class="cur">Undone</span></div>';
         return '<div class="ver">' + main + '<button class="restore" data-n="' + v.back + '" data-i="' + i + '"' + (undoing ? ' disabled' : '') + '>Restore</button></div>';
       }).join('') || '<div class="deploy">Nothing published yet.</div>';
       Array.prototype.forEach.call(list.querySelectorAll('button.restore'), function (el) {
@@ -3836,7 +3836,7 @@
   function doUndo(n, v) {
     if (undoing) return;
     var label = v && v.summary ? '"' + v.summary + '"' : 'the previous version';
-    if (!confirm('Put ' + label + ' back live? This rebuilds that version and takes a minute or two. You can undo this too.')) return;
+    if (!confirm('Put ' + label + ' back live? It takes up to a minute or two, and every version stays in this list.')) return;
     undoing = true; showUndoProgress();
     api('/undo', { n: n }).then(function (r) {
       if (!r || !r.ok) { undoing = false; toast((r && r.error) || 'Could not start putting it back'); renderVersions(); return; }
@@ -3845,7 +3845,7 @@
   }
   function pollUndo() {
     api('/undo-status').then(function (s) {
-      if (s && s.done) { undoing = false; toast(s.error ? 'Putting it back ran into a problem' : 'The previous version is live again'); poll(); refreshDrawer(); return; }
+      if (s && s.done) { undoing = false; toast(s.error ? 'That version could not be put back. What was live still is. Ask in the chat and it will be sorted out.' : 'That version is live again'); poll(); refreshDrawer(); return; }
       setTimeout(pollUndo, 4000);
     }, function () { setTimeout(pollUndo, 4000); });
   }

@@ -12,6 +12,8 @@
 # file's own). A file left under a name that is already there replaces it.
 # --opens is for a note about a link meant for someone else (a sign-in link he will send on): anyone
 # who is not signed in to the console and opens the file's link is sent to that address (ADR 0107).
+# So that link must not be one a stranger can guess: such a file is kept under its name with a random
+# ending (ADR 0112). One left again under a name that is already there keeps it: that link was sent.
 set -euo pipefail
 OUTBOX_DIR_SET="${OUTBOX_DIR:-}"; OUTBOX_URL_SET="${OUTBOX_URL:-}"
 conf="${OUTBOX_CONF:-/etc/console-outbox.conf}"
@@ -37,12 +39,12 @@ while [ $# -gt 0 ]; do
     --as) as="${2:?--as needs a name}"; shift 2 ;;
     --opens) opens="${2:?--opens needs the address}"; shift 2
       case "$opens" in https://?*) ;; *) echo "outbox: --opens takes an https:// address" >&2; exit 2 ;; esac ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "outbox: no such option: $1" >&2; exit 2 ;;
     *) files+=("$1"); shift ;;
   esac
 done
-[ "${#files[@]}" -gt 0 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ "${#files[@]}" -gt 0 ] || { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 names=()
 for f in "${files[@]}"; do
   [ -f "$f" ] || { echo "outbox: $f is not a file" >&2; exit 1; }
@@ -50,6 +52,10 @@ for f in "${files[@]}"; do
   case "$base" in ?*.*) ext=".${base##*.}" ;; esac
   name="$base"
   if [ -n "$as" ]; then stem="$as"; [ -z "$ext" ] || stem="${stem%"$ext"}"; name="$stem$ext"; fi
+  if [ -n "$opens" ] && [ ! -e "$dir/$name" ]; then
+    stem="$name"; case "$name" in ?*.*) stem="${name%.*}" ;; esac
+    name="$stem-$(python3 -c 'import secrets; print(secrets.token_hex(12))')${name#"$stem"}"
+  fi
   # A name the Files page lists and the web can ask for: said before anything is written.
   python3 -c 'import sys
 n = sys.argv[1].encode("utf-8", "surrogateescape")

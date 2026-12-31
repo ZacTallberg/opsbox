@@ -7,6 +7,7 @@
 # still there, and once more when it clears. Words go to the same ntfy channel as the canary.
 #   box-health.sh            look, and tell what changed
 #   box-health.sh status     print every check and what it found; tells nobody
+#   box-health.sh tell <title> <priority> <tag> <words>    send that the way a trouble is sent
 #   box-health.sh writers    who has written most to the disk since the box started
 set -u
 STATE="${BOX_HEALTH_STATE:-/var/lib/box-health}"
@@ -48,7 +49,7 @@ fi
 quiet=0; [ "${1:-}" = status ] && quiet=1
 mkdir -p "$STATE"
 # This look's findings, whole, for the console's page about the box.
-all=""; [ "$quiet" = 1 ] || { all="$STATE/.latest.new"; : > "$all"; }
+all=""; [ "$quiet" = 1 ] || [ "${1:-}" = tell ] || { all="$STATE/.latest.new"; : > "$all"; }
 # The failed services among the names on standard input: a one-off job somebody started that failed is that job's
 # business and not a service of this box.
 lasting() { local s; while read -r s; do case "$(systemctl show -p FragmentPath --value "$s" 2>/dev/null)" in /run/systemd/transient/*) ;; *) echo "$s" ;; esac; done; }
@@ -75,6 +76,7 @@ say() { # title priority tags body
       | curl -s -m 15 -o /dev/null -H "X-Console-User: $who" -H "Content-Type: application/json" --data-binary @- "$API/notify" || true
   done
 }
+if [ "${1:-}" = tell ]; then say "${2:?}" "${3:?}" "${4:?}" "${5:?}"; exit 0; fi
 # report <key> <ok|warn|bad> <words>
 report() {
   local key=$1 level=$2 words=$3 f="$STATE/$1" was="" at=0
@@ -208,6 +210,15 @@ if [ -f "$STATE/droplet-offbox.result" ]; then
   if [ "$d_level" != ok ]; then report droplet-copy bad "The droplet's data did not reach the NAS: $d_words"
   elif [ "$d_age" -gt "$BACKUP_MAX_H" ]; then report droplet-copy bad "The droplet's data was last copied to the NAS $d_age hours ago. The nightly copy has stopped."
   else report droplet-copy ok "The droplet's data was copied to the NAS $d_age hours ago: $d_words"; fi
+fi
+
+# --- the kit other people install, proven nightly from its public link (kit-nightly.sh, ADR 0114) ---
+if [ -f "$STATE/kit-nightly.result" ]; then
+  read -r k_level k_at k_words < "$STATE/kit-nightly.result" || true
+  k_age=$(( (now - ${k_at:-0}) / 3600 ))
+  if [ "$k_level" != ok ]; then report kit-install warn "The opsbox kit: $k_words"
+  elif [ "$k_age" -gt 80 ]; then report kit-install warn "The opsbox kit's test install last ran $k_age hours ago. The nightly run has stopped."
+  else report kit-install ok "The opsbox kit: $k_words"; fi
 fi
 
 # --- does that copy read back (backup-verify.sh, nightly after the copy) ---
