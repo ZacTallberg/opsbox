@@ -15,6 +15,9 @@ It speaks just enough of the Gemini API (`models/<m>:streamGenerateContent`) and
   anything else     "You said: <the message>"
 
     standin_models.py [port]        every request is one line in $STANDIN_LOG, when that is set
+
+The file $STANDIN_FULL names models whose allowance is used up, one part of a name a line ("neon"): every request
+for one of them is refused until its line is gone, and the others go on answering.
 """
 import json
 import os
@@ -25,6 +28,15 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = os.environ.get("STANDIN_LOG", "")
+FULL = os.environ.get("STANDIN_FULL", "")
+
+
+def spent(model):
+    try:
+        with open(FULL, encoding="utf-8") as f:
+            return any(part in model for part in f.read().split())
+    except OSError:
+        return False
 
 
 def note(**kw):
@@ -150,6 +162,8 @@ class H(BaseHTTPRequestHandler):
         note(api="gemini", path=self.path, said=said[-2:], result=result, tools=tools, key=bool(self.headers.get("x-goog-api-key")),
              system=json.dumps(b.get("systemInstruction") or {})[-4000:])
         kind, v = plan(said, result if isinstance(result, str) or result is None else json.dumps(result))
+        if spent(self.path):
+            kind = "limit"
         if kind in ("limit", "broken"):
             code, status, words = (429, "RESOURCE_EXHAUSTED", "You exceeded your current quota, please check your plan and billing details.") \
                 if kind == "limit" else (503, "UNAVAILABLE", "The model is overloaded. Please try again later.")
@@ -200,7 +214,7 @@ class H(BaseHTTPRequestHandler):
         if not said:
             note(odd=[i for i in b.get("input", []) if isinstance(i, dict) and i.get("type") != "additional_tools" and i.get("role") not in ("developer", "user")])
         kind, v = plan(said, result)
-        if kind == "limit":
+        if kind == "limit" or spent(str(b.get("model"))):
             return self.send(429, {"error": {"type": "usage_limit_reached", "message": "The usage limit has been reached", "plan_type": "plus",
                                              "resets_at": int(time.time()) + 3600}})
         if kind == "broken":

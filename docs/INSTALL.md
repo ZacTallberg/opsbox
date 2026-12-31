@@ -33,7 +33,7 @@ not so, have the person run this in their own terminal on the box, and remove th
 | | Command | What it does | Needs a person |
 |---|---|---|---|
 | 0 | `bash install/place.sh`, then `vm`, `ssh` or `here` | finds the box a place and puts the kit there; ends with `00-preflight.sh`, which reads the box and changes nothing | which place |
-| 1 | `sudo install/10-base.sh --domain D --operator NAME` | settings file, packages, Docker, dokku, firewall, `/srv/git`, the `opsbox-*` commands | no |
+| 1 | `sudo install/10-base.sh --domain D --operator NAME --agent A` (`claude`, `gemini` or `chatgpt`) | settings file, packages, Docker, dokku, firewall, `/srv/git`, the `opsbox-*` commands | no |
 | 2 | `sudo install/20-tunnel.sh install` · `login` · `create` | cloudflared, the tunnel, the `*.D` record, the service, a check of the public name | `login` (step 2) |
 | 3 | `sudo install/30-agent.sh install` · `sign-in` · `verify` | the agent's own program at its pinned version, its sign-in, its sandbox allowed on Ubuntu, one real question | `sign-in` (step 3) |
 | 4 | `sudo install/40-console.sh` · `password` | the agent account and host services, the repository as the agent's own, the console app built, checked and shipped | `password` (step 4) |
@@ -99,7 +99,7 @@ agree before changing it. What each case means:
 `sudo install/10-base.sh --image` installs what every machine shares (packages, Docker, dokku, the
 `opsbox-*` commands) with no domain and no settings file, for a disk image to be made from;
 `install/50-extras.sh --image --browser` adds the browser image. Each machine made from it then runs
-`sudo install/10-base.sh --domain D --operator NAME`, which writes its settings, gives dokku its domain
+`sudo install/10-base.sh --domain D --operator NAME --agent A`, which writes its settings, gives dokku its domain
 (until then dokku's name is `box.invalid`) and turns the firewall on, and the steps after it as usual.
 `--image` takes no settings and refuses a machine that already has `/etc/opsbox/opsbox.env`.
 
