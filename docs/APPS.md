@@ -38,7 +38,7 @@ the console. It is born with a look of its own: six palettes and three type pair
 are in the app), the parts an app is made of (a big first screen, numbers, lists, one-tap ticks,
 sheets, messages), motion and page transitions, and a home-screen icon. Its `DESIGN.md` is the bar an
 app is held to (beautiful, alive, complete past the sentence, looked at before it is called done) and
-its `CLAUDE.md` tells the next agent how to work on it. Replace as much of it as you like; keep the
+its `CLAUDE.md` (`AGENTS.md` is the same file, for Gemini and ChatGPT) tells the next agent how to work on it. Replace as much of it as you like; keep the
 three promises.
 
 ## An app you already have

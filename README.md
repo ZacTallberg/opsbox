@@ -2,8 +2,8 @@
 
 **Ask for an app in plain words, from your browser or your phone, and have it live on your own domain.**
 
-opsbox turns a computer you already have, or one that stays on, into a place where Claude builds, runs and
-looks after your apps. You open a private web page, type "make me a habit tracker I can use on my phone",
+opsbox turns a computer you already have, or one that stays on, into a place where an AI agent builds, runs and
+looks after your apps: **Claude, Gemini or ChatGPT, whichever you use**. You open a private web page, type "make me a habit tracker I can use on my phone",
 and a few minutes later it is at `https://habits.<your domain>`.
 
 <table>
@@ -16,7 +16,7 @@ and a few minutes later it is at `https://habits.<your domain>`.
 
 *Each of these was made from one sentence. [The sentences, and how long each took](#what-one-sentence-makes).*
 
-**On this page:** [Get it](#get-it) · [What happens on your computer](#what-happens-on-your-computer) ·
+**On this page:** [Get it](#get-it) · [Claude, Gemini or ChatGPT](#claude-gemini-or-chatgpt) · [What happens on your computer](#what-happens-on-your-computer) ·
 [What you are asked for, and where it goes](#what-you-are-asked-for-and-where-it-goes) ·
 [Who can see what](#who-can-see-what) · [Before you rely on it](#before-you-rely-on-it) ·
 [Taking it off](#taking-it-off) · [What it does](#what-the-console-does) · [What was tested](#what-was-tested)
@@ -27,9 +27,13 @@ Have these three things first:
 
 - **A computer.** A Mac, a Windows 11 or Linux laptop, a spare PC, or a rented server. On a laptop: 8 GB of
   memory (16 on Windows) and 30 GB of free disk. Your apps are online while that computer is awake.
-- **A domain name you own**, with its DNS on Cloudflare. Cloudflare's free plan is enough, and Claude walks you
-  through moving the domain there.
-- **A paid Claude plan** (Pro, Max or Team). opsbox runs on your plan.
+- **A domain name you own**, with its DNS on Cloudflare. Cloudflare's free plan is enough, and your
+  agent walks you through moving the domain there.
+- **An account with one of these.** opsbox runs on the plan you have there.
+  - **Claude:** a paid plan (Pro, Max or Team).
+  - **Gemini:** a Google account. Google AI Pro or Ultra gives the strongest model and room for daily use; the free
+    and Plus plans run the smaller one, with little room.
+  - **ChatGPT:** Plus, Pro or Business. The smaller plans run out quickly at this kind of work.
 
 ### 1. Download it, in a terminal
 
@@ -45,25 +49,26 @@ bash ~/opsbox/install/start.sh
 ```
 
 The first line downloads this repository into a folder called `opsbox` in your home folder. The second runs
-[a short script](install/start.sh) that says what it will do, asks before it changes anything, and starts Claude
-Code. To see what it would do and change nothing, add `--look` to the end of the second line.
+[a short script](install/start.sh) that says what it will do, asks which agent you use, asks before it changes
+anything, and starts that agent. To see what it would do and change nothing, add `--look` to the end of the second line.
 
 **There is no key, token or password in these lines.** The repository is public and downloads without an account.
 If somebody sends you a version of these steps with a key in it, use the ones here.
 
 (GitHub's "Download ZIP" is fine for reading. The install needs `git clone`, because updates continue its history.)
 
-### 2. Paste this into Claude Code
+### 2. Paste this into your agent
 
 Put your domain and the name you want to sign in with where the CAPITALS are, and paste the whole of it.
 
 ```
 Set up an "opsbox" for me, starting from this computer: a self-hosted app platform with a browser console where I can ask
-a Claude agent to build, change and deploy apps on my own domain. Everything you need is in the
+an AI agent to build, change and deploy apps on my own domain. Everything you need is in the
 repository in this folder, ~/opsbox. Work from it.
 
 My domain is MY-DOMAIN (its DNS is on Cloudflare, or will be: check, and walk me through moving it if
 not). I want to sign in to the console as MY-USERNAME. If either of those is still in capitals, ask me.
+The console's own agent should be the same as you are, Claude, Gemini or ChatGPT, unless I say otherwise.
 
 How to work:
 
@@ -85,13 +90,13 @@ How to work:
    the install through to the end without handing me choices you can make yourself.
    Install every piece that makes sense here and tell me which you left out and why.
 
-4. Some steps need me and only me: authorizing Cloudflare, linking my Claude subscription, choosing
+4. Some steps need me and only me: authorizing Cloudflare, linking my Claude, Gemini or ChatGPT plan, choosing
    the console password, setting up the second sign-in step. docs/HUMAN-STEPS.md has each one. When
    you reach one, stop, tell me exactly what to click or type and what I should see, and wait. Never
    ask me to paste a password or token into this chat: the scripts read them from the terminal, hidden.
-   A step that takes a secret (the Claude token, the console password) I run in a second terminal
+   A step that takes a secret (signing the box's agent in, the console password) I run in a second terminal
    window: give me the whole `~/opsbox/install/on-box '...'` line to type there. Never through this chat
-   and never as `! <command>`: what runs that way is kept in this conversation.
+   and never as a command run from inside it: what runs that way is kept in this conversation.
 
 5. Before you call anything done, check it yourself and show me the evidence: `sudo opsbox-doctor
    --live` at the end, and the public URL of the console answering through Cloudflare. If something
@@ -111,8 +116,29 @@ Care: this box will hold an agent with root that takes instructions through a we
 anything docs/ARCHITECTURE.md "What protects it" describes to get past a problem; tell me instead.
 ```
 
-Claude does the rest, and stops for the few steps that have to be you. Expect under an hour, most of it the
+Your agent does the rest, and stops for the few steps that have to be you. Expect under an hour, most of it the
 machine working. [Every one of your steps, click by click](docs/HUMAN-STEPS.md).
+
+Gemini and ChatGPT ask before a command that needs the internet or administrator rights, so they will ask often
+during the install. Read each one, and allow it when it matches what the agent just told you.
+
+## Claude, Gemini or ChatGPT
+
+The console, the box and everything on this page are the same with each. What differs:
+
+| | Claude | Gemini | ChatGPT |
+|---|---|---|---|
+| The program it runs | Claude Code | Antigravity CLI, which took the Gemini CLI's place for personal plans | Codex CLI |
+| Signing the box in | a token you make once a year | a Google link, and a code you paste back | a link, and a short code you type there |
+| Without a plan | | an API key from Google AI Studio, billed by use | an API key from OpenAI, billed by use |
+| First model, and the one that steps in when its allowance is spent | Fable 5.2, Opus 5.6 | Gemini 4 Neon, Gemini 4 Hydrogen | GPT-6.3 Astra, GPT-6.2 Sol |
+| A second account that takes over by itself | yes | no | no |
+| Can the agent read its own sign-in? | no: only root can | yes | yes |
+| Is what you say used to improve the maker's models? | your choice, in Claude's privacy settings | **yes, until you turn it off:** run `agy`, type `/config`, turn off **Enable Telemetry**. While it is on, people at Google may read it too | on Plus and Pro **yes, until you turn it off:** ChatGPT, Settings, Data controls |
+
+You can change your mind later. `sudo opsbox-setup agent use gemini` (or `claude`, or `chatgpt`) moves the box over,
+and every chat goes on with what was said in it. How each one is joined to the console is in
+[docs/ADR/K017](docs/ADR/K017-claude-gemini-or-chatgpt.md).
 
 ## What happens on your computer
 
@@ -121,16 +147,16 @@ In order, with where to read the code for each:
 | | What happens | What it changes | Code |
 |---|---|---|---|
 | 1 | You download the repository | one folder, `~/opsbox` | |
-| 2 | `start.sh` gets this computer ready | installs Claude Code if it is missing, after asking. On a server or in Windows' Ubuntu it also asks to let your account use `sudo` without a password during the install; Claude removes that at the end | [`start.sh`](install/start.sh) |
-| 3 | Claude looks at the computer and recommends where the box should live. You decide | nothing | [`place.sh`](install/place.sh), [guide](docs/WHERE.md) |
+| 2 | `start.sh` gets this computer ready | installs your agent's program (Claude Code, Antigravity CLI or Codex CLI) if it is missing, after asking. On a server or in Windows' Ubuntu it also asks to let your account use `sudo` without a password during the install; your agent removes that at the end | [`start.sh`](install/start.sh) |
+| 3 | Your agent looks at the computer and recommends where the box should live. You decide | nothing | [`place.sh`](install/place.sh), [guide](docs/WHERE.md) |
 | 4 | The box is made | **on a laptop:** a sealed virtual machine in `~/.opsbox`, which cannot see your files. **On a server or spare PC:** that machine itself becomes the box | [`place.sh`](install/place.sh) |
-| 5 | The parts are installed on the box | Docker, dokku and nginx to run apps; Cloudflare's tunnel program; Claude Code; the console; a firewall | [`install/`](install) |
+| 5 | The parts are installed on the box | Docker, dokku and nginx to run apps; Cloudflare's tunnel program; the program of the agent you chose; the console; a firewall | [`install/`](install) |
 | 6 | Your domain is connected | a tunnel and one DNS record (`*.<your domain>`) in your Cloudflare account, after you press Authorize | [`20-tunnel.sh`](install/20-tunnel.sh) |
 | 7 | You sign in to the console and ask for your first app | | |
 
 On a Linux laptop the virtual machine also needs `qemu`, a system package. Windows has one more choice, putting the
 box straight into Windows' Ubuntu, and that one gives **no** wall between the box and your files:
-[WHERE.md](docs/WHERE.md) says when it is worth it, and Claude tells you before you choose.
+[WHERE.md](docs/WHERE.md) says when it is worth it, and your agent tells you before you choose.
 
 What the installer downloads for the box is pinned to an exact version and checked against a fingerprint before it is
 used ([`pins.lock`](install/pins.lock)). System packages come from Ubuntu, Docker and dokku, checked by their signing keys.
@@ -142,28 +168,30 @@ used ([`pins.lock`](install/pins.lock)). System packages come from Ubuntu, Docke
 | Your domain, and a sign-in name | the prompt above | the box's settings | the addresses of your apps, and signing in |
 | Your computer's password, if `sudo` asks | your own terminal | nowhere: only `sudo` sees it | installing system packages |
 | Permission on Cloudflare | Cloudflare's own page: pick the domain, press **Authorize** | a certificate on the box that only root can read | making the tunnel and its DNS record, for that one domain |
-| A Claude token | a second terminal window; what you paste stays hidden | a file on the box that only root can read | running the console's agent on your Claude plan |
+| Your agent's sign-in. Claude: a token | a second terminal window; what you paste stays hidden | a file on the box that only root can read | running the console's agent on your plan |
+| Gemini: permission on Google's page, and the code it gives | the same second window | a file in the agent's own folder on the box | the same |
+| ChatGPT: a short code | OpenAI's page | a file in the agent's own folder on the box | the same |
 | A console password, 14 characters or more | a second terminal window, hidden | the box, scrambled (hashed) | signing in to the console |
 | A code from an authenticator app | the console's sign-in page | the box | the second half of signing in |
 | Keys to other services, only if a job needs one | the console's **Keys** page | the box, readable by root only | that job |
 
 **Passwords, tokens and keys are never typed into a chat.** If anything asks you to paste one into a conversation
-with Claude, stop: that is not how this kit works. The nightly backup, once you choose a place for it, holds copies of
+with your agent, stop: that is not how this kit works. The nightly backup, once you choose a place for it, holds copies of
 these, so that place must be as private as the box.
 
 ## Who can see what
 
 - **The author of this kit receives nothing.** It has no analytics and does not report back. GitHub shows a
   repository's owner how many times it was downloaded, not by whom.
-- **Anthropic** receives what you ask Claude and what Claude reads to answer, as with any use of Claude Code, under
-  your own plan and its terms.
+- **The maker of the agent you choose** (Anthropic, Google or OpenAI, and only that one) receives what you ask it and what it
+  reads to answer, under your own plan and its terms. Whether it may learn from that is [your setting](#claude-gemini-or-chatgpt).
 - **Cloudflare** carries the traffic between your visitors and your box, and can technically see it, as with any
   site behind Cloudflare.
 - **GitHub** is where your box looks for new versions. A new version goes in only when you choose it, and only if it
   carries the author's signature ([how updates are checked](docs/SECURITY.md#updates-run-as-root)).
 - **Notifications**, if you turn them on, travel encrypted through your browser maker's service (Google, Apple or Mozilla).
 - **Programs come from their makers:** Ubuntu, Docker, dokku, Node.js, npm, Python's package index, Microsoft's browser image,
-  Cloudflare, Anthropic and Lima. [The full list, with licences](THIRD-PARTY.md).
+  Cloudflare, Lima, and your agent's maker. [The full list, with licences](THIRD-PARTY.md).
 
 Your apps, their data and your conversations are stored on your box.
 
@@ -172,28 +200,29 @@ Your apps, their data and your conversations are stored on your box.
 - **The agent has full control of the box.** Whoever signs in to your console can do anything on that machine, by
   asking. A long password and the second step stand in the way; the console stays shut until both are set up. On a
   laptop, use the sealed machine. [What protects it, what that cannot promise, and what is still open](docs/SECURITY.md).
-- **It uses up your Claude plan.** Every chat and helper counts toward your plan's limits. The model is Claude Fable 5.2, with
-  Claude Opus 5.6 while Fable is spent, unless you set another.
-- **It is for you, under your own plan.** Sharing one Claude subscription between people is not what it is for.
-- **Claude can be wrong, and can be misled by what it reads.** Everything it runs is written to a log first. Keep
+- **It uses up your plan.** Every chat and helper counts toward your plan's limits, and an agent at work uses far more than
+  a conversation does. [The models](#claude-gemini-or-chatgpt) are the maker's strongest, unless you set another.
+- **It is for you, under your own plan.** All three makers' terms are for one person: do not share one plan between people.
+- **The agent can be wrong, and can be misled by what it reads.** Everything it runs is written to a log first. Keep
   backups, and point it at sites and code you trust.
 - **It is young.** It is one person's daily setup, packaged for others, and it has not been run on a real Mac or a real
   Windows computer yet. If yours is one, you are early: please [say how it went](https://github.com/ZacTallberg/opsbox/issues).
 
 ## Taking it off
 
-- **From a laptop:** ask Claude Code, in `~/opsbox`, to delete the box's virtual machine, or run
+- **From a laptop:** ask your agent, in `~/opsbox`, to delete the box's virtual machine, or run
   `~/.opsbox/lima-*/bin/limactl delete --force opsbox`. Then delete the folders `~/.opsbox` and `~/opsbox`.
 - **From a server or spare PC:** `sudo opsbox-uninstall` says what it would remove, and `--remove` does it. Your apps
   and their data stay.
-- **In your accounts, in both cases:** revoke the Claude token at claude.ai, and delete the tunnel and the `*` DNS record in
+- **In your accounts, in both cases:** end the box's sign-in (Claude: claude.ai, Settings, Claude Code. Gemini:
+  myaccount.google.com/connections. ChatGPT: Settings, Security, log out of all devices), and delete the tunnel and the `*` DNS record in
   Cloudflare.
 
 A box that holds apps you care about needs a backup first: deleting the virtual machine deletes them.
 
 ## What one sentence makes
 
-Each of these was one sentence typed into the console of a freshly installed box, by a real chat,
+Each of these was one sentence typed into the console of a freshly installed box, by a real chat with Claude,
 with nothing else said and no question asked back. The pictures are the live apps at phone size, December 2026.
 
 <table>
@@ -239,7 +268,7 @@ the kit is in
 ## What the console does
 
 - **An app from one sentence**, live at `https://<app>.<your domain>`: with its own tests, and tried in a
-  phone-sized browser before you are told it is ready. Claude works out from your sentence who may open it; ask, and
+  phone-sized browser before you are told it is ready. The agent works out from your sentence who may open it; ask, and
   it changes that.
 - **A change is the next sentence.** What was entered before is still there after it.
 - **Your existing site, rebuilt so you can change it by asking.** "Rebuild https://example.com here" makes every page
@@ -255,9 +284,9 @@ How it is to use:
   command and what it printed, or the change line by line.
 - Messages sent while the agent is busy are held and delivered in order; "Send now" cuts in.
 - A chat that was cut off (a crash, an API error, a reboot) is picked up again by itself.
-- How much of your subscription's week is left is drawn beside the menu. When the model you chose has
-  spent its share, every chat and helper carries on with the stand-in at its next request, and goes back
-  when the first is there again; nothing is restarted and nothing is lost
+- When the model you chose has spent its share, the chat carries on with the stand-in, and goes back when the first is
+  there again. With Claude how much of the week is left is drawn beside the menu, and every chat and helper moves at its next
+  request, with nothing restarted
   ([docs/ADR/K013](docs/ADR/K013-every-agent-reaches-claude-through-a-relay.md)).
 - A long step shows what is happening on it while it runs.
 - Notifications to your own browser or phone when a chat finishes, needs you, or stops.
@@ -285,7 +314,7 @@ How it is to use:
 |---|---|---|
 | dokku + Docker + nginx | the app platform: one container per app, routed by host name | `install/10-base.sh` |
 | Cloudflare tunnel | `*.<domain>` → nginx on the box, outbound only | `install/20-tunnel.sh`, [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) |
-| Claude Code + your subscription | the agent, linked by a long-lived token, never an API key | `install/30-agent.sh` |
+| Claude Code, Antigravity CLI or Codex CLI, on your own plan | the agent | `install/30-agent.sh`, `kit/agent-bridge.py` |
 | The console | sign-in app (`console/`) + host services (`kit/`): chats in tmux, a control plane, a terminal bridge | `install/40-console.sh`, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Box commands | `ship`, `chatwork`, `opsbox-app-new`, `opsbox-app-deploy`, `opsbox-mirror`, `opsbox-shot`, `opsbox-try`, `opsbox-notify`, `opsbox-sso`, `opsbox-doctor`, `opsbox-claude-verify`, `opsbox-backup`, `opsbox-canary`, `opsbox-update`, `opsbox-uninstall`, `opsbox-app-secret`, `opsbox-key`, `opsbox-setup`, `opsbox-site-capture`, `opsbox-site-compare` | `bin/`, `kit/`, [docs/APPS.md](docs/APPS.md) |
 | App template | a small Django app born shippable: build stamp, health, storage, optional sign-in through the console | `template/app/` |
@@ -356,7 +385,7 @@ different or already in use.
     docs/ARCHITECTURE.md the parts, how they talk, what protects them
     docs/APPS.md         shipping apps: the contract, new and existing apps, data, sign-in
     docs/SITES.md        rebuilding an existing site here, and proving nothing was lost
-    docs/RUNBOOK.md      day two: updates, switching Claude account, rollback, restore, lockout
+    docs/RUNBOOK.md      day two: updates, changing agent or account, rollback, restore, lockout
     docs/SECURITY.md     what protects it, what that cannot promise, and what is still open
     docs/ADR/            the decisions behind the console, and what each one cost
     KIT-SOURCE           which files are made upstream, from which commit, and their hashes
@@ -370,4 +399,5 @@ different or already in use.
   [a private report](https://github.com/ZacTallberg/opsbox/security/advisories/new) instead.
 - **Licence:** the author has not chosen one for the kit's own files yet, so ordinary copyright applies to them: ask before
   you redistribute or sell it. Other people's work in it keeps its own licence ([THIRD-PARTY.md](THIRD-PARTY.md)).
-- opsbox runs Claude Code, which is Anthropic's. It is an independent project, not made or endorsed by Anthropic.
+- opsbox runs Claude Code (Anthropic's), Antigravity CLI (Google's) or Codex CLI (OpenAI's), each as its maker publishes it. It
+  is an independent project, not made or endorsed by any of them.

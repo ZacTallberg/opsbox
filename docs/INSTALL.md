@@ -15,6 +15,14 @@ First the box needs a place: `bash install/place.sh`, and [WHERE.md](WHERE.md). 
 on this page runs on the box**, as `install/on-box '<command>'`, whether the box is this machine, a sealed
 one inside this computer, or a server elsewhere.
 
+## Which agent
+
+The console on the box drives Claude, Gemini or ChatGPT. Use the one the person pays for, which is almost always the one
+you are; ask if they have said anything that points elsewhere. Pass it to step 1 as `--agent claude`, `--agent gemini` or
+`--agent chatgpt` (without it, Claude). From there every script follows it: the program, the sign-in, the models, the checks.
+It can be changed later in one command ([RUNBOOK](RUNBOOK.md#changing-agent-claude-gemini-or-chatgpt)). If your own tools ask
+before each command or run in a sandbox, tell the person which commands need the network and `sudo`, and ask for those.
+
 ## The order
 
 You need `sudo` that asks for no password: a command you run has no terminal to type one in. On a
@@ -27,7 +35,7 @@ not so, have the person run this in their own terminal on the box, and remove th
 | 0 | `bash install/place.sh`, then `vm`, `ssh` or `here` | finds the box a place and puts the kit there; ends with `00-preflight.sh`, which reads the box and changes nothing | which place |
 | 1 | `sudo install/10-base.sh --domain D --operator NAME` | settings file, packages, Docker, dokku, firewall, `/srv/git`, the `opsbox-*` commands | no |
 | 2 | `sudo install/20-tunnel.sh install` · `login` · `create` | cloudflared, the tunnel, the `*.D` record, the service, a check of the public name | `login` (step 2) |
-| 3 | `sudo install/30-agent.sh install` · `token` · `verify` | Node.js, the pinned claude CLI, the subscription token, one real request | `token` (step 3) |
+| 3 | `sudo install/30-agent.sh install` · `sign-in` · `verify` | the agent's own program at its pinned version, its sign-in, its sandbox allowed on Ubuntu, one real question | `sign-in` (step 3) |
 | 4 | `sudo install/40-console.sh` · `password` | the agent account and host services, the repository as the agent's own, the console app built, checked and shipped | `password` (step 4) |
 | 5 | `sudo install/50-extras.sh` | the canary, the nightly backup when a destination is set | where backups go (step 7) |
 | 6 | `sudo opsbox-doctor --live` | everything, in plain words | reading it |
@@ -54,8 +62,10 @@ up the second step (human step 5) → the first chat (below).
   cloud VPS with its own firewall, or a machine whose SSH you reach in an unusual way, confirm before
   running: a wrong guess locks the person out. `--firewall none` leaves it alone; `--ssh-from CIDR`
   narrows it; `--lan-cidr` also opens port 80 to the local network.
-- **Model.** The default is `claude-fable-5-2`, with `claude-opus-5-6` standing in while its share of the
-  week is spent (`OPSBOX_FALLBACK_MODEL`). `30-agent.sh verify` proves the subscription can use it. If the
+- **Model.** Each agent has a default, and a second that stands in while the first one's allowance is spent
+  (`OPSBOX_MODEL`, `OPSBOX_FALLBACK_MODEL`; empty means the default): Claude `claude-fable-5-2` and `claude-opus-5-6`, Gemini
+  `gemini-4-neon-high` and `gemini-4-hydrogen-high`, ChatGPT `gpt-6.3-astra` and `gpt-6.2-sol`. Google's free and Plus plans do not
+  include Neon: set `OPSBOX_MODEL=gemini-4-hydrogen-high` there. `30-agent.sh verify` proves the subscription can use it. If the
   plan does not include it, verify says so and names the line to set; set it before the console goes in.
 - **Permission mode.** Human step 6. Leave the default unless the person chooses otherwise.
 
@@ -81,8 +91,8 @@ agree before changing it. What each case means:
   `sudo install/20-tunnel.sh verify`.
 - **`/etc/opsbox/opsbox.env` exists.** A previous install. The scripts keep it; read it, and run the
   doctor to see what state it is in before doing anything else.
-- **A previous Claude Code login for the person's own account** is separate from the agent's token and
-  is not touched.
+- **A previous login of Claude Code, Antigravity or Codex under the person's own account** is separate from the
+  box's agent and is not touched.
 
 ## An image for many machines
 
@@ -118,7 +128,7 @@ dokku, the ship pipeline, the console and the subscription.
 
 ## Proving an install without a subscription
 
-On a **test machine only**, `tools/test_installed_box.py` signs in through nginx like a browser and
+`tools/check-agents.sh` runs Google's and OpenAI's real programs against stand-in servers, in a container. For Claude, on a **test machine only**, `tools/test_installed_box.py` signs in through nginx like a browser and
 drives a chat against a stand-in for the CLI (`tools/fake_claude.sh`), so the whole path can be proven
 before a token exists. Its header says how. It replaces the CLI the console starts and restarts the
 conversation holder, so never run it on a box someone is using.
@@ -133,5 +143,5 @@ which step is next and what it is waiting for. `sudo opsbox-doctor` shows the sa
 `sudo opsbox-uninstall` says what it would remove and what it would leave, and changes nothing;
 `sudo opsbox-uninstall --remove` does it, after you type the machine's name. Your other apps, their
 data, `/srv/git`, dokku and your backups are left alone. What a box cannot do for you, it lists:
-revoke the Claude token at claude.ai, delete the tunnel and the `*` record in Cloudflare, and revoke
+end the agent's sign-in at its maker (it prints where), delete the tunnel and the `*` record in Cloudflare, and revoke
 any key you saved on the Keys page at the service that issued it.

@@ -30,6 +30,18 @@ public issue.
 - **Other accounts and app containers** cannot read the agent's home, the console's database, the action
   log, any app's data folder, or `/etc/opsbox` and `/etc/console-keys`.
 
+- **With Gemini or ChatGPT there is no such relay.** Google's and OpenAI's programs keep their sign-in in a file of the
+  agent's own, renew it themselves, and may not be stood between. So the agent, and any command it runs outside a sandbox,
+  can read that sign-in. Other accounts cannot. If you think it has leaked, end it at the maker
+  (myaccount.google.com/connections; ChatGPT, Settings, Security, log out of all devices) and sign in again.
+
+## What the agent's maker sees
+
+Everything you type to the agent, and everything it reads to do the job, goes to its maker: Anthropic, Google or OpenAI. That
+includes files, logs and visitors' messages it opens on the box. On personal plans the maker may also use it to improve its
+models, unless you turn that off, and with Google people may read it until then: how, for each, is in
+[HUMAN-STEPS.md](HUMAN-STEPS.md) step 3. Do that before the agent works on anything private.
+
 ## Updates run as root
 
 `opsbox-update` takes code from the repository you installed from and runs it as root. So:
@@ -96,14 +108,14 @@ only the permissions its job needs, and revoke it at the service when the job is
 ## The action log is a diary, not a witness
 
 Every command, edit and fetch the agent makes is written to `/var/log/opsbox/` before it runs, in a
-file its account cannot shorten, by a hook in root's own settings for Claude Code that the agent's
-account cannot remove. It is a faithful record of an agent that is cooperating. It keeps the first
+file its account cannot shorten, by a hook in settings that root owns. (Claude and ChatGPT read those from `/etc`. Google's
+program reads them only from the agent's own home, so there the file is root's and locked against change.) It is a faithful record of an agent that is cooperating. It keeps the first
 6000 characters of a command and the names of changed files, not their contents; the agent has sudo. An agent that has been turned can blind it. The copy
 "off the box" is only off the box if the place it goes cannot be rewritten from here.
 
 ## The approval card is a net, not a wall
 
-With `--permission-mode auto`, Claude Code stops before what it judges risky and the console shows a
+With `--permission-mode auto`, the agent stops before what it judges risky, or what its sandbox does not allow, and the console shows a
 card. The agent's own account can reach the service that answers that card, so the card catches
 mistakes, not an agent that has been turned.
 
@@ -113,9 +125,8 @@ Found by the review of 2026-12-18 and not yet closed:
 
 - **A release is as trustworthy as the machine that signs it.** The signing key lives with the
   makers' own console, whose agent has root there.
-- **The Claude token is in the environment of the agent's process**, so code it runs (an install
-  script, a test suite) can read it. Claude Code can scrub it from what it starts, but only inside its
-  own sandbox, which would also confine the agent's root work; not turned on.
+- **A Gemini or ChatGPT sign-in can be read by the agent** and by code it runs outside a sandbox (an install script, a
+  test suite). Claude's cannot: since K013 the relay holds it.
 - **A database for an app** (`opsbox-app-deploy --postgres` or `--redis`) installs dokku's plugin
   from its GitHub repository as it is that day, and the plugin starts its service from an image by
   tag. Everything the install itself downloads is checked against its own sha256 or digest.

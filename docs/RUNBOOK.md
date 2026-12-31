@@ -5,7 +5,7 @@ with a shell and no console, can do it too.
 
 ## Is everything all right?
 
-    sudo opsbox-doctor            # every part, in plain words; --live also makes one real Claude request
+    sudo opsbox-doctor            # every part, in plain words; --live also asks the agent one real question
     opsbox-canary status          # each shipped app: does the live page still serve the shipped build
     ship --log                    # recent ships, good and bad
     sudo tail /var/log/opsbox/actions-$(date -u +%Y-%m).jsonl      # what the agent has been doing
@@ -35,6 +35,20 @@ You need a shell on the box (SSH).
 - **A chat is stuck:** in the console's menu turn on **Terminal view** to see and type into the real
   terminal. From a shell: `sudo -u <agent> tmux -L ops attach -t u-<your name>` (detach with Ctrl-b d).
 
+## Changing agent: Claude, Gemini or ChatGPT
+
+    sudo opsbox-setup agent use gemini        # or claude, or chatgpt
+
+It installs that maker's program, asks for the sign-in if there is none yet ([HUMAN-STEPS.md](HUMAN-STEPS.md) step 3), asks
+it one real question, and only when it has answered moves the console over. Until then nothing is changed. The move
+restarts the conversations' backbone: chats stop, and come back on the new agent when opened, each told what was
+said in it before (the last 40,000 characters of it). Going back is the same command with the other name; a chat that agent held before
+picks up its own memory of it, and is not told what the other one did in between unless you say so
+([K017](ADR/K017-claude-gemini-or-chatgpt.md)).
+
+**Another Google or ChatGPT account:** `sudo opsbox-setup agent sign-in`, then `sudo opsbox-setup agent verify`. An open chat uses it
+from its next message.
+
 ## Switching Claude account
 
 The same as linking one ([HUMAN-STEPS.md](HUMAN-STEPS.md) step 3): `claude setup-token` signed in as
@@ -56,13 +70,13 @@ The agent in the console can run the first half for you: ask it to "switch Claud
 the page shows (a one-time code, not the token), and it stores the token without printing it. That is
 how this was done on the box this kit came from, when one account ran out of usage mid-task.
 
-**When usage runs out:** the console says so on the chat, and the keeper retries for hours. Nothing is
+**When usage runs out** (any agent): the console says so on the chat, and the keeper retries for hours. Nothing is
 lost. With `OPSBOX_FALLBACK_MODEL` set (new boxes have it), every chat carries on with that model at its
 next request and returns by itself. Otherwise wait for the limit to reset, switch account as above, or
 change model below.
 
 **A spare account, so that nobody has to be there** ([K008](ADR/K008-the-box-watches-itself-and-a-spare-sign-in.md)):
-if you have a second Claude subscription, run `claude setup-token` signed in as it, then
+(Claude only) if you have a second Claude subscription, run `claude setup-token` signed in as it, then
 
     sudo opsbox-setup agent another second     # paste that token (hidden); "second" is just its name
     sudo opsbox-setup agent sign-ins           # every sign-in kept, in order, and which is in force
@@ -72,15 +86,25 @@ moves every chat to the next one that answers, at each one's next request, and g
 
 ## Changing the model or how freely the agent acts
 
-Edit `/etc/opsbox/opsbox.env` (`OPSBOX_MODEL`, `OPSBOX_EFFORT`, `OPSBOX_PIN_MODELS`, `OPSBOX_CLAUDE_FLAGS`),
+Edit `/etc/opsbox/opsbox.env` (`OPSBOX_MODEL`, `OPSBOX_EFFORT`, `OPSBOX_PIN_MODELS`, `OPSBOX_AGENT_FLAGS`),
 then install the kit again: `~/work/opsbox/tools/ship-console.sh kit` as the agent, or
 `sudo bash /opt/opsbox-kit-<current sha>/kit/bringup.sh`. These settings are part of the unit that
 holds the conversations, so **this restarts it**: chats that were at work come back by themselves and
 carry on, others resume when opened. `sudo opsbox-setup agent verify` first, so you know the model answers.
 
-## Updating Claude Code
+## Updating the agent
 
-The console reads the CLI's own screen, so the version is pinned, with the sha256 of each of its files,
+**Gemini and ChatGPT.** The console does not read their screens: `kit/agent-bridge.py` talks to each through the interface
+its maker documents for other programs (Antigravity CLI's `agy acp`, Codex's app server) and draws the screen itself.
+Their versions are pinned all the same, because those interfaces move.
+
+1. Move the two lines (`agy-*` or `codex-*`) of `install/pins.lock`, "Moving a pin" below.
+2. `tools/check-agents.sh` runs both makers' real programs against stand-in servers: chats, steps, stopping, coming back, errors,
+   helpers, the action log and the guard. It needs no account. What fails names the part of `kit/agent-bridge.py` to look at.
+3. `tools/check-console.sh`, commit, push, `tools/ship-console.sh kit`, and `sudo opsbox-setup agent install` on each box. A chat at work keeps
+   the version it started with until it restarts.
+
+**Claude.** The console reads the CLI's own screen, so the version is pinned, with the sha256 of each of its files,
 in `install/pins.lock`, and moved on purpose.
 
 1. Move the three `claude-code` lines of `install/pins.lock` to the new version ("Moving a pin",
@@ -108,7 +132,7 @@ Everything the install downloads is named in `install/pins.lock` with the sha256
 and a file one byte different is refused ([K010](ADR/K010-every-download-by-its-own-sha256.md)). A sum
 is read from the file, never copied from a web page alone.
 
-- **A file** (Node.js, the claude CLI's three packages, cloudflared, a signing key): download the new
+- **A file** (Node.js, the claude CLI's three packages, Antigravity CLI's and Codex CLI's archives, cloudflared, a signing key): download the new
   one into an empty folder, `sha256sum` it, and write the version, the sum and the address on its line.
   Where the maker publishes sums too (Node's `SHASUMS256.txt`, the npm registry's `dist.integrity`),
   they must agree. The amd64 and arm64 lines move together.
@@ -168,7 +192,8 @@ copy its database from `sqlite/…` over the file in place (or
 `sudo dokku postgres:import <service> < postgres/<service>.<db>.dump`), start it, and check the page.
 
 To rebuild a whole box: install on the new machine with the same domain and names, restore `git/` to
-`/srv/git` and `etc-opsbox/claude.env`, restore each app's storage, and `ship` each app from its
+`/srv/git` and `etc-opsbox/claude.env` (Gemini and ChatGPT: sign in again, their sign-ins are not in a backup; chats go
+on from their records), restore each app's storage, and `ship` each app from its
 repository. Images are rebuilt from commits, never restored. For the tunnel either restore
 `/etc/cloudflared` (the same tunnel, now served from the new box) or create a new one.
 

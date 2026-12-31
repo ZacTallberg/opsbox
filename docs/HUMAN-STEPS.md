@@ -15,7 +15,7 @@ the box is ([WHERE.md](WHERE.md)).
 | 0 | A computer, and where the box lives | everything | varies |
 | 1 | The domain's DNS on Cloudflare | public addresses | 5 min + waiting |
 | 2 | Authorize the tunnel | public addresses | 2 min |
-| 3 | Link the Claude subscription | the agent | 2 min |
+| 3 | Sign the box's agent in: Claude, Gemini or ChatGPT | the agent | 2 min |
 | 4 | Choose the console password | signing in | 1 min |
 | 5 | Set up the second sign-in step | signing in at all | 2 min |
 | 6 | Decide how freely the agent acts | the first chat | 1 min |
@@ -38,8 +38,17 @@ on the box first and through Cloudflare once the tunnel exists.
 - **What you may be asked for:** your computer's password in a terminal, once; on Windows, a restart; for
   another machine, a line that lets this computer sign in to it. The install makes a separate account on
   the box for the agent; yours stays yours.
-- **Claude Code,** to run the install: `install/start.sh` puts it there if it is missing, after asking
-  (`curl -fsSL https://claude.ai/install.sh | bash`), and starts it; sign in when it asks. (That sign-in is for the install session. Step 3 links the console's own agent.)
+- **An agent,** to run the install: `install/start.sh` asks which you use, puts its program there if it is missing, after
+  asking, and starts it; sign in when it asks. (That sign-in is for the install session. Step 3 signs in the console's own
+  agent.) The programs are Claude Code, Google's Antigravity CLI and OpenAI's Codex CLI, each from its maker's own installer:
+
+      curl -fsSL https://claude.ai/install.sh | bash
+      curl -fsSL https://antigravity.google/cli/install.sh | bash
+      curl -fsSL https://chatgpt.com/codex/install.sh | sh
+
+- **Gemini and ChatGPT ask more during the install.** Their automatic modes keep commands away from the internet and from
+  administrator rights until you allow each one, and an install needs both. Read what is shown and allow it when it is what
+  the agent just told you it would do.
 
 ## 1. The domain's DNS on Cloudflare
 
@@ -82,9 +91,14 @@ asked (it is not shown). Then in the tunnel's **Public Hostname** tab add `*.<do
 `localhost:80`, and in **DNS → Records** add a proxied `CNAME` named `*` pointing at
 `<tunnel id>.cfargotunnel.com`.
 
-## 3. Link the Claude subscription
+## 3. Sign the box's agent in
 
-The console's agent runs on your Claude Pro, Max or Team subscription through a long-lived token. It is
+The console's agent runs under your own account with its maker. Do the part for the agent you chose. Each command goes
+in a second terminal window, never through the agent's chat.
+
+### Claude
+
+The agent runs on your Claude Pro, Max or Team subscription through a long-lived token. It is
 not an API key and nothing is billed per request.
 
 1. On any machine with Claude Code (the box itself is fine), run: `claude setup-token`
@@ -101,10 +115,53 @@ what came back. If your plan does not include the configured model (`claude-fabl
 find out: it tries the stand-in as well, and says which `OPSBOX_MODEL` line to put in
 `/etc/opsbox/opsbox.env` before verifying again.
 
+Whether your chats may be used to improve Claude is your choice, in your account's privacy settings at claude.ai.
+
 Switching to another Claude account later is the same four steps, with `sudo opsbox-setup agent token`
 for the last one (it runs the box's current script; the folder you installed from grows old). The
 console follows by itself, and the old token is kept so you can go back ([RUNBOOK.md](RUNBOOK.md),
 "Switching Claude account").
+
+### Gemini
+
+The agent runs on your Google account's plan. Google AI Pro and Ultra include the first model (Gemini 4 Neon); on the free
+and Plus plans set `OPSBOX_MODEL=gemini-4-hydrogen-high` in `/etc/opsbox/opsbox.env` on the box.
+
+1. In the second window run: `~/opsbox/install/on-box 'sudo install/30-agent.sh sign-in'`
+2. It prints a long Google link. Open it in a browser signed in to **the Google account whose plan you want the box to use**,
+   and allow it.
+3. Google's page gives you a code. Paste it into the waiting window. It says "signed in".
+4. **Decide whether Google may learn from what you say.** While a setting called **Enable Telemetry** is on, Google keeps
+   your conversations, people there may read them, and they are used to improve its products. It starts on for personal
+   accounts. To turn it off, on your own computer run `agy`, type `/config`, choose **Enable Telemetry** and switch it off.
+   It is saved with your account, so it holds for the box too. Accounts from a company or school have it off already.
+
+### ChatGPT
+
+The agent runs on your ChatGPT plan.
+
+1. In ChatGPT open **Settings, Security** and turn on sign-in with a **device code**, if it is off.
+2. In the second window run: `~/opsbox/install/on-box 'sudo install/30-agent.sh sign-in'`
+3. It prints a link and a short code. Open the link in a browser signed in to **the account whose plan you want the box to
+   use**, and type the code there within 15 minutes. The window says "signed in".
+4. **Decide whether OpenAI may learn from what you say.** On Plus and Pro it may until you turn that off: ChatGPT,
+   **Settings, Data controls**. Business plans have it off already.
+
+### Gemini or ChatGPT by the use, without a plan
+
+`~/opsbox/install/on-box 'sudo install/30-agent.sh sign-in key'` takes an API key instead (from Google AI Studio, or
+from platform.openai.com). It is not shown. Everything the agent does is then billed to that key, so set a spending limit
+at the maker first.
+
+### For both of them
+
+The sign-in is a file in the agent's own folder on the box (`~/.gemini` or `~/.codex` of the account `opsagent`), because
+their programs keep and renew it themselves. So the agent could read it, where Claude's token is kept from it
+([SECURITY.md](SECURITY.md)). The agent then runs `sudo install/30-agent.sh verify`, which asks one real question and says
+exactly what came back. To use another account later, run `sudo opsbox-setup agent sign-in` again.
+
+**Changing to another agent later:** `sudo opsbox-setup agent use claude` (or `gemini`, or `chatgpt`) installs it, asks for its
+sign-in, checks that it answers, and only then moves the box. Your chats go on with what was said in them.
 
 ## 4. Choose the console password
 
@@ -139,12 +196,16 @@ use it and is never shown it. Remove it there when the job is done, and revoke i
 
 ## 6. Decide how freely the agent acts
 
-Set in `/etc/opsbox/opsbox.env` as `OPSBOX_CLAUDE_FLAGS`, then install the kit again.
+Set in `/etc/opsbox/opsbox.env` as `OPSBOX_AGENT_FLAGS`, then install the kit again. The two settings mean the same with
+every agent.
 
-- `--permission-mode auto` (the default): Claude Code runs what it judges safe without asking and
-  blocks what it judges risky. When it does stop to ask, the console shows a card with **Allow**.
-  Expect one early on: the first time the agent opens a file outside its work folder, Claude Code asks
-  whether reads outside it are allowed. Allow answers "yes, and keep allowing".
+- `--permission-mode auto` (the default): the agent's program runs what it judges safe without asking. When it stops to
+  ask, the console shows a card with **Allow**.
+  - **Claude** blocks what it judges risky. Expect one question early on: the first time the agent opens a file outside its
+    work folder, Claude Code asks whether reads outside it are allowed. Allow answers "yes, and keep allowing".
+  - **Gemini and ChatGPT** run commands inside a sandbox that has no internet and cannot use `sudo`. A command that needs
+    either is asked about (Gemini) or judged by a second look of OpenAI's own (ChatGPT). Building and shipping apps needs
+    both, so expect far more questions than with Claude.
 - `--dangerously-skip-permissions`: it never asks. The first chat then shows a notice, in the console,
   that you accept responsibility for what it runs; nothing is delivered until you accept. This is how
   the setup this came from runs: the point of the console is that you approve nothing.
@@ -153,8 +214,8 @@ Either way, every command, edit and fetch the agent makes is written to `/var/lo
 before it runs, and the agent cannot rewrite that file.
 
 The first time Claude Code starts for a new account it shows its security notes and asks whether to
-trust the folder it is in. The install answers those for the agent's own work folder, because they
-would otherwise swallow your first message. What they say, so you have read it: *Claude can make
+trust the folder it is in (the other two ask something like it). The install answers those for the agent's own work folder, because they
+would otherwise swallow your first message. What they say, so you have read it: *The agent can make
 mistakes; you are responsible for what it does and should review it, especially when it runs code. Only
 use it with code you trust, because text it reads can try to instruct it.*
 
@@ -163,7 +224,7 @@ use it with code you trust, because text it reads can try to instruct it.*
 Until you do this, your apps' data exists in one place. Give the agent a path on **another disk or a
 mounted share** (a USB disk, a NAS mount), and it sets `OPSBOX_BACKUP_DEST` and the nightly job. The
 backup holds your Claude token and the tunnel's credentials, so that place must be as private as the
-box. The same goes for `OPSBOX_ACTION_LOG_COPY`, the off-box copy of the agent's action log.
+box. (A Gemini or ChatGPT sign-in is not copied: a restored box asks for a new one.) The same goes for `OPSBOX_ACTION_LOG_COPY`, the off-box copy of the agent's action log.
 
 ## 8. Optional
 

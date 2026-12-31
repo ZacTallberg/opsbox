@@ -13,11 +13,11 @@
     │   /console-ws/       → terminal bridge 127.0.0.1:7795   ┘ "this is the operator"   │
     │                                                                                    │
     │ host services, as the agent account (systemd):                                     │
-    │   opsbox-tmux    one tmux server; every chat is a window in it running `claude`    │
+    │   opsbox-tmux    one tmux server; every chat is a window in it running the agent   │
     │   opsbox-api     console_api.py: reads chats, sends messages, queue, keeper, push  │
     │   opsbox-termd   term_server.py: the raw terminal view over a WebSocket            │
     │   opsbox-firewall  only root, nginx and the agent may reach 7795-7796              │
-    │ as root:                                                                           │
+    │ as root, with Claude:                                                              │
     │   opsbox-claude-relay  127.0.0.1:7790, the agent's alone: every request to Claude  │
     │                  goes through it and gets the sign-in and model in force           │
     │                                                                                    │
@@ -30,6 +30,12 @@
 **Why the console app is a container:** it is an ordinary dokku app, shipped and rolled back like any
 other, and it holds nothing but the sign-in. It cannot see tmux or the agent's files; nginx joins the
 two halves.
+
+**Claude, Gemini or ChatGPT.** The console was made for Claude Code: it starts it in a terminal, reads its status line and reads
+its record of the conversation. With either of the others `kit/agent-bridge.py` stands in that place. It takes the same
+arguments, draws the same few things on the screen, and writes the same record, while it drives the maker's own program through
+the interface that maker documents for it (`agy acp`; Codex's app server). So everything above it, from the page to the queue, is
+one set of code for all three. What differs between them is one list, `kit/agents.sh`.
 
 **Why tmux:** Claude Code is a terminal program. tmux holds each chat's terminal whether or not a
 browser is attached, so chats survive closed pages and restarts of the other services. The control
@@ -54,11 +60,13 @@ plane never parses the model's output for state: it reads the conversation's own
 |---|---|
 | Settings | `/etc/opsbox/opsbox.env` (no secrets) |
 | Claude token | `/etc/opsbox/claude.env` (root, 600) |
+| Gemini or ChatGPT sign-in | `/home/<agent>/.gemini/` or `/home/<agent>/.codex/` (the agent's own, closed to other accounts) |
+| Their programs, by version | `/opt/opsbox-agents/` (root's), with a link in `/usr/local/bin` |
 | Tunnel config and credentials | `/etc/cloudflared/` |
 | Kit, installed | `/home/<agent>/claude-control/` (root-owned code; `live/` is the agent's state) |
 | Kit, each installed version | `/opt/opsbox-kit-<sha>/` (the way back) |
-| The agent's brief and notes | `/home/<agent>/work/CLAUDE.md` (replaced by each kit install), `BOX.md` (the agent's own, never replaced) |
-| Conversations | `/home/<agent>/.claude/projects/` |
+| The agent's brief and notes | `/home/<agent>/work/CLAUDE.md`, or `AGENTS.md` for Gemini and ChatGPT (replaced by each kit install), `BOX.md` (the agent's own, never replaced) |
+| Conversations | `/home/<agent>/.claude/projects/`, whichever agent; Gemini and ChatGPT also keep their own copy in their own folder |
 | Repositories | `/srv/git/<name>.git`; checkouts in `/home/<agent>/work/` |
 | App data | `/var/lib/dokku/data/storage/<app>/` → `/app/data` in the container |
 | Uploads to the agent, files from it | `/var/lib/dokku/data/storage/ops/media/uploads/`, `…/outbox/` |
@@ -83,6 +91,7 @@ The agent has passwordless sudo. Everything below exists to make sure only the o
 - **Nothing is exposed but the tunnel.** ufw allows SSH; the public reaches nginx only through
   Cloudflare; nginx gives no answer for names no app claimed.
 - **Secrets stay in files root owns.** The token never appears on a command line or in the settings file.
+  (Gemini and ChatGPT keep their sign-in in the agent's own home: [SECURITY.md](SECURITY.md).)
   Chats reach Claude through a relay that runs as root and puts the token in, so no chat holds it; the
   relay's port is closed to every account but root and the agent.
   Repositories in `/srv/git` refuse pushes that contain key material.
@@ -96,11 +105,12 @@ The agent has passwordless sudo. Everything below exists to make sure only the o
 
 What is deliberately **not** there: a guard that refuses risky commands. The setup this came from chose
 an agent that acts and a record of what it did over an agent that asks. `--permission-mode auto` brings
-Claude Code's own judgement back in; a stricter guard is yours to add.
+the agent's own judgement back in (and, for Gemini and ChatGPT, their sandbox); a stricter guard is yours to add. The one
+exception is a short list of things that cannot be undone, refused by `kit/operator-guard.py` for all three.
 
 ## What stands on what
 
-The console depends on details of Claude Code that can change with a release: its status line
+(With Claude; the other two are held to their documented interfaces, by [the bridge's own checks](RUNBOOK.md#updating-the-agent).) The console depends on details of Claude Code that can change with a release: its status line
 ("esc to interrupt"), the layout of its approval dialog, the shape of the conversation record, and the
 flags `--session-id`, `--resume`, `--disallowedTools`, `--append-system-prompt`, `--add-dir`. The CLI
 version is pinned with the sha256 of its files (`install/pins.lock`), auto-update is off in the units, and `tools/fixtures/` holds

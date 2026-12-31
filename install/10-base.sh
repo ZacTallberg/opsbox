@@ -77,7 +77,7 @@ fi
 say "packages"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl wget git tmux acl jq rsync sqlite3 python3 python3-websockets ufw >/dev/null
+apt-get install -y -qq ca-certificates curl wget git tmux acl jq rsync sqlite3 zstd python3 python3-websockets ufw >/dev/null
 note "$(tmux -V) · $(git --version) · python3-websockets $(python3 -c 'import websockets; print(websockets.__version__)')"
 
 if [ "$SKIP_DOKKU" = 1 ]; then

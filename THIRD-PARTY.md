@@ -67,7 +67,7 @@ licence is the one the package's own metadata gives, and each package keeps its 
 own `.dist-info` folder inside the image.
 
 **Ubuntu's packages.** Besides `tmux` above, `install/10-base.sh`, `install/30-agent.sh` and
-`kit/bringup.sh` install `ca-certificates`, `curl`, `wget`, `git`, `acl`, `jq`, `rsync`, `sqlite3`,
+`kit/bringup.sh` install `ca-certificates`, `curl`, `wget`, `git`, `acl`, `jq`, `rsync`, `sqlite3`, `zstd`,
 `python3`, `python3-websockets`, `python3-cryptography`, `ufw`, `iptables`, `e2fsprogs`,
 `smartmontools` and `xz-utils` from Ubuntu's archive, `bubblewrap` and `apparmor-profiles` for Codex CLI's sandbox, `procps` in the container of `tools/check-agents.sh`, and `software-properties-common`, which turns on
 the archive's universe component, where some of dokku's dependencies are. Each is under its own

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Capture the screens the console reads from the Claude Code that is installed, for moving the pinned
-# version (docs/RUNBOOK.md, "Updating Claude Code"). Runs a real `claude` in a scratch tmux server with
+# version (docs/RUNBOOK.md, "Updating the agent"). Runs a real `claude` in a scratch tmux server with
 # a scratch home, asks it to run one harmless command in the mode that asks first, and saves the
 # approval dialog as tools/fixtures/claude-<version>-bash-approval.txt. It also prints what the
 # console's own reading makes of the idle, working and asking screens, which must be idle, working
