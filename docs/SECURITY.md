@@ -128,8 +128,9 @@ Found by the review of 2026-12-18 and not yet closed:
   makers' own console, whose agent has root there.
 - **A Gemini or ChatGPT sign-in can be read by the agent** and by code it runs outside a sandbox (an install script, a
   test suite). Claude's cannot: since K013 the relay holds it.
-- **The backup holds the keys to the box** (the Claude token, the tunnel's credentials, sign-in data,
-  saved keys). It is refused unless its folder can be kept to root alone, and it is not encrypted.
+- **Root on the box can reach the backups**: the recovery key is there, readable by root alone, so that the
+  nightly copy can run, and whoever holds it there can also delete the copies. A
+  bucket that keeps deleted files for a while covers that.
 
 Closed since the review: nginx listening on every interface (a box installed from now on listens on its own
 loopback address, unless `--lan-cidr` opens it to a network); a database add-on and its images taken as they
@@ -140,7 +141,8 @@ the action log's hook in a file the agent owns (it is in root's managed settings
 by hand (`opsbox-uninstall`); downloads pinned by version alone and a browser from 2024 (every file
 the install downloads is checked against the sha256 in `install/pins.lock`, every image is named by
 its digest, every Python package by its hash, and the browser is Playwright's current one, refused
-by a release once it is 90 days old: [K010](ADR/K010-every-download-by-its-own-sha256.md)).
+by a release once it is 90 days old: [K010](ADR/K010-every-download-by-its-own-sha256.md)); a backup that
+anyone with the disk could read (every copy is encrypted now: [K020](ADR/K020-an-encrypted-backup-that-is-restored.md)).
 
 None of what is open is a way in from the internet by itself. Each is a second step for someone who
 already has a first: an account on the box, a hostile page, a stolen login somewhere else.

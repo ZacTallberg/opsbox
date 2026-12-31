@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Step 5: what keeps the box honest when nobody is watching. Safe to run again.
 #   the canary    every 15 minutes, checks that each deployed app still serves the build that was shipped
-#   the backup    nightly, when OPSBOX_BACKUP_DEST is set in /etc/opsbox/opsbox.env
+#   the backup    nightly, once `sudo opsbox-backup setup` has chosen a place for it
 #   notifications optional: /etc/opsbox/ntfy.env (docs/RUNBOOK.md, "Notifications")
 #   the browser   optional: --browser makes the image opsbox-shot and the console page check use (about 4 GB):
 #                 Microsoft's Playwright image by its pinned digest (install/browser.Dockerfile, docs/ADR/K010)
@@ -26,16 +26,11 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 CRON
 
 if [ -n "${OPSBOX_BACKUP_DEST:-}" ]; then
-  say "backup: nightly at 03:40 to $OPSBOX_BACKUP_DEST (keeps ${OPSBOX_BACKUP_KEEP:-30} nights)"
-  cat > /etc/cron.d/opsbox-backup <<'CRON'
-SHELL=/bin/bash
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-40 3 * * * root /usr/local/bin/opsbox-backup >> /var/log/opsbox-backup.log 2>&1
-CRON
+  say "backup: nightly at 03:40 to $OPSBOX_BACKUP_DEST, encrypted (keeps ${OPSBOX_BACKUP_KEEP:-30} nights and 12 months)"
 else
-  say "backup: OFF (set OPSBOX_BACKUP_DEST in $CONF and run this again; until then app data exists in one place only)"
-  rm -f /etc/cron.d/opsbox-backup
+  human "choose where the backups go; until then app data exists in one place only: sudo opsbox-backup setup   (docs/HUMAN-STEPS.md step 7)"
 fi
+/usr/local/bin/opsbox-backup schedule
 
 if [ -s /etc/opsbox/ntfy.env ]; then
   chmod 640 /etc/opsbox/ntfy.env; chgrp "$AGENT" /etc/opsbox/ntfy.env 2>/dev/null || true

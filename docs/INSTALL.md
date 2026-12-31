@@ -37,7 +37,8 @@ not so, have the person run this in their own terminal on the box, and remove th
 | 2 | `sudo install/20-tunnel.sh install` · `login` · `create` | cloudflared, the tunnel, the `*.D` record, the service, a check of the public name | `login` (step 2) |
 | 3 | `sudo install/30-agent.sh install` · `sign-in` · `verify` | the agent's own program at its pinned version, its sign-in, its sandbox allowed on Ubuntu, one real question | `sign-in` (step 3) |
 | 4 | `sudo install/40-console.sh` · `password` | the agent account and host services, the repository as the agent's own, the console app built, checked and shipped | `password` (step 4) |
-| 5 | `sudo install/50-extras.sh` | the canary, the nightly backup when a destination is set | where backups go (step 7) |
+| 5 | `sudo install/50-extras.sh` | the canary, notifications, the nightly backup's schedule | no |
+| | `sudo opsbox-backup setup` | the backup: a place, the recovery key, the first copy and a practice restore | all of it (step 7) |
 | 6 | `sudo opsbox-doctor --live` | everything, in plain words | reading it |
 
 Steps 2 and 3 do not depend on each other, and step 4 does not depend on step 2: without a tunnel the
@@ -47,7 +48,10 @@ to do a human step, carry on with everything that does not need it, then come ba
 
 A sensible run: 0, report and agree the plan → 1 → `20 install` and `30 install` → ask for human steps
 2 and 3 together → `20 create`, `30 verify` → 4 → human step 4 → 5 → doctor → the person signs in, sets
-up the second step (human step 5) → the first chat (below).
+up the second step (human step 5) → the first chat (below) → the person sets up the backup (human step 7).
+
+The person runs `opsbox-backup setup` in their own terminal: it shows the recovery key, which belongs in
+no chat. You can check it afterwards with `sudo opsbox-doctor`.
 
 ## Decisions to make from the preflight
 

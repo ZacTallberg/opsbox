@@ -1,97 +1,633 @@
 #!/usr/bin/env bash
-# opsbox-backup: copy everything that cannot be rebuilt to OPSBOX_BACKUP_DEST. Each run is a dated
-# folder whose unchanged files are hard links to the run before, so thirty nights cost little more
-# than one. What is copied: every app's persistent storage, the repositories in /srv/git, the settings
-# in /etc/opsbox and the tunnel's config, the agent's conversations and notes, a consistent copy of
-# every SQLite database (taken with sqlite3's .backup, never a raw copy of an open file, and checked),
-# and a dump of every dokku postgres service (checked by reading it back).
-# Claude's token and the tunnel's credentials are in the copy: the destination must be as private
-# as the box. A Gemini or ChatGPT sign-in is not: a restored box signs in again, and its chats go on
-# from their own records, which are here. Restoring is in docs/RUNBOOK.md.
-#   sudo opsbox-backup            run now
-#   sudo opsbox-backup --list     the runs that exist
+# opsbox-backup: an encrypted copy of everything on this box that cannot be rebuilt, somewhere else.
+# Only the recovery key opens it, so the place it is kept in can read nothing (docs/ADR/K020).
+#   sudo opsbox-backup setup                    choose a place, get your recovery key, make the first copy
+#   sudo opsbox-backup setup --to <place>       the same without questions (the key: opsbox-backup key)
+#   sudo opsbox-backup                          copy now (every night at 03:40 it runs by itself)
+#   sudo opsbox-backup list                     the copies there are
+#   sudo opsbox-backup check                    read the copies back, and restore every database as practice
+#   sudo opsbox-backup key                      show the recovery key, in a terminal only
+#   sudo opsbox-backup restore <app> [--run ID] [--as <new name>]    put one app back, or beside itself
+#   sudo opsbox-backup restore-box --from <place> [--run ID]         bring a whole box back on a new computer
+# A place is a folder on another disk (/mnt/usb/opsbox), another computer (sftp:sam@192.168.1.20:/backups/opsbox)
+# or a storage bucket (s3:https://host/bucket). What is copied: every app's storage and settings, a
+# consistent copy of every SQLite database, a dump of every dokku postgres service, /srv/git, the
+# settings in /etc/opsbox, the tunnel's files, saved keys, and the agent's conversations and notes.
 set -euo pipefail
 umask 077
-[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
-# shellcheck disable=SC1091
-. /etc/opsbox/opsbox.env
-DEST="${OPSBOX_BACKUP_DEST:-}"; KEEP="${OPSBOX_BACKUP_KEEP:-30}"
-[ -n "$DEST" ] || { echo "OPSBOX_BACKUP_DEST is not set in /etc/opsbox/opsbox.env: nothing is being backed up" >&2; exit 1; }
-case "$DEST" in /*/*) ;; *) echo "OPSBOX_BACKUP_DEST must be an absolute path at least two levels deep, like /mnt/backup/opsbox" >&2; exit 1 ;; esac
-if [ "${1:-}" = --list ]; then ls -1d "$DEST"/2* 2>/dev/null || echo "no runs yet in $DEST"; exit 0; fi
-if [ "${OPSBOX_BACKUP_REQUIRE_MOUNT:-1}" = 1 ]; then
-  # A folder that is not there cannot be on another disk: that is "not mounted" too.
-  on=$(stat -c %d "$(dirname "$DEST")" 2>/dev/null || true)
-  [ -n "$on" ] && [ "$on" != "$(stat -c %d /)" ] \
-    || { echo "$(dirname "$DEST") is missing or on the system disk: the backup disk is not mounted (or set OPSBOX_BACKUP_REQUIRE_MOUNT=0)" >&2; exit 1; }
-fi
-AGENT="${OPSBOX_AGENT_USER:-opsagent}"
-STORAGE=/var/lib/dokku/data/storage
-install -d -m 700 "$DEST"
-# The backup holds the keys to this box (Claude's token, the tunnel's credentials, sign-in data):
-# a place that cannot keep it to root alone (a disk formatted for Windows, a shared folder) is refused.
-[ "$(stat -c '%a %u' "$DEST")" = "700 0" ] \
-  || { echo "$DEST cannot be kept to root alone (it is '$(stat -c '%a %U' "$DEST")'): a backup there could be read by others. Use a disk with Linux permissions." >&2; exit 1; }
-day=$(date -u +%Y%m%dT%H%MZ)
-new="$DEST/.incoming"
-last=$(ls -1d "$DEST"/2* 2>/dev/null | tail -1 || true)
-[ ! -d "$new" ] || rm -rf "${DEST:?}/.incoming"
-mkdir -p "$new"
-SQL=(--exclude='*.sqlite3' --exclude='*.sqlite3-*' --exclude='*.db' --exclude='*.db-*')
-copy() {
-  local src=$1 name=$2; shift 2
-  [ -d "$src" ] || return 0
-  local link=()
-  if [ -n "$last" ] && [ -d "$last/$name" ]; then link=(--link-dest="$last/$name"); fi
-  rsync -a --delete --numeric-ids "${link[@]}" "${SQL[@]}" "$@" "$src/" "$new/$name/"
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+die() { echo "$*" >&2; exit 1; }
+P="${OPSBOX_BACKUP_ROOT:-}"            # a made-up root folder, for tools/test_backup.sh
+[ -n "$P" ] || [ "$(id -u)" = 0 ] || die "run with sudo"
+self="$(readlink -f "$0")"
+E=$P/etc/opsbox; CONF=$E/opsbox.env; KEYFILE=$E/backup.key; CLOUD=$E/backup.env
+S=$P/var/lib/opsbox; RUNS=$S/backup-runs; STAGE=$S/backup-staging
+STORAGE=$P/var/lib/dokku/data/storage; BEFORE=$P/var/lib/dokku/data/before-restore
+[ -r "$CONF" ] || die "$CONF is missing: is the kit installed here?"
+# shellcheck disable=SC1090
+. "$CONF"
+PLACE="${OPSBOX_BACKUP_DEST:-}"; KEEP="${OPSBOX_BACKUP_KEEP:-30}"; AGENT="${OPSBOX_AGENT_USER:-opsagent}"
+OPS="${OPSBOX_OPS_APP:-ops}"; DOMAIN="${OPSBOX_DOMAIN:-box}"
+AHOME=$P$(getent passwd "$AGENT" | cut -d: -f6 || true); [ "$AHOME" != "$P" ] || AHOME=$P/home/$AGENT
+export HOME="${HOME:-/root}" RESTIC_CACHE_DIR="$P/var/cache/opsbox-restic" RESTIC_PASSWORD_FILE="$KEYFILE"
+install -d -m 755 "$S" "$RUNS"
+ALPHABET=ABCDEFGHJKMNPQRSTVWXYZ23456789     # nothing in it looks like something else in it
+
+tty_here() { [ -t 0 ] && [ -t 1 ]; }
+one_at_a_time() { exec 8>"$S/backup.lock"; flock -w 7200 8 || die "another backup or restore has been running for two hours"; }
+need_restic() {
+  command -v restic >/dev/null && return
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq restic >/dev/null || die "restic could not be installed"
 }
-copy "$STORAGE" storage
-copy /srv/git git
-copy /etc/opsbox etc-opsbox
-copy /etc/cloudflared etc-cloudflared
-copy /etc/console-keys etc-console-keys
-# Each app's own settings (what `dokku config` holds): without them a rebuilt box has every app's data
-# and none of its secrets.
-for e in /home/dokku/*/ENV; do
-  [ -f "$e" ] || continue
-  install -D -m 600 "$e" "$new/app-settings/$(basename "$(dirname "$e")").env"
-done
-copy "/home/$AGENT/.claude/projects" agent-conversations
-copy "/home/$AGENT/claude-control/live" agent-console-state
-if [ -f "/home/$AGENT/work/BOX.md" ]; then install -D -m 600 "/home/$AGENT/work/BOX.md" "$new/agent-notes/BOX.md"; fi
-n=0; odd=0
-mkdir -p "$new/sqlite"
-while IFS= read -r -d '' f; do
-  out="$new/sqlite$f"
-  mkdir -p "$(dirname "$out")"
-  # One file that is not a database (an upload an app kept under such a name, a name with a quote
-  # in it) must not end the whole night's backup: it is copied as the file it is, said, and counted.
-  case "$f" in *"'"*) ok=0 ;; *) ok=1 ;; esac
-  if [ "$ok" = 1 ] && sqlite3 "file:$f?mode=ro" ".timeout 20000" ".backup '$out'" 2>/dev/null \
-     && [ "$(sqlite3 "$out" 'pragma integrity_check;' 2>/dev/null | head -1)" = ok ]; then
-    n=$((n + 1))
-  else
-    rm -f "$out"; cp -p "$f" "$out.as-found" 2>/dev/null || true
-    echo "NOT A WHOLE DATABASE COPY: $f (kept as the plain file it is)" >&2
-    odd=$((odd + 1))
+scratch() { t=$(mktemp -d "$S/$1.XXXXXX"); trap 'rm -rf "${t:?}"' EXIT; }
+
+# --- the place ---
+REPO="" OPTS=() SSH_AT=""
+place() {  # $1 = the place as the owner wrote it -> REPO, OPTS
+  local at port=22
+  [[ "$1" =~ ^[A-Za-z0-9._:/@%+=,-]+$ ]] || die "a place is written without spaces or quotes: $1"
+  OPTS=() SSH_AT=""
+  case "$1" in
+    /*)
+      case "$1" in *..*|/) die "name a folder of its own, like /mnt/usb/opsbox" ;; esac
+      if [ "${OPSBOX_BACKUP_REQUIRE_MOUNT:-1}" = 1 ]; then
+        # A folder that is not there cannot be on another disk: that is "not mounted" too.
+        local on; on=$(stat -c %d "$1" 2>/dev/null || stat -c %d "$(dirname "$1")" 2>/dev/null || true)
+        [ -n "$on" ] && [ "$on" != "$(stat -c %d "$P/")" ] \
+          || die "$1 is missing or on this computer's own disk: the backup disk is not mounted (or set OPSBOX_BACKUP_REQUIRE_MOUNT=0 in $CONF)"
+      fi
+      REPO="${1%/}/opsbox-encrypted" ;;
+    sftp:*)
+      if [[ "$1" =~ ^sftp:([A-Za-z0-9._-]+@[A-Za-z0-9.-]+):/.+$ ]]; then at=${BASH_REMATCH[1]}
+      elif [[ "$1" =~ ^sftp://([A-Za-z0-9._-]+@[A-Za-z0-9.-]+)(:([0-9]+))?//.+$ ]]; then at=${BASH_REMATCH[1]}; port=${BASH_REMATCH[3]:-22}
+      else die "another computer is written sftp:name@address:/folder (or sftp://name@address:port//folder)"; fi
+      [ -s "$E/backup_ssh" ] || ssh-keygen -q -t ed25519 -N '' -C "opsbox backup $DOMAIN" -f "$E/backup_ssh"
+      OPTS=(-o "sftp.command=ssh -i $E/backup_ssh -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$E/backup_known_hosts -p $port $at -s sftp")
+      REPO="$1"; SSH_AT="$at" ;;
+    s3:*)
+      [ -s "$CLOUD" ] || die "a bucket needs its two keys in $CLOUD (AWS_ACCESS_KEY_ID= and AWS_SECRET_ACCESS_KEY=, readable by root alone): sudo opsbox-backup setup asks for them"
+      set -a; . "$CLOUD"; set +a
+      REPO="$1" ;;
+    *) die "a place is a folder (/mnt/usb/opsbox), sftp:name@address:/folder or s3:https://host/bucket" ;;
+  esac
+}
+r() { restic "${OPTS[@]}" -r "$REPO" "$@"; }
+# What is at the place: ok | new | locked (another key) | away (it cannot be reached; the reason is in WHY)
+WHY=""
+at_place() {
+  local out rc=0
+  out=$(r cat config 2>&1) || rc=$?
+  [ "$rc" != 0 ] || { echo ok; return; }
+  case "$out" in
+    *"wrong password"*|*"no key found"*) echo locked ;;
+    *"does not exist"*|*"o such file"*|*NoSuchBucket*|*NoSuchKey*) echo new ;;
+    *) printf '%s\n' "$out" | grep -v '^Is there a repository\|^$' | grep -vxF "$REPO" | tail -3 >&2; echo away ;;
+  esac
+}
+opened() { [ -n "$PLACE" ] || die "backups are off: sudo opsbox-backup setup"; need_restic; place "$PLACE"; }
+must_open() {
+  opened
+  [ -s "$KEYFILE" ] || die "there is no recovery key on this box ($KEYFILE)"
+  case "$(at_place)" in
+    ok) ;;
+    new) die "there is no copy at $PLACE yet: sudo opsbox-backup" ;;
+    locked) die "the copies at $PLACE were made with another recovery key" ;;
+    *) die "$PLACE cannot be reached" ;;
+  esac
+}
+
+# --- the recovery key ---
+neat_key() { printf '%s' "$1" | tr 'a-z' 'A-Z' | tr -cd 'A-Z0-9' | sed 's/...../&-/g; s/-$//'; }
+write_key() {  # a key that was in use before is kept beside it: the copies it opens may still be wanted
+  [ ! -s "$KEYFILE" ] || [ "$(cat "$KEYFILE")" = "$1" ] || cp -p "$KEYFILE" "$KEYFILE.before-$(date -u +%Y%m%dT%H%M%SZ)"
+  printf '%s\n' "$1" > "$KEYFILE.new"; mv -f "$KEYFILE.new" "$KEYFILE"
+}
+make_key() {
+  [ ! -s "$KEYFILE" ] || return 0
+  local k; k=$(tr -dc "$ALPHABET" < /dev/urandom 2>/dev/null | head -c 30 || true)
+  [ "${#k}" = 30 ] || die "the recovery key could not be made"
+  write_key "$(neat_key "$k")"; rm -f "$S/backup-key-kept"
+}
+show_key() {
+  tty_here || die "the recovery key is shown in a terminal only, never in a chat: sudo opsbox-backup key"
+  [ -s "$KEYFILE" ] || die "there is no recovery key yet: sudo opsbox-backup setup"
+  local k last said n; k=$(cat "$KEYFILE"); last=${k##*-}
+  cat > /dev/tty <<WORDS
+
+  YOUR RECOVERY KEY
+
+      $k
+
+  The copies can be opened with this key and with nothing else. If this computer is lost and the
+  key was only on it, the copies are lost too. Put it in your password manager, or write it on paper
+  and keep it somewhere other than beside this computer. Anyone who has it and the copies can read
+  everything on this box.
+
+WORDS
+  for n in 1 2 3; do
+    read -r -p "  When it is kept, type its last five characters: " said || break
+    if [ "$(neat_key "$said")" = "$last" ]; then date -u +%FT%TZ > "$S/backup-key-kept"; chmod 644 "$S/backup-key-kept"; echo "  Good."; return 0; fi
+    echo "  Those are not the last five."
+  done
+  echo "  Left for later: sudo opsbox-backup key shows it again."
+}
+
+set_conf() {
+  local tmp; tmp=$(mktemp)
+  awk -v k="$1" -v line="$1=$2" 'index($0, k"=") == 1 { if (!n++) print line; next } { print } END { if (!n) print line }' "$CONF" > "$tmp"
+  cat "$tmp" > "$CONF"; rm -f "$tmp"
+}
+
+# --- one copy ---
+copy_databases() {  # every SQLite file under the apps' storage, whole and checked, into $STAGE/sqlite
+  local f out uri skip
+  : > "$STAGE/whole"
+  while IFS= read -r -d '' f; do
+    # Some other file under such a name (an upload, a thumbnail store) is copied as the file it is.
+    [ "$(head -c 15 "$f" 2>/dev/null | tr -d '\0')" = "SQLite format 3" ] || continue
+    out="$STAGE/sqlite/${f#"$STORAGE"/}"; mkdir -p "$(dirname "$out")"
+    uri=${f//%/%25}; uri=${uri//\?/%3f}; uri=${uri//#/%23}
+    if sqlite3 "file:$uri?mode=ro" ".timeout 20000" ".backup '$STAGE/one'" 2>/dev/null \
+       && [ "$(sqlite3 "$STAGE/one" 'pragma integrity_check;' 2>/dev/null | head -1)" = ok ]; then
+      mv "$STAGE/one" "$out"; chown --reference="$f" "$out"; chmod --reference="$f" "$out"; n=$((n + 1))
+      # The live file and its journals stay out of the copy: only the whole one goes. ($$ is restic's $.)
+      skip=$(printf '%s' "$f" | sed 's/[][*?\\]/\\&/g; s/\$/$$/g')
+      printf '%s\n' "$skip" "$skip-wal" "$skip-shm" "$skip-journal" >> "$STAGE/whole"
+    else
+      # One damaged database must not end the whole night's backup: its files go as they are, said and counted.
+      rm -f "$STAGE/one"; echo "NOT A WHOLE DATABASE COPY: $f (kept as the plain file it is)" >&2; odd=$((odd + 1))
+    fi
+  done < <(find "$STORAGE" \( -name '*.sqlite3' -o -name '*.sqlite' -o -name '*.db' \) -type f -size +0 -print0 2>/dev/null)
+}
+service_names() { grep -xE '[a-z0-9_-]+' || true; }
+databases_of() { docker exec "$1" psql -U postgres -Atc "select datname from pg_database where datname not in ('postgres','template0','template1')"; }
+dump_postgres() {
+  local c s db
+  mkdir -p "$STAGE/postgres"
+  for c in $(docker ps --format '{{.Names}}' | grep '^dokku\.postgres\.' || true); do
+    s=${c#dokku.postgres.}
+    for db in $(databases_of "$c"); do
+      docker exec "$c" pg_dump -U postgres -d "$db" -Fc > "$STAGE/postgres/$s.$db.dump"
+      docker exec -i "$c" pg_restore --list < "$STAGE/postgres/$s.$db.dump" > /dev/null
+      p=$((p + 1))
+    done
+  done
+}
+about_apps() {  # what a new box needs to know to give each app back its name, its port and its database
+  local a d
+  for a in $(dokku --quiet apps:list 2>/dev/null || true); do
+    d="$STAGE/apps/$a"; mkdir -p "$d" "$STAGE/settings"
+    dokku ports:report "$a" --ports-map > "$d/ports" 2>/dev/null || true
+    dokku domains:report "$a" --domains-app-vhosts > "$d/domains" 2>/dev/null || true
+    dokku postgres:app-links "$a" 2>/dev/null | service_names > "$d/postgres"
+    dokku redis:app-links "$a" 2>/dev/null | service_names > "$d/redis"
+    cut -d' ' -f1 "$S/blessed/$a" > "$d/commit" 2>/dev/null || true
+    # Each app's own settings (what `dokku config` holds): without them a rebuilt box has every app's
+    # data and none of its secrets.
+    dokku config:export --format json "$a" > "$STAGE/settings/$a.json" 2>/dev/null && [ -s "$STAGE/settings/$a.json" ] \
+      || { echo "NO SETTINGS COPIED: dokku does not give those of $a" >&2; rm -f "$STAGE/settings/$a.json"; odd=$((odd + 1)); }
+  done
+  { printf 'domain=%s\nagent=%s\nconsole=%s\nkit=%s\n' "$DOMAIN" "$AGENT" "$OPS" "$(cat "$P/usr/local/share/opsbox/VERSION" 2>/dev/null || echo unknown)"
+    printf 'uid_agent=%s\nuid_dokku=%s\n' "$(id -u "$AGENT" 2>/dev/null || true)" "$(id -u dokku 2>/dev/null || true)"; } > "$STAGE/box"
+}
+run() {
+  local n=0 odd=0 p=0 made=0 from=() x rc=0 err id
+  opened; one_at_a_time
+  if [ ! -s "$KEYFILE" ]; then
+    # A box from before copies were encrypted: it goes on by itself, and the key waits to be kept.
+    make_key; made=1
   fi
-done < <(find "$STORAGE" \( -name '*.sqlite3' -o -name '*.db' \) -type f -size +0 -print0 2>/dev/null)
-p=0
-mkdir -p "$new/postgres"
-for c in $(docker ps --format '{{.Names}}' | grep '^dokku\.postgres\.' || true); do
-  s=${c#dokku.postgres.}
-  for db in $(docker exec "$c" psql -U postgres -Atc "select datname from pg_database where datname not in ('postgres','template0','template1')"); do
-    docker exec "$c" pg_dump -U postgres -d "$db" -Fc > "$new/postgres/$s.$db.dump"
-    docker exec -i "$c" pg_restore --list < "$new/postgres/$s.$db.dump" > /dev/null
+  case "$(at_place)" in
+    ok) ;;
+    new) r init >/dev/null || die "no copies could be started at $PLACE"; echo "started encrypted copies at $PLACE" ;;
+    locked) die "the copies at $PLACE were made with another recovery key: give this box that key (sudo opsbox-backup setup --to $PLACE) or choose another folder" ;;
+    *) die "$PLACE cannot be reached: nothing was copied" ;;
+  esac
+  if [ "$made" = 1 ]; then echo "THE COPIES ARE ENCRYPTED NOW, and only the recovery key opens them. It is on this box alone until you keep it: sudo opsbox-backup key"; fi
+  case "$PLACE" in /*) if [ ! -e "$S/backup-old-said" ] && ls -d "$PLACE"/2[0-9]*T[0-9]*Z >/dev/null 2>&1; then
+    echo "The dated folders in $PLACE from before are left as they are. They are not encrypted: delete them yourself once you trust the new copies."; touch "$S/backup-old-said"; chmod 644 "$S/backup-old-said"; fi ;; esac
+  rm -rf "${STAGE:?}"; mkdir -p "$STAGE/sqlite"; trap 'rm -rf "${STAGE:?}"' EXIT
+  copy_databases; dump_postgres; about_apps
+  for x in "$STORAGE" "$P/srv/git" "$E" "$P/etc/cloudflared" "$P/etc/console-keys" "$AHOME/.claude/projects" "$AHOME/claude-control/live" "$AHOME/work/BOX.md" "$STAGE"; do
+    [ ! -e "$x" ] || from+=("$x")
+  done
+  err="$S/backup-errors"
+  r unlock >/dev/null 2>&1 || true      # only a lock whose owner is gone
+  r backup --quiet --host "$DOMAIN" --tag opsbox --exclude "$KEYFILE*" --exclude-file "$STAGE/whole" \
+    "${from[@]}" 2> "$err" || rc=$?
+  if [ "$rc" = 3 ]; then
+    # A file that went away while it was being read is a live box; anything else is worth a word.
+    if grep -i '^error' "$err" | grep -vi 'no such file or directory' >&2; then odd=$((odd + 1)); fi
+  elif [ "$rc" != 0 ]; then tail -5 "$err" >&2; die "the copy to $PLACE failed"; fi
+  [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || KEEP=30
+  r forget --quiet --host "$DOMAIN" --tag opsbox --group-by host --keep-within 3d --keep-daily "$KEEP" --keep-monthly 12 --prune >/dev/null || { echo "old copies could not be cleared away" >&2; odd=$((odd + 1)); }
+  id=$(r snapshots --json --host "$DOMAIN" --tag opsbox | python3 -c 'import json,sys; print(max(json.load(sys.stdin), key=lambda s: s["time"])["short_id"])')
+  [ -n "$id" ] || die "the copy cannot be found at $PLACE afterwards"
+  touch "$RUNS/$(date -u +%Y%m%dT%H%MZ)"; chmod 644 "$RUNS"/2*
+  ls -1d "$RUNS"/2* | head -n -40 | while read -r x; do rm -f "$x"; done
+  echo "$(date -u +%FT%TZ) copy $id at $PLACE: $n sqlite databases, $p postgres dumps"
+  # A run that could not copy something as a database still happened, and is still wrong.
+  [ "$odd" = 0 ] || { echo "$odd thing(s) could not be copied whole: see above" >&2; exit 3; }
+}
+
+# --- reading it back ---
+newest() { r snapshots --json --host "$DOMAIN" --tag opsbox | RUN="${1:-}" python3 -c '
+import json, os, sys
+run, all_ = os.environ["RUN"], sorted(json.load(sys.stdin), key=lambda s: s["time"])
+hit = [s for s in all_ if s["id"].startswith(run)] if run and run != "latest" else all_[-1:]
+if len(hit) != 1: sys.exit("there is no copy called " + (run or "latest") + ": sudo opsbox-backup list")
+print(hit[0]["id"])'; }
+list() {
+  must_open
+  r snapshots --json --host "$DOMAIN" --tag opsbox | python3 -c '
+import json, sys, datetime
+for s in sorted(json.load(sys.stdin), key=lambda s: s["time"]):
+    print(s["short_id"], datetime.datetime.fromisoformat(s["time"][:19] + s["time"][-6:].replace("Z", "") if s["time"][-6] in "+-" else s["time"][:19] + "+00:00").astimezone().strftime("%Y-%m-%d %H:%M"))'
+}
+check() {
+  local id f n=0 p=0 c slice
+  must_open; one_at_a_time
+  slice=$(( $(date +%s) / 604800 % 10 + 1 ))
+  echo "reading a tenth of the copies back from $PLACE, and all of their index"
+  r check --quiet --read-data-subset="$slice/10" >/dev/null || die "the copies at $PLACE do not read back whole"
+  id=$(newest); scratch practice
+  r restore "$id" --quiet --target "$t" --include "$STAGE" >/dev/null || die "the practice restore failed"
+  [ -s "$t$STAGE/box" ] || die "the practice restore gave nothing back"
+  while IFS= read -r -d '' f; do
+    [ "$(sqlite3 "$f" 'pragma integrity_check;' 2>/dev/null | head -1)" = ok ] || die "a database came back damaged: ${f#"$t$STAGE/sqlite/"}"
+    n=$((n + 1))
+  done < <(find "$t$STAGE/sqlite" -type f -print0 2>/dev/null)
+  c=$(docker ps --format '{{.Names}}' | grep -m1 '^dokku\.postgres\.' || true)
+  for f in "$t$STAGE"/postgres/*.dump; do
+    [ -f "$f" ] && [ -n "$c" ] || continue
+    docker exec -i "$c" pg_restore -f - < "$f" >/dev/null || die "a database came back damaged: $(basename "$f")"
     p=$((p + 1))
   done
-done
-mv "$new" "$DEST/$day"
-# Keep the newest KEEP runs. Only dated folders directly under DEST are ever removed.
-[ "$KEEP" -ge 1 ] 2>/dev/null || KEEP=1
-ls -1d "$DEST"/2* | head -n -"$KEEP" | while read -r old; do
-  case "$old" in "$DEST"/2[0-9]*T[0-9]*Z) rm -rf "${old:?}" ;; esac
-done
-echo "$(date -u +%FT%TZ) $DEST/$day: $n sqlite databases, $p postgres dumps, $(du -sh "$DEST/$day" | cut -f1)"
-# A run that could not copy something as a database still happened, and is still wrong.
-[ "$odd" = 0 ] || { echo "$odd file(s) could not be copied as databases: see above" >&2; exit 3; }
+  date -u +%FT%TZ > "$S/backup-checked"; chmod 644 "$S/backup-checked"
+  echo "practice restore of copy ${id:0:8}: $n sqlite databases and $p postgres dumps came back whole"
+}
+
+# --- putting it back ---
+# settings <from the copy> <the file now, or none> [KEY=value ...]: the app's own settings from the copy;
+# what dokku or this box gave the app (its databases' addresses, its pass from the console) stays as it is now.
+settings() { python3 - "$@" <<'PY'
+import json, sys
+old, now = (json.load(open(p, encoding="utf-8")) if p != "none" else {} for p in sys.argv[1:3])
+box = lambda k, v: k.startswith("DOKKU_") or k in ("GIT_REV", "NO_VHOST") or (k in ("DATABASE_URL", "REDIS_URL") and "@dokku-" in v)
+out = {k: v for k, v in old.items() if not box(k, v)}
+out.update({k: v for k, v in now.items() if box(k, v) or k == "SSO_KEY"})
+for kv in sys.argv[3:]:
+    k, v = kv.split("=", 1)
+    if v: out[k] = v
+    else: out.pop(k, None)
+print(json.dumps(out))
+PY
+}
+now_settings() { dokku config:export --format json "$1" 2>/dev/null; }
+put_settings() {  # <app> <file>: through dokku, on its input, so no value is on a command line
+  if [ "$(tr -d ' \n' < "$2")" = "{}" ]; then dokku config:clear --no-restart "$1" >/dev/null 2>&1
+  else dokku config:import --no-restart --replace --format json "$1" - < "$2" >/dev/null; fi
+}
+renumber() {  # <tree>: accounts that have another number on this computer
+  local a was is
+  for a in agent dokku; do
+    was=$(sed -n "s/^uid_$a=//p" "$t$STAGE/box"); is=$(id -u "$([ $a = agent ] && echo "$AGENT" || echo dokku)" 2>/dev/null || true)
+    if [ -n "$was" ] && [ -n "$is" ] && [ "$was" != "$is" ]; then find "$1" -uid "$was" -exec chown -h "$is" {} +; find "$1" -gid "$was" -exec chgrp -h "$is" {} +; fi
+  done
+}
+with_databases() {  # <app>: put the checked copies of its databases back among its files, in $t
+  local f rel d="$t$STAGE/sqlite/$1"
+  [ -d "$t$STORAGE/$1" ] || mkdir -p "$t$STORAGE/$1"
+  [ -d "$d" ] || return 0
+  while IFS= read -r -d '' f; do
+    rel=${f#"$d"/}
+    [ -d "$(dirname "$t$STORAGE/$1/$rel")" ] || mkdir -p "$(dirname "$t$STORAGE/$1/$rel")"
+    cp -a "$f" "$t$STORAGE/$1/$rel"
+  done < <(find "$d" -type f -print0)
+}
+into_postgres() {  # <service> <dump> [database]: all of it or none of it
+  local c="dokku.postgres.$1" db; db=$(basename "$2" .dump); db=${3:-${db#"$1".}}
+  # Written out whole first: psql commits what it was given when its input ends, also half way.
+  { echo 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;' > "$t/sql"
+    docker exec -i "$c" pg_restore -f - --clean --if-exists --no-owner --no-acl < "$2" >> "$t/sql"
+  } && docker exec -i "$c" psql -q -U postgres -d "$db" -1 -v ON_ERROR_STOP=1 < "$t/sql" >/dev/null
+}
+answers() {  # <host name>: does nginx here get a page from the app?
+  local code
+  code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Host: $1" -H 'X-Forwarded-Proto: https' "http://127.0.0.1${OPSBOX_BACKUP_PORT:+:$OPSBOX_BACKUP_PORT}/" || true)
+  case "$code" in 2??|3??|401|403) return 0 ;; esac; return 1
+}
+wait_answer() { local i; for i in $(seq 1 "${OPSBOX_BACKUP_WAIT:-30}"); do answers "$1" && return 0; sleep 2; done; return 1; }
+host_of() { local h; h=$(dokku domains:report "$1" --domains-app-vhosts 2>/dev/null | tr ' ' '\n' | grep -m1 -F ".$DOMAIN" || true); echo "${h:-$1.$DOMAIN}"; }
+
+restore() {
+  local app="" run="" as="" id host was=0 keep f svc now
+  while [ $# -gt 0 ]; do case "$1" in --run) run="${2:-}"; shift ;; --as) as="${2:-}"; shift ;; -*) usage ;; *) app="$1" ;; esac; shift || usage; done
+  [[ "$app" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || usage
+  must_open; one_at_a_time
+  id=$(newest "$run") || exit 1
+  scratch restore
+  echo "==> reading $app from copy ${id:0:8}"
+  r restore "$id" --quiet --target "$t" --include "$STORAGE/$app" --include "$STAGE" >/dev/null || die "the copy could not be read"
+  [ -d "$t$STAGE/apps/$app" ] || [ -d "$t$STORAGE/$app" ] || die "copy ${id:0:8} has no app called $app. It has: $(ls "$t$STAGE/apps" 2>/dev/null | tr '\n' ' ')"
+  with_databases "$app"
+  if [ -n "$as" ]; then beside "$app" "$as"; return; fi
+  dokku apps:exists "$app" >/dev/null 2>&1 || die "there is no app called $app on this box: ship it first, or use --as <new name>"
+  host=$(host_of "$app"); ! answers "$host" || was=1
+  now=$(date -u +%Y%m%dT%H%M%SZ); keep="$BEFORE/$app-$now"; mkdir -p "$keep"
+  now_settings "$app" > "$keep/settings.json" || die "the settings $app has now could not be kept: nothing was changed"
+  echo "==> stopping $app; what is there now is kept in $keep"
+  dokku ps:stop "$app" >/dev/null 2>&1 || die "$app could not be stopped: nothing was changed"
+  back() {
+    echo "==> putting $app back as it was" >&2
+    if [ -d "$keep/storage" ]; then [ ! -e "$STORAGE/$app" ] || mv "$STORAGE/$app" "$keep/not-used"; mv "$keep/storage" "$STORAGE/$app"; fi
+    put_settings "$app" "$keep/settings.json" || echo "the settings of $app are still as restored: what they were is $keep/settings.json" >&2
+    for f in "$keep"/*.dump; do [ ! -f "$f" ] || into_postgres "$(cat "$f.service")" "$f" "$(cat "$f.db")" || echo "the database of $app is still as restored: its copy is $f" >&2; done
+    dokku ps:start "$app" >/dev/null 2>&1 || true
+  }
+  put() {
+    local db
+    for svc in $(dokku postgres:app-links "$app" 2>/dev/null | service_names); do
+      for f in "$t$STAGE/postgres/$svc".*.dump; do
+        [ -f "$f" ] || continue
+        db=$(basename "$f" .dump); db=${db#"$svc".}
+        docker exec "dokku.postgres.$svc" pg_dump -U postgres -d "$db" -Fc > "$keep/$svc.$db.now" || return 1
+        into_postgres "$svc" "$f" || { rm -f "$keep/$svc.$db.now"; echo "the database $svc could not be put back; it was not changed" >&2; return 1; }
+        printf '%s' "$svc" > "$keep/$svc.$db.dump.service"; printf '%s' "$db" > "$keep/$svc.$db.dump.db"; mv "$keep/$svc.$db.now" "$keep/$svc.$db.dump"
+        echo "    database $svc"
+      done
+    done
+    if [ -e "$STORAGE/$app" ]; then mv "$STORAGE/$app" "$keep/storage" || return 1; fi
+    mv "$t$STORAGE/$app" "$STORAGE/$app" || return 1
+    if [ -f "$t$STAGE/settings/$app.json" ]; then
+      settings "$t$STAGE/settings/$app.json" "$keep/settings.json" > "$t/env" && put_settings "$app" "$t/env" || return 1
+    fi
+    dokku ps:start "$app" > "$t/start" 2>&1 || { tail -5 "$t/start" >&2; return 1; }
+  }
+  if ! put; then back; die "$app was not restored"; fi
+  if wait_answer "$host"; then echo "==> $app is back as of copy ${id:0:8} and its page answers"
+  elif [ "$was" = 1 ]; then back; die "with the restored data $app's page did not answer, so it is as it was before"
+  else echo "==> $app is restored; its page did not answer before and does not now (dokku logs $app)"; fi
+  echo "    When you are sure, remove what was there before: sudo rm -r $keep"
+}
+beside() {  # <app> <new name>: the copy as an app of its own, next to the live one
+  local app=$1 as=$2 image sha svc f
+  [[ "$as" =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "'$as' is not a usable app name (lowercase letters, digits, -)"
+  ! dokku apps:exists "$as" >/dev/null 2>&1 && [ ! -e "$STORAGE/$as" ] || die "there is something called $as already"
+  dokku apps:exists "$app" >/dev/null 2>&1 || die "$app is not on this box, so there is no program to run the copy with"
+  sha=$(cut -d' ' -f1 "$S/blessed/$app" 2>/dev/null || true); image="$app:$sha"
+  [ -n "$sha" ] && docker image inspect "$image" >/dev/null 2>&1 || image="dokku/$app:latest"
+  echo "==> making $as from copy ${id:0:8} of $app"
+  dokku apps:create "$as" >/dev/null
+  dokku domains:set "$as" "$as.$DOMAIN" >/dev/null 2>&1
+  f=$(tr '\n' ' ' < "$t$STAGE/apps/$app/ports" 2>/dev/null || true)
+  # shellcheck disable=SC2086
+  [ -z "${f// /}" ] || dokku ports:set "$as" $f >/dev/null 2>&1
+  mv "$t$STORAGE/$app" "$STORAGE/$as"
+  dokku storage:mount "$as" "/var/lib/dokku/data/storage/$as:/app/data" >/dev/null 2>&1
+  echo '{}' > "$t/env"; now_settings "$as" > "$t/now" || echo '{}' > "$t/now"
+  [ ! -f "$t$STAGE/settings/$app.json" ] || settings "$t$STAGE/settings/$app.json" "$t/now" "APP_HOST=$as.$DOMAIN" NOINDEX=1 SSO_KEY= > "$t/env"
+  put_settings "$as" "$t/env"
+  svc=$(head -1 "$t$STAGE/apps/$app/postgres" 2>/dev/null || true)
+  if [ -n "$svc" ]; then
+    dokku postgres:create "$as-db" >/dev/null; dokku postgres:link "$as-db" "$as" --no-restart >/dev/null
+    for f in "$t$STAGE/postgres/$svc".*.dump; do [ ! -f "$f" ] || into_postgres "$as-db" "$f" "$(databases_of "dokku.postgres.$as-db" | head -1)" || die "its database could not be filled"; done
+  fi
+  dokku git:from-image "$as" "$image" > "$t/start" 2>&1 || { tail -5 "$t/start" >&2; die "$as did not start"; }
+  wait_answer "$as.$DOMAIN" || die "$as is made but its page does not answer: dokku logs $as"
+  echo "==> https://$as.$DOMAIN shows $app as of copy ${id:0:8}; $app itself was not touched"
+  echo "    It has $app's own settings, so what it sends is really sent. When you are done with it:"
+  echo "    sudo dokku apps:destroy $as && sudo rm -r $STORAGE/$as${svc:+ && sudo dokku postgres:destroy $as-db}"
+}
+
+restore_box() {
+  local from="" run="" keyfile="" k id d a x args todo=() done_=() was
+  while [ $# -gt 0 ]; do case "$1" in --from) from="${2:-}"; shift ;; --run) run="${2:-}"; shift ;; --key-file) keyfile="${2:-}"; shift ;; *) usage ;; esac; shift || usage; done
+  [ -n "$from" ] || usage
+  need_restic
+  [ -n "$P" ] || id "$AGENT" >/dev/null 2>&1 || die "install the kit on this computer first, with the same domain and names (docs/RUNBOOK.md, \"Backups and restoring\")"
+  if [ -n "$keyfile" ]; then k=$(cat "$keyfile"); elif tty_here; then read -r -s -p "Your recovery key (it will not be shown): " k; echo; else die "run this in a terminal: it asks for the recovery key"; fi
+  k=$(neat_key "$k"); [ -n "$k" ] || die "no recovery key was given"
+  meet "$from"
+  scratch restore-box; printf '%s\n' "$k" > "$t/key"; export RESTIC_PASSWORD_FILE="$t/key"
+  case "$(at_place)" in ok) ;; locked) die "that is not the key these copies were made with" ;; new) die "there are no copies at $from" ;; *) die "$from cannot be reached" ;; esac
+  one_at_a_time
+  [ -n "$(r snapshots --json --host "$DOMAIN" --tag opsbox | tr -d '[]null \n')" ] || die "the copies at $from are of another domain than $DOMAIN: install this box with the domain the old one had"
+  id=$(newest "$run") || exit 1
+  echo "==> reading copy ${id:0:8}"
+  r restore "$id" --quiet --target "$t" >/dev/null || die "the copy could not be read"
+  d="$t$STAGE"; [ -s "$d/box" ] || die "that copy is not of a whole box"
+  was=$(sed -n 's/^agent=//p' "$d/box")
+
+  echo "==> repositories"
+  mkdir -p "$P/srv/git"
+  for x in "$t$P/srv/git"/*.git; do
+    [ -d "$x" ] || continue
+    a=$(basename "$x" .git)
+    if [ "$a" = opsbox ]; then a=opsbox-from-backup; fi     # this box has the kit already; the old one is beside it
+    [ ! -e "$P/srv/git/$a.git" ] || { echo "    $a.git is here already: left as it is"; continue; }
+    cp -a "$x" "$P/srv/git/$a.git"; [ -n "$P" ] || { renumber "$P/srv/git/$a.git"; chgrp -R gitops "/srv/git/$a.git"; git config --system --get-all safe.directory 2>/dev/null | grep -qx "/srv/git/$a.git" || git config --system --add safe.directory "/srv/git/$a.git"; }; echo "    $a.git"
+  done
+  echo "==> settings, saved keys and sign-ins"
+  for x in "$t$E"/*; do
+    [ -e "$x" ] || continue
+    a=$(basename "$x")
+    case "$a" in opsbox.env) install -m 600 "$x" "$E/opsbox.env.from-backup"; continue ;; agent-hooks.json|release-signers|box.env|outbox.conf|backup*) continue ;; esac
+    [ ! -e "$E/$a" ] || cp -a "$E/$a" "$E/$a.before-restore"
+    cp -a "$x" "$E/"
+  done
+  if [ -d "$t$P/etc/console-keys" ]; then mkdir -p "$P/etc/console-keys"; cp -a "$t$P/etc/console-keys/." "$P/etc/console-keys/"; fi
+  if [ -d "$t$P/etc/cloudflared" ] && ! ls "$P"/etc/cloudflared/*.json "$P"/etc/cloudflared/tunnel-token.env >/dev/null 2>&1; then
+    mkdir -p "$P/etc/cloudflared"; chmod 755 "$P/etc/cloudflared"; cp -a "$t$P/etc/cloudflared/." "$P/etc/cloudflared/"
+    if [ -e "$P/etc/cloudflared/tunnel-token.env" ]; then todo+=("With the old computer switched off, start its tunnel here: sudo opsbox-setup tunnel token")
+    else todo+=("With the old computer switched off, start its tunnel here: sudo opsbox-setup tunnel login, then sudo opsbox-setup tunnel create"); fi
+  else todo+=("This box has a tunnel of its own, so the old one was left out: sudo opsbox-setup tunnel verify"); fi
+
+  echo "==> conversations and notes"
+  x="$t$P/home/$was"
+  if [ -d "$x" ]; then
+    find "$x" \( -type s -o -name '*.pid' -o -name '*.lock' \) -delete
+    renumber "$x"; mkdir -p "$AHOME"; rsync -a "$x/" "$AHOME/"
+    [ -n "$P" ] || systemctl restart opsbox-api 2>/dev/null || true
+  fi
+
+  for a in $(ls "$d/apps" 2>/dev/null); do
+    echo "==> $a"
+    with_databases "$a"; renumber "$t$STORAGE/$a"
+    if [ "$a" = "$(sed -n 's/^console=//p' "$d/box")" ]; then
+      dokku apps:exists "$OPS" >/dev/null 2>&1 || { todo+=("Install the console (install/40-console.sh), then: sudo opsbox-backup restore $OPS"); continue; }
+      dokku ps:stop "$OPS" >/dev/null 2>&1 || true
+      mkdir -p "$BEFORE"; [ ! -e "$STORAGE/$OPS" ] || mv "$STORAGE/$OPS" "$BEFORE/$OPS-new-box-$(date +%s)"
+      mv "$t$STORAGE/$a" "$STORAGE/$OPS"
+      [ ! -f "$d/settings/$a.json" ] || { now_settings "$OPS" > "$t/now"; settings "$d/settings/$a.json" "$t/now" > "$t/env"; put_settings "$OPS" "$t/env"; }
+      dokku ps:start "$OPS" >/dev/null 2>&1 || true
+      done_+=("$a (your old password and second step)"); continue
+    fi
+    if dokku apps:exists "$a" >/dev/null 2>&1; then todo+=("$a was here already and was left alone: sudo opsbox-backup restore $a puts its data back"); continue; fi
+    dokku apps:create "$a" >/dev/null
+    [ ! -f "$d/settings/$a.json" ] || { now_settings "$a" > "$t/now" || echo '{}' > "$t/now"; settings "$d/settings/$a.json" "$t/now" > "$t/env"; put_settings "$a" "$t/env"; }
+    mv "$t$STORAGE/$a" "$STORAGE/$a"
+    x=$(cat "$d/apps/$a/domains" 2>/dev/null || true)
+    if [ ! -d "$P/srv/git/$a.git" ]; then todo+=("$a has its data and settings, and no repository called $a to build it from: ship it from its own"); continue; fi
+    args=(--app "$a"); k=$(sed -n 's/.*http:80:\([0-9]*\).*/\1/p' "$d/apps/$a/ports" 2>/dev/null | head -1 || true); [ -z "$k" ] || args+=(--port "$k")
+    [ ! -s "$d/apps/$a/postgres" ] || args+=(--postgres)
+    [ ! -s "$d/apps/$a/redis" ] || args+=(--redis)
+    grep -qs '"NOINDEX"' "$d/settings/$a.json" || args+=(--public)
+    k=$(cat "$d/apps/$a/commit" 2>/dev/null || true); [[ ! "$k" =~ ^[0-9a-f]{7,40}$ ]] || args+=(--commit "$k")
+    if as_agent "[ -d ~/work/$a ] || git clone -q $P/srv/git/$a.git ~/work/$a; cd ~/work/$a && opsbox-app-deploy ${args[*]}" > "$t/ship" 2>&1; then
+      for k in "$d"/postgres/"$(head -1 "$d/apps/$a/postgres" 2>/dev/null)".*.dump; do
+        [ -f "$k" ] || continue
+        into_postgres "$a-db" "$k" "$(databases_of "dokku.postgres.$a-db" | head -1)" && dokku ps:restart "$a" >/dev/null 2>&1 || todo+=("$a is live but its database could not be filled")
+      done
+      for k in $x; do [ "$k" = "$a.$DOMAIN" ] || dokku domains:add "$a" "$k" >/dev/null 2>&1 || true; done
+      if wait_answer "$a.$DOMAIN"; then done_+=("$a"); else todo+=("$a was shipped and its page does not answer: dokku logs $a"); fi
+    else tail -3 "$t/ship" | sed 's/^/    /'; todo+=("$a has its data and settings and did not ship: opsbox-app-deploy in ~/work/$a says why"); fi
+  done
+
+  # The new box carries on with the same copies, under the same key.
+  write_key "$(cat "$t/key")"; date -u +%FT%TZ > "$S/backup-key-kept"; set_conf OPSBOX_BACKUP_DEST "$from"; PLACE=$from; schedule
+  todo+=("Sign the agent in if it does not answer: sudo opsbox-setup agent verify, then sudo opsbox-setup agent sign-in")
+  echo; echo "Back: ${done_[*]:-nothing yet}"
+  echo "Still to do:"; printf '  - %s\n' "${todo[@]}"
+}
+as_agent() { if [ -n "$P" ]; then HOME="$AHOME" bash -c "$1"; else sudo -u "$AGENT" -H bash -lc "$1"; fi; }
+
+# --- setting it up ---
+schedule() {
+  local cron=$P/etc/cron.d/opsbox-backup drop=$P/etc/systemd/system/opsbox-box-health.service.d
+  if [ -z "$PLACE" ]; then rm -f "$cron" "$drop/backup.conf"
+  else
+    mkdir -p "$(dirname "$cron")" "$drop"
+    printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
+      '40 3 * * * root /usr/local/bin/opsbox-backup nightly >> /var/log/opsbox-backup.log 2>&1' > "$cron"
+    printf '[Service]\nEnvironment=BACKUP_ROOT=%s\n' "$RUNS" > "$drop/backup.conf"
+    chmod 755 "$drop"; chmod 644 "$cron" "$drop/backup.conf"
+  fi
+  if [ -n "$PLACE" ] && [ -z "$(ls "$RUNS")" ]; then     # a box from before: its last dated folder counts until tonight
+    local last; last=$(ls -1d "$PLACE"/2[0-9]*T[0-9]*Z 2>/dev/null | tail -1 || true)
+    [ -z "$last" ] || touch -r "$last" "$RUNS/$(basename "$last")"
+  fi
+  # The agent's guard refuses deletes under the place, wherever it is now (docs/ADR/K008).
+  [ ! -s "$P/etc/claude-code/managed-settings.json" ] || KEEP_AT="/mnt/opsbox-backup $PLACE" python3 - "$P/etc/claude-code/managed-settings.json" <<'PY'
+import json, os, re, shlex, sys
+p = sys.argv[1]; d = json.load(open(p)); before = json.dumps(d)
+for g in d.get("hooks", {}).get("PreToolUse", []):
+    for h in g.get("hooks", []):
+        h["command"] = re.sub(r"OPERATOR_GUARD_KEEP=('[^']*'|\S*)", lambda m: "OPERATOR_GUARD_KEEP=" + shlex.quote(os.environ["KEEP_AT"].strip()), h.get("command", ""))
+if json.dumps(d) != before:
+    json.dump(d, open(p + ".new", "w"), indent=2); os.chmod(p + ".new", 0o644); os.replace(p + ".new", p)
+PY
+  [ -n "$P" ] || systemctl daemon-reload 2>/dev/null || true
+}
+# The night's copy, and once a week a practice restore. The owner hears of a failure once, and of the end of it.
+nightly() {
+  local out rc=0 last
+  out=$(bash "$self" run 2>&1) || rc=$?; printf '%s\n' "$out"
+  last=$(printf '%s\n' "$out" | grep -v '^$' | tail -1)
+  # A run that left something out (3) still made a copy, and that copy is read back too.
+  if [ "$rc" = 0 -o "$rc" = 3 ] && [ -z "$(find "$S/backup-checked" -mtime -6 2>/dev/null)" ]; then
+    out=$(bash "$self" check 2>&1) || { rc=$?; last=$(printf '%s\n' "$out" | grep -v '^$' | tail -1); }
+    printf '%s\n' "$out"
+  fi
+  if [ "$rc" != 0 ]; then
+    [ -e "$S/backup-failed" ] || opsbox-notify "The nightly backup needs you" "$last" || true
+    printf '%s\n' "$last" > "$S/backup-failed"; chmod 644 "$S/backup-failed"; exit "$rc"
+  fi
+  if [ -e "$S/backup-failed" ]; then rm -f "$S/backup-failed"; opsbox-notify "The nightly backup works again" "$last" || true; fi
+  if [ ! -e "$S/backup-key-kept" ] && [ ! -e "$S/backup-key-asked" ]; then
+    touch "$S/backup-key-asked"; opsbox-notify "Keep your recovery key" "Your backups open only with it, and it is on the box alone. In a terminal on the box: sudo opsbox-backup key" || true
+  fi
+}
+disks() {  # mounted file systems on another disk than this one, and ones that are plugged in and not mounted
+  lsblk -J -b -o NAME,PATH,FSTYPE,SIZE,MOUNTPOINT,PKNAME,LABEL,MODEL,UUID,TYPE 2>/dev/null | python3 -c '
+import json, sys
+def walk(d, top):
+    top = top or d; yield d, top
+    for c in d.get("children") or []: yield from walk(c, top)
+seen = [x for d in json.load(sys.stdin)["blockdevices"] for x in walk(d, None)]
+own = {t["path"] for d, t in seen if (d.get("mountpoint") or "") in ("/", "/boot", "/boot/efi")}
+for d, t in seen:
+    fs, m = d.get("fstype") or "", d.get("mountpoint") or ""
+    if t["path"] in own or fs not in ("ext4","ext3","xfs","btrfs","exfat","vfat","ntfs","ntfs3") or int(d["size"] or 0) < 4e9 or (m and " " in m): continue
+    print("\t".join([m or "-", d["path"], d.get("uuid") or "-", fs, "%d GB, %s" % (int(d["size"]) / 1e9, (d.get("label") or t.get("model") or "no name").strip())]))'
+}
+mount_disk() {  # <uuid> <fs>: at /mnt/opsbox-backup, now and after every restart
+  local m=/mnt/opsbox-backup fs=$2
+  [ "$fs" != ntfs ] || fs=ntfs3
+  ! mountpoint -q "$m" || die "another disk is at $m already"
+  mkdir -p "$m"
+  mount -t "$fs" "UUID=$1" "$m" || die "that disk could not be opened"
+  grep -q "^UUID=$1 " /etc/fstab || printf 'UUID=%s %s %s nofail,x-systemd.device-timeout=10 0 0\n' "$1" "$m" "$fs" >> /etc/fstab
+}
+meet() {  # <place>: reach it, with the owner's help where it needs any -> REPO, OPTS
+  local id secret state typed=0
+  case "$1" in s3:*) if [ ! -s "$CLOUD" ] && tty_here; then
+    read -r -p "The bucket's access key ID: " id; read -r -s -p "Its secret access key (it will not be shown): " secret; echo
+    [[ "$id$secret" =~ ^[A-Za-z0-9/+=_.-]+$ ]] || die "those do not look like a bucket's keys"
+    ( umask 077; printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' "$id" "$secret" > "$CLOUD" ); typed=1; fi ;; esac
+  place "$1"
+  while :; do
+    state=$(RESTIC_PASSWORD_FILE=<(echo probe) at_place 2>"$S/backup-errors")
+    [ "$state" = away ] || return 0
+    if [ -z "$SSH_AT" ]; then
+      [ "$typed" = 0 ] || rm -f "$CLOUD"       # keys that did not work are asked for again
+      die "$1 cannot be reached: $(tail -1 "$S/backup-errors")"
+    fi
+    echo; echo "The other computer has to let this box in. Add this line to ~/.ssh/authorized_keys of ${SSH_AT%%@*} there:"; echo; cat "$E/backup_ssh.pub"; echo
+    tty_here || die "then run this again ($(tail -1 "$S/backup-errors"))"
+    echo "(just now it said: $(tail -1 "$S/backup-errors"))"
+    read -r -p "Press Enter when it is there, or q to stop: " id; [ "$id" != q ] || exit 1
+  done
+}
+setup() {
+  local to="" pick line n=0 k list_=()
+  while [ $# -gt 0 ]; do case "$1" in --to) to="${2:-}"; shift ;; *) usage ;; esac; shift || usage; done
+  need_restic
+  if [ -z "$to" ]; then
+    tty_here || die "run this in a terminal, or say where: sudo opsbox-backup setup --to <place>"
+    echo "Where should the copies of this box go? They are encrypted before they leave it."; echo
+    while IFS= read -r line; do n=$((n + 1)); list_+=("$line"); printf '  %s  %s%s\n' "$n" "$(cut -f5 <<<"$line")" "$([ "$(cut -f1 <<<"$line")" = - ] || echo ", at $(cut -f1 <<<"$line")")"; done < <(disks)
+    [ "$n" -gt 0 ] || echo "  (No other disk is plugged into this computer.)"
+    cat <<'WORDS'
+
+  Or type a place:
+     /mnt/disk/opsbox                          a folder on another disk or a shared folder
+     sftp:sam@192.168.1.20:/backups/opsbox     another computer you can reach by SSH
+     s3:https://<your provider>/<bucket>       a storage bucket (Backblaze B2, Cloudflare R2, Amazon S3)
+
+WORDS
+    [ -z "$PLACE" ] || echo "  Enter keeps the place it has now: $PLACE"
+    read -r -p "A number or a place: " pick
+    if [ -z "$pick" ]; then to=$PLACE
+    elif [[ "$pick" =~ ^[0-9]+$ ]] && [ "$pick" -ge 1 ] && [ "$pick" -le "$n" ]; then
+      line=${list_[$((pick - 1))]}; to=$(cut -f1 <<<"$line")
+      if [ "$to" = - ]; then mount_disk "$(cut -f3 <<<"$line")" "$(cut -f4 <<<"$line")"; to=/mnt/opsbox-backup; fi
+      to="${to%/}/opsbox-$DOMAIN"
+    else to=$pick; fi
+    [ -n "$to" ] || die "nothing was chosen"
+  fi
+  meet "$to"; make_key
+  if [ "$(at_place)" = locked ]; then
+    tty_here || die "$to holds copies made with another recovery key: choose another folder, or run this in a terminal and type that key"
+    echo "$to holds copies already, locked with another recovery key."
+    read -r -s -p "Type that key to go on with them (it will not be shown): " k; echo
+    k=$(neat_key "$k")
+    [ -n "$k" ] && [ "$(RESTIC_PASSWORD_FILE=<(echo "$k") at_place)" = ok ] || die "that is not their key. Choose another folder, or try again"
+    write_key "$k"; date -u +%FT%TZ > "$S/backup-key-kept"; chmod 644 "$S/backup-key-kept"
+  fi
+  [ -z "$P" ] || export OPSBOX_BACKUP_ROOT
+  set_conf OPSBOX_BACKUP_DEST "$to"; PLACE=$to
+  if [ ! -e "$S/backup-key-kept" ] && tty_here; then show_key; fi
+  echo "==> the first copy (this can take a while)"; bash "$self" run
+  echo "==> practice: reading it back"; bash "$self" check
+  schedule
+  echo "==> backups are on: every night at 03:40 to $to, with a practice restore every week"
+  [ -e "$S/backup-key-kept" ] || echo "WAITING FOR YOU: the recovery key is only on this box. In a terminal: sudo opsbox-backup key"
+}
+
+cmd="${1:-run}"; [ $# = 0 ] || shift
+case "$cmd" in
+  run) run ;; nightly) nightly ;; setup) setup "$@" ;; schedule) schedule ;; key) show_key ;;
+  list|--list) list ;; check) check ;; restore) restore "$@" ;; restore-box) restore_box "$@" ;;
+  *) usage ;;
+esac

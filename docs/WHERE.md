@@ -28,7 +28,7 @@ does anyone but you need to reach these apps while this computer is asleep?
   tell them to choose Ubuntu 24.04 and to give it their SSH key, and take it from the address.
 
 It can move later. A box is its repositories, its apps' data and one settings folder:
-[RUNBOOK.md](RUNBOOK.md), "Backups and restoring", says how to rebuild it on another machine under the
+[RUNBOOK.md](RUNBOOK.md), "Backups and restoring", says how to bring it back on another machine under the
 same names. So starting on the laptop is a fair first step, and worth saying.
 
 ## Running the install on the box

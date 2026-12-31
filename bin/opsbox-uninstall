@@ -30,7 +30,7 @@ for a in $OPSBOX_AGENTS; do
   - end the $AI_LABEL sign-in: $AI_REVOKE"
 done
 units=$(ls /etc/systemd/system 2>/dev/null | grep -E '^opsbox-.*\.(service|timer|path)$' || true)
-files="/etc/opsbox /etc/console-keys /etc/sudoers.d/$U /etc/cron.d/opsbox-canary /etc/cron.d/opsbox-backup /etc/needrestart/conf.d/50-opsbox-backbone.conf
+files="/etc/opsbox /etc/console-keys /etc/sudoers.d/$U /etc/cron.d/opsbox-canary /etc/cron.d/opsbox-backup /etc/systemd/system/opsbox-box-health.service.d /var/cache/opsbox-restic /etc/needrestart/conf.d/50-opsbox-backbone.conf
 /etc/sudoers.d/opsbox-install /usr/local/bin/outbox /usr/local/bin/ship /usr/local/bin/chatwork /usr/local/share/opsbox /usr/local/lib/opsbox /var/lib/opsbox /etc/cloudflared /root/.cloudflared
 /etc/systemd/system/cloudflared.service /home/dokku/$APP/nginx.conf.d/console.conf"
 say() { printf '%s\n' "$*"; }
@@ -48,7 +48,7 @@ say "Still yours to do, because only you can:"
 [ -z "$revoke" ] || say "${revoke#?} (it works wherever a copy is; an API key is deleted where it was made)"
 say "  - delete the tunnel and the '*' DNS record in the Cloudflare dashboard (Zero Trust, Networks, Tunnels)"
 say "  - revoke any key you saved on the Keys page at the service that issued it"
-say "  - your backups hold copies of all of the above"
+say "  - your backups hold copies of all of the above, and open only with your recovery key, which is removed here: sudo opsbox-backup key shows it"
 [ "$remove" = 1 ] || { say ""; say "Nothing was changed. To do it: sudo opsbox-uninstall --remove"; exit 0; }
 if [ -t 0 ]; then
   read -r -p "Type this machine's name ($(hostname)) to go ahead: " typed

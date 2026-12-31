@@ -78,7 +78,8 @@ removes the copy. A commit in the shared checkout that would take another chat's
 - SQLite is fine for one small app on one box: keep the file under `/app/data`, turn on WAL (the
   template does). Reach for `--postgres` when an app needs concurrent writers or real queries.
 - `sudo opsbox-backup` copies all of it, with consistent copies of every SQLite file and a dump of
-  every Postgres service. Back up before any change to real data.
+  every Postgres service, and `sudo opsbox-backup restore <app>` puts one app back. Back up before any
+  change to real data.
 
 ## Signing in to your own apps
 

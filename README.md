@@ -193,7 +193,7 @@ used ([`pins.lock`](install/pins.lock)). System packages come from Ubuntu, Docke
 
 **Passwords, tokens and keys are never typed into a chat.** If anything asks you to paste one into a conversation
 with your agent, stop: that is not how this kit works. The nightly backup, once you choose a place for it, holds copies
-of most of these, so that place must be as private as the box.
+of most of these, encrypted with a recovery key that you keep.
 
 ## Who can see what
 
