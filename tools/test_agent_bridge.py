@@ -338,7 +338,7 @@ def one():
                         "--disable-slash-commands", "--strict-mcp-config"], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
     check("one question is answered alone", r.returncode == 0 and r.stdout.strip() == "You said: name this", (r.returncode, r.stdout, r.stderr))
     r = subprocess.run([bridge, "-p", "RUN touch " + work + "/never", "--model", MODEL], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
-    check("and can run nothing", not os.path.exists(work + "/never"), r.stdout)
+    check("and can run nothing", not os.path.exists(work + "/never") and "exited with code 0" not in r.stdout, r.stdout)
     r = subprocess.run([bridge, "-p", "LIMIT", "--model", MODEL, "--output-format", "stream-json", "--verbose"], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
     check("a refusal is an error with the maker's words", r.returncode == 1 and "You've hit your" in r.stdout, r.stdout)
     if G:

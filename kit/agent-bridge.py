@@ -765,6 +765,9 @@ class ChatGPT(Maker):
             base["model"] = self.model
         if self.o.dirs and box == "workspace-write":
             base["config"] = {"sandbox_workspace_write": {"writable_roots": self.o.dirs}}
+        if self.o.once and box != "danger-full-access":  # one question, one answer: nothing to run it with
+            base["sandbox"] = "read-only"
+            base["config"] = {"features.shell_tool": False, "features.multi_agent": False, "web_search": "disabled"}
         r = {}
         if resume:
             try:

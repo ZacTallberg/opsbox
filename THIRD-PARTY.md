@@ -69,7 +69,7 @@ own `.dist-info` folder inside the image.
 **Ubuntu's packages.** Besides `tmux` above, `install/10-base.sh`, `install/30-agent.sh` and
 `kit/bringup.sh` install `ca-certificates`, `curl`, `wget`, `git`, `acl`, `jq`, `rsync`, `sqlite3`,
 `python3`, `python3-websockets`, `python3-cryptography`, `ufw`, `iptables`, `e2fsprogs`,
-`smartmontools` and `xz-utils` from Ubuntu's archive, `bubblewrap` and `apparmor-profiles` for Codex CLI's sandbox, and `software-properties-common`, which turns on
+`smartmontools` and `xz-utils` from Ubuntu's archive, `bubblewrap` and `apparmor-profiles` for Codex CLI's sandbox, `procps` in the container of `tools/check-agents.sh`, and `software-properties-common`, which turns on
 the archive's universe component, where some of dokku's dependencies are. Each is under its own
 licence, with the full text on the box in `/usr/share/doc/<package>/copyright`. On a Linux computer that will
 hold a sealed machine, `install/place.sh` installs that distribution's own QEMU and its firmware (on
