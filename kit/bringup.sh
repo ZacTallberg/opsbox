@@ -403,13 +403,14 @@ json.dump(d, open(tmp, "w"), indent=2)
 os.replace(tmp, p)
 PY
 # A new account's first `claude` asks for a colour theme, shows its security notes and asks whether to
-# trust the folder. Those screens take the place of the input box, so the first message typed in the
-# console would land in them. They are answered here for the agent's own work folder; what they say
+# trust the folder, and the same of each folder named with --add-dir below. Those screens take the place of
+# the input box, so the first message typed in the console would land in them. They are answered here for the
+# agent's own work folder and the console's two (uploads, outbox), which only the console writes; what they say
 # is in docs/HUMAN-STEPS.md for the operator to read. The notice for running with no permission
 # checks is NOT answered here: that one is the operator's own to accept, in the console.
-[ "$AI" != claude ] || sudo -u "$U" -H python3 - "$WORK" "$("$CLAUDE_BIN" --version 2>/dev/null | awk '{print $1}')" <<'PY'
+[ "$AI" != claude ] || sudo -u "$U" -H python3 - "$("$CLAUDE_BIN" --version 2>/dev/null | awk '{print $1}')" "$WORK" "$STORAGE/media/uploads" "$STORAGE/media/outbox" <<'PY'
 import json, os, sys
-work, version = sys.argv[1], sys.argv[2]
+version, trusted = sys.argv[1], sys.argv[2:]
 p = os.path.expanduser("~/.claude.json")
 try:
     d = json.load(open(p))
@@ -417,7 +418,8 @@ except (OSError, ValueError):
     d = {}
 d.setdefault("hasCompletedOnboarding", True)
 d.setdefault("lastOnboardingVersion", version or "0")
-d.setdefault("projects", {}).setdefault(work, {})["hasTrustDialogAccepted"] = True
+for folder in trusted:
+    d.setdefault("projects", {}).setdefault(folder, {})["hasTrustDialogAccepted"] = True
 tmp = p + ".bringup"
 with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
     json.dump(d, f, indent=2)
