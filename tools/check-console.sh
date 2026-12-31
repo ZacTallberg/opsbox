@@ -104,6 +104,7 @@ done
 if grep -n 'CLAUDE_CODE_OAUTH_TOKEN="\$' "$tmp"/bin/* "$tmp"/install/*.sh | grep -v '^\S*:[0-9]*:\s*#'; then echo "FAIL: the Claude token would be on a command line, where every account can read it"; exit 1; fi
 bash "$tmp/tools/test_update.sh" "$tmp/bin/opsbox-update"
 bash "$tmp/tools/test_updates_key.sh" "$tmp/install/updates-key.sh"
+bash "$tmp/tools/test_backup.sh" "$tmp/bin/opsbox-backup"
 grep -q '/etc/claude-code/managed-settings.json' "$b" && grep -q 'env -u OPS_TOOL_LOG -u OPS_TOOL_LOG_DIR /usr/bin/python3 /usr/local/lib/opsbox/tool-log.py' "$b" \
   || { echo "FAIL: the action log's hook would be back in a file the agent's own account can change"; exit 1; }
 [ -s "$tmp/install/release-signers" ] && grep -q 'install/release-signers" /etc/opsbox/release-signers' "$tmp/install/40-console.sh" && grep -q 'verify-tag' "$tmp/bin/opsbox-update" \

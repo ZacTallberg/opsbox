@@ -180,28 +180,44 @@ refuse an edited one until its line is taken out of `KIT-SOURCE` (it is then you
 
 ## Backups and restoring
 
-`OPSBOX_BACKUP_DEST` in `/etc/opsbox/opsbox.env` names a folder on another disk or a mounted share;
-`sudo opsbox-setup extras` schedules it nightly at 03:40; `sudo opsbox-backup` runs it now. Each run is
-a dated folder (unchanged files are hard links to the run before):
+`sudo opsbox-backup setup`, in a terminal, turns backups on ([HUMAN-STEPS.md](HUMAN-STEPS.md), step 7).
+Every copy is encrypted with your recovery key before it leaves the box, and holds every app's storage
+and settings, a consistent copy of every SQLite database, a dump of every Postgres service, `/srv/git`, the
+settings in `/etc/opsbox`, the tunnel's credentials, saved keys, and the agent's conversations and notes.
+Redis services and a Gemini or ChatGPT sign-in are not in it.
 
-    storage/               every app's /var/lib/dokku/data/storage/<app> (database files excluded here)
-    sqlite/                a consistent, integrity-checked copy of every SQLite database, at its full path
-    postgres/              a dump of every dokku postgres service: <service>.<database>.dump
-    git/                   /srv/git
-    etc-opsbox/  etc-cloudflared/     settings, the Claude token, the tunnel's credentials
-    agent-conversations/  agent-console-state/  agent-notes/
+    sudo opsbox-backup                    # copy now, before a risky change for example
+    sudo opsbox-backup list               # the copies there are
+    sudo opsbox-backup check              # read them back, and restore every database as practice
+    sudo opsbox-backup key                # the recovery key again, in a terminal only
 
-To restore one app's data: stop it (`sudo dokku ps:stop <app>`), copy its folder back from `storage/`,
-copy its database from `sqlite/…` over the file in place (or
-`sudo dokku postgres:import <service> < postgres/<service>.<db>.dump`), start it, and check the page.
+It runs every night at 03:40, with the check once a week (`/var/log/opsbox-backup.log`). A failure is said
+once on your phone, and once more when it works again; `sudo opsbox-doctor` shows the last good copy and the last
+practice restore. It keeps every copy of the last three days, then one a day for 30 days
+(`OPSBOX_BACKUP_KEEP`), then one a month for a year.
 
-To rebuild a whole box: install on the new machine with the same domain and names, restore `git/` to
-`/srv/git` and `etc-opsbox/claude.env` (Gemini and ChatGPT: sign in again, their sign-ins are not in a backup; chats go
-on from their records), restore each app's storage, and `ship` each app from its
-repository. Images are rebuilt from commits, never restored. For the tunnel either restore
-`/etc/cloudflared` (the same tunnel, now served from the new box) or create a new one.
+**One app, beside itself.** This makes a second app from the copy, at `shop-look.<domain>`, and leaves
+the live one alone. It says how to remove it. It has the app's real settings, so an email it sends is sent.
 
-**A backup you have never restored is a hope.** Once, restore one app into a scratch name and look at it.
+    sudo opsbox-backup restore shop --as shop-look
+
+**One app, put back.** Its files, databases and settings become those of the copy. What was there is
+kept in a folder the command names, and if the app's page answered before and does not afterwards,
+everything goes back by itself. `--run` takes a copy's name from `list`; without it the newest is used.
+
+    sudo opsbox-backup restore shop --run 1a2b3c4d
+
+**A whole box, on a new computer.** You need the place and the recovery key.
+
+1. Install the kit there with the same domain and the same names ([INSTALL.md](INSTALL.md)), and leave the
+   tunnel for later.
+2. Plug in the backup disk, then in a terminal: `sudo opsbox-backup restore-box --from <place>`. It
+   asks for the key, brings back the repositories, settings, conversations and the console, and then
+   builds each app from its repository at the commit that was live and gives it its data.
+3. It ends with a list of what is left: starting the tunnel, and signing the agent in if it does not answer.
+
+**Copies from before they were encrypted** are dated folders in the same place. They are left as they are, readable by
+whoever has the disk; delete them once you trust the new ones.
 
 ## Notifications
 

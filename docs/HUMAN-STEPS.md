@@ -19,7 +19,7 @@ the box is ([WHERE.md](WHERE.md)).
 | 4 | Choose the console password | signing in | 1 min |
 | 5 | Set up the second sign-in step | signing in at all | 2 min |
 | 6 | Decide how freely the agent acts | the first chat | 1 min |
-| 7 | Say where backups go | not losing data | 5 min |
+| 7 | Choose where backups go, and keep the recovery key | not losing data | 5 min |
 | 8 | Optional: notifications, your git host | convenience | 5 min |
 
 Steps 1 to 3 can be done in any order, and the install runs without the tunnel: everything is checked
@@ -222,12 +222,29 @@ would otherwise swallow your first message. What they say, so you have read it: 
 mistakes; you are responsible for what it does and should review it, especially when it runs code. Only
 use it with code you trust, because text it reads can try to instruct it.*
 
-## 7. Say where backups go
+## 7. Choose where backups go, and keep the recovery key
 
-Until you do this, your apps' data exists in one place. Give the agent a path on **another disk or a
-mounted share** (a USB disk, a NAS mount), and it sets `OPSBOX_BACKUP_DEST` and the nightly job. The
-backup holds your Claude token and the tunnel's credentials, so that place must be as private as the
-box. (A Gemini or ChatGPT sign-in is not copied: a restored box asks for a new one.) The same goes for `OPSBOX_ACTION_LOG_COPY`, the off-box copy of the agent's action log.
+Until you do this, your apps' data exists in one place. In a second terminal window (not through the
+agent's chat) run:
+
+    ~/opsbox/install/on-box 'sudo opsbox-backup setup'
+
+1. **Choose a place.** It lists the disks that are plugged in. You can also type a folder on another disk
+   or a shared folder (`/mnt/disk/opsbox`), another computer (`sftp:sam@192.168.1.20:/backups/opsbox`),
+   or a storage bucket from Backblaze, Cloudflare, Amazon or another S3 provider
+   (`s3:https://<provider>/<bucket>`; it asks for the bucket's two keys). For another computer it prints
+   one line to add there.
+2. **Keep the recovery key.** It is shown once, and you type its last five characters back. Put it in
+   your password manager, or on paper away from the box. Everything is encrypted before it leaves the
+   box, and this key is the only thing that opens it: if the box is lost and the key with it, so are the
+   copies.
+3. **Wait for the first copy.** It is made and read back while you watch.
+
+From then on a copy is made every night, and once a week every database in it is restored as practice. If
+either fails, your phone hears of it once. `sudo opsbox-backup key`, in a terminal, shows the key again.
+
+`OPSBOX_ACTION_LOG_COPY`, the off-box copy of the agent's action log, is not encrypted: keep it somewhere as private as
+the box.
 
 ## 8. Optional
 

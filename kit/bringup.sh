@@ -71,7 +71,7 @@ for f in *.sh *.py; do sed -i 's/\r$//' "$f"; done
 
 echo "==> packages"
 need=()
-for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync e2fsprogs smartmontools; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
+for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync restic sqlite3 e2fsprogs smartmontools; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ "${#need[@]}" -gt 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${need[@]}" >/dev/null; fi
 # What the install steps and the opsbox-* commands read of the agents, and what stands between the console
 # and Google's or OpenAI's program: here whichever agent is chosen, so that changing it needs no new kit.
@@ -231,6 +231,8 @@ if [ -d ../bin ]; then
     chmod 644 /etc/cron.d/opsbox-notify
     printf '%s\n' '/var/log/opsbox-notify.log {' '  size 1M' '  rotate 3' '  missingok' '  notifempty' '  compress' '}' > /etc/logrotate.d/opsbox-notify
   fi
+  # The nightly backup's time, and where the health watch reads that it ran (bin/opsbox-backup).
+  /usr/local/bin/opsbox-backup schedule || echo "   WARN: the nightly backup was not scheduled"
   # The setup steps a person runs again later (opsbox-setup): renewed with every kit.
   if [ -d ../install ]; then rm -rf /usr/local/share/opsbox/install; cp -r ../install /usr/local/share/opsbox/install; chown -R root:root /usr/local/share/opsbox/install; fi
   if [ -s ../VERSION ]; then install -o root -g root -m 644 ../VERSION /usr/local/share/opsbox/VERSION; fi
@@ -303,7 +305,7 @@ install -o root -g root -m 755 tool-log.py /usr/local/lib/opsbox/tool-log.py
 # under the backups, formatting a disk), and a word after steps spent one read at a time.
 install -o root -g root -m 755 operator-guard.py /usr/local/lib/opsbox/operator-guard.py
 install -o root -g root -m 755 step-nudge.py /usr/local/lib/opsbox/step-nudge.py
-GUARD_KEEP="${OPSBOX_BACKUP_DEST:-}" python3 - <<'PY'
+GUARD_KEEP="/mnt/opsbox-backup ${OPSBOX_BACKUP_DEST:-}" python3 - <<'PY'
 import json, os, shlex
 p = "/etc/claude-code/managed-settings.json"
 try:
@@ -342,7 +344,7 @@ if [ "$AI" != claude ]; then
     *) hooks=$H/$AI_HOOKS; sudo -u "$U" mkdir -p -m 700 "$H/$AI_DIR"; sudo -u "$U" mkdir -p "$(dirname "$hooks")" ;;
   esac
   chattr -i "$hooks" 2>/dev/null || true
-  /usr/bin/python3 -I /usr/local/lib/opsbox/agent-hook.py --file "$AI" "${OPSBOX_BACKUP_DEST:-}" > /etc/opsbox/agent-hooks.json
+  /usr/bin/python3 -I /usr/local/lib/opsbox/agent-hook.py --file "$AI" "/mnt/opsbox-backup ${OPSBOX_BACKUP_DEST:-}" > /etc/opsbox/agent-hooks.json
   chmod 644 /etc/opsbox/agent-hooks.json
   rm -f "$hooks"; install -o root -g root -m 444 /etc/opsbox/agent-hooks.json "$hooks"
   [ "$AI" != gemini ] || chattr +i "$hooks" 2>/dev/null || true
@@ -693,7 +695,7 @@ Description=Operator console: the box's own health
 Type=oneshot
 Environment=BOX_HEALTH_STATE=/var/lib/opsbox/health BOX_HEALTH_ENV=/dev/null BOX_HEALTH_LIVE=$CTRL/live
 Environment=API_PORT=$API_PORT MEM_WARN_MB=$MEM_WARN DROPLET_URLS=
-Environment="BACKUP_ROOT=${OPSBOX_BACKUP_DEST:-}"
+Environment=BACKUP_ROOT=
 ExecStart=/bin/bash $CTRL/box-health.sh
 UNIT
 cat > /etc/systemd/system/opsbox-box-health.timer <<UNIT

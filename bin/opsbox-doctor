@@ -227,13 +227,20 @@ done
 
 sec "keeping it honest"
 [ -f /etc/cron.d/opsbox-canary ] && ok "canary scheduled (every 15 minutes)" || fail "the canary is not scheduled (install/50-extras.sh)"
+B=/var/lib/opsbox
 if [ -n "${OPSBOX_BACKUP_DEST:-}" ]; then
-  newest=$(ls -1d "$OPSBOX_BACKUP_DEST"/2* 2>/dev/null | tail -1)
+  newest=$(ls -1d "$B"/backup-runs/2* 2>/dev/null | tail -1)
+  when() { date -d "@$(stat -c %Y "$1")" '+%Y-%m-%d %H:%M'; }
+  if [ -s "$B/backup-failed" ]; then fail "the last backup did not end well: $(cat "$B/backup-failed") (sudo opsbox-backup tries again)"; fi
   if [ -z "$newest" ]; then wait_ "backups go to $OPSBOX_BACKUP_DEST but none has run yet (sudo opsbox-backup)"
-  elif [ -n "$(find "$newest" -maxdepth 0 -mtime -2 2>/dev/null)" ]; then ok "newest backup: $newest"
-  else fail "the newest backup is more than two days old: $newest (tail /var/log/opsbox-backup.log)"; fi
+  elif [ -n "$(find "$newest" -maxdepth 0 -mtime -2 2>/dev/null)" ]; then ok "last good backup: $(when "$newest"), to $OPSBOX_BACKUP_DEST"
+  else fail "the last good backup is more than two days old: $(when "$newest") (tail /var/log/opsbox-backup.log)"; fi
+  if [ ! -s "$B/backup-checked" ]; then wait_ "no practice restore yet (sudo opsbox-backup check)"
+  elif [ -n "$(find "$B/backup-checked" -mtime -15 2>/dev/null)" ]; then ok "last practice restore: $(when "$B/backup-checked")"
+  else fail "no practice restore since $(when "$B/backup-checked") (sudo opsbox-backup check)"; fi
+  [ -e "$B/backup-key-kept" ] || [ ! -s /etc/opsbox/backup.key ] || wait_ "the recovery key of your backups is on this box alone: in a terminal, sudo opsbox-backup key"
 else
-  wait_ "no backups: app data exists only on this box (set OPSBOX_BACKUP_DEST in $CONF, then sudo opsbox-setup extras)"
+  wait_ "no backups: app data exists only on this box (in a terminal: sudo opsbox-backup setup)"
 fi
 [ -s /etc/opsbox/ntfy.env ] && ok "notifications configured" || info "notifications off (optional)"
 [ -f /etc/cron.d/opsbox-notify ] && ok "what apps leave for your phone is passed on every minute (opsbox-notify --status says who would hear)" || fail "notes from apps are not passed on (install the kit again: tools/ship-console.sh kit)"
