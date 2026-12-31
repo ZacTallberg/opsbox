@@ -1,6 +1,7 @@
 """Offline checks of the console's reading of the agent and of the send queue (run by check-console.sh)."""
 import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -417,6 +418,14 @@ ok = c.step("u-test", "dddd-4444", "h2", "../../../etc/passwd")["ok"] is False a
     and c._helper_path("dddd-4444", "ab12cd34").endswith("subagents/agent-ab12cd34.jsonl") and c._helper_path("../x", "ab12cd34") == "" and c._helper_of("dddd-4444", "g1") == ""
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a helper's record is reached only by a helper of that chat, by an admin who may read the chat: a made-up id, a path, or another admin's chat gives nothing")
+# A record the nightly tidy packed opens as it did before (ADR 0101).
+_rec = c._helper_path("dddd-4444", "ab12cd34")
+_was, _at_was = open(_rec, "rb").read(), os.stat(_rec).st_mtime_ns
+subprocess.run(["zstd", "-q", "--rm", "--", _rec], check=True)
+ok = not os.path.exists(_rec) and c._helper_path("dddd-4444", "ab12cd34") == _rec and open(_rec, "rb").read() == _was \
+    and abs(os.stat(_rec).st_mtime_ns - _at_was) < 10**6 and not os.path.exists(_rec + ".zst")
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a helper's record the tidy packed is put back when its line is opened, with its own time")
 # Every helper of the chats an admin may read, whichever chat is open (ADR 0052): at work while its note
 # says so and its chat has an agent, stopped when the chat's agent is gone, done when the note says.
 keep_hp = (c._windows, c._live_elsewhere)

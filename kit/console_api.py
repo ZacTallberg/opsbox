@@ -2504,7 +2504,24 @@ def _helper_path(conv, agent):
     if not re.fullmatch(r"[0-9A-Za-z_-]{4,64}", agent or "") or not _transcript(conv):
         return ""
     path = os.path.join(_PROJ, conv, "subagents", "agent-" + agent + ".jsonl")
-    return path if os.path.isfile(path) else ""
+    return path if os.path.isfile(path) or _unpack(path) else ""
+
+
+def _unpack(path):
+    """Put back a record the nightly tidy packed (box-tidy.sh, ADR 0101). It keeps its own old time,
+    so the next tidy packs it again."""
+    packed, part = path + ".zst", f"{path}.{uuid.uuid4().hex}.part"
+    try:
+        at = os.stat(packed).st_mtime
+        subprocess.run(["zstd", "-dqf", "-o", part, "--", packed], check=True, timeout=60,
+                       stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.utime(part, (at, at))
+        os.replace(part, path)
+        os.unlink(packed)
+    except (OSError, subprocess.SubprocessError):
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+    return os.path.isfile(path)
 
 
 # Which of a chat's helpers are at work (ADR 0059). Claude Code's own list under its mode line goes on

@@ -9,6 +9,8 @@
 #   - an entry of the temporary folder nothing has written into for two days and no process holds;
 #   - the record of a scheduled job's helper two days old, once the NAS holds the same bytes (a week's
 #     refresh of Every Open Mic leaves 6 GB, most of it pictures; ADR 0089). Chats' records stay;
+#   - and it packs a chat's helpers' records once they are two days old, to about a quarter of their
+#     size: the console unpacks one when its line is opened (ADR 0101);
 #   - image layers no image names any more, and build layers two days old.
 # Images of the apps are `ship`'s to keep (the newest four, the live one and the way back among them).
 #   box-tidy.sh          tidy; one line for each thing removed
@@ -27,6 +29,7 @@ TMPD="${BOX_TIDY_TMP:-/tmp}"; TMP_DAYS="${TMP_DAYS:-2}"
 DOCKER="${BOX_TIDY_DOCKER-docker}"   # empty: leave docker alone (the tests)
 # Folders of ~/.claude/projects whose conversations a timer starts and nobody opens again.
 JOB_RECORDS="${JOB_RECORDS:-openmic-weekly}"; RECORD_DAYS="${RECORD_DAYS:-2}"
+PACK_DAYS="${PACK_DAYS:-2}"
 RECORDS_COPY="${BOX_TIDY_RECORDS_COPY:-/mnt/nas/work-live/claude-projects}"
 CHATWORK="${BOX_TIDY_CHATWORK:-/usr/local/bin/chatwork}"
 mode="${1:-tidy}"
@@ -98,6 +101,28 @@ for job in $JOB_RECORDS; do
   done < <(find "$dir" -xdev -type f -mtime +"$((RECORD_DAYS - 1))" -print0)
   [ "$n" = 0 ] || gone "$n records of $job" "$mb MB, the same on the NAS" || true
 done
+
+# Helpers' records (<chat>/subagents/agent-<id>.jsonl) hold every picture a helper looked at, twice:
+# 11 GB of the disk on 2026-12-31, and a few more each day. The original goes only after its packed
+# copy has been read back and is the same.
+if command -v zstd >/dev/null 2>&1 && [ -d "$U_HOME/.claude/projects" ]; then
+  n=0; was=0; is=0
+  while IFS= read -r -d '' f; do
+    size=$(stat -c %s "$f" 2>/dev/null) || continue
+    if [ "$mode" != dry ]; then
+      # shellcheck disable=SC2016
+      as_user bash -c 'p="$1.zst.part"
+        zstd -q -f -3 --long=27 -T0 -o "$p" -- "$1" && zstd -dcq -- "$p" | cmp -s - "$1" && touch -r "$1" "$p" && mv -f -- "$p" "$1.zst" && rm -f -- "$1" && exit 0
+        rm -f -- "$p"; exit 1' _ "$f" || continue
+      is=$((is + $(stat -c %s "$f.zst")))
+    fi
+    n=$((n + 1)); was=$((was + size))
+  done < <(find "$U_HOME/.claude/projects" -xdev -type f -path '*/subagents/agent-*.jsonl' -size +64k -mtime +"$((PACK_DAYS - 1))" -print0)
+  if [ "$n" != 0 ]; then
+    if [ "$mode" = dry ]; then echo "would pack $n helpers' records ($((was / 1048576)) MB)"
+    else echo "packed $n helpers' records ($((was / 1048576)) MB, now $((is / 1048576)) MB)"; fi
+  fi
+fi
 
 # What chats leave in the temporary folder (42 GB in 4,900 entries on 2026-12-23, the disk at 99%):
 # an entry nothing has written into for TMP_DAYS days and no process has open or stands in.

@@ -75,10 +75,48 @@ report() {
   fi
 }
 
-# --- the disk filling ---
+# --- the disk filling, and what filled it (ADR 0101) ---
+# The sizes of the large folders are kept every three hours (every hour while a disk is short), for
+# two days, and a warning names what grew since the reading from about a day ago.
+# BOX_HEALTH_DU stands in for the measuring (the checks); it prints `<KB> <tab> <folder>` lines.
+SIZES="$STATE/sizes"
+DU="${BOX_HEALTH_DU:-nice -n 19 ionice -c3 du -xk --max-depth=4 / 2>/dev/null}"
+sizes() { # <name> <ok|short> <command...>: keep a reading, if the last is old enough
+  local name=$1 newest every=10000; shift
+  [ "$1" = short ] && every=3000; shift
+  [ "$quiet" = 1 ] && return 0
+  mkdir -p "$SIZES"
+  newest=$(ls -1 "$SIZES" | sed -n "s/^$name\.\([0-9]*\)$/\1/p" | sort -n | tail -1)
+  [ $((now - ${newest:-0})) -ge "$every" ] || return 0
+  "$@" 2>/dev/null </dev/null | awk '$1 >= 102400' > "$SIZES/.$name.part" || true
+  if [ -s "$SIZES/.$name.part" ]; then mv -f "$SIZES/.$name.part" "$SIZES/$name.$now"; fi
+  find "$SIZES" -type f -mmin +2880 -delete 2>/dev/null
+}
+grew() { # <name>: " In the last N hours: <folder> grew X GB." or nothing
+  python3 - "$SIZES" "$1" "$now" <<'PY' 2>/dev/null || true
+import os, sys
+folder, name, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
+at = sorted(int(f.rsplit(".", 1)[1]) for f in os.listdir(folder) if f.startswith(name + "."))
+old = [t for t in at if now - t <= 26 * 3600]
+if len(old) > 1:
+    def read(t):
+        with open(f"{folder}/{name}.{t}") as f:
+            return {p.rstrip("\n"): int(k) for k, p in (line.split("\t", 1) for line in f)}
+    was, is_ = read(old[0]), read(at[-1])
+    up = {p: k - was.get(p, 0) for p, k in is_.items() if k - was.get(p, 0) >= 3 * 1048576}
+    # A folder whose growth is mostly inside one of its own folders is passed over for that one.
+    inner = [p for p in up if p != "/" and not any(os.path.dirname(q) == p and up[q] >= 0.6 * up[p] for q in up)]
+    if inner:
+        most = sorted(inner, key=lambda p: -up[p])[:3]
+        hours = max(1, round((at[-1] - old[0]) / 3600))
+        print(f" In the last {hours} hours: " + ", ".join(f"{p} grew {up[p] / 1048576:.0f} GB" for p in most) + ".")
+PY
+}
 pct=$(df --output=pcent / | tail -1 | tr -dc 0-9); free=$(df -h --output=avail / | tail -1 | tr -d ' ')
-if [ "$pct" -ge "$DISK_BAD" ]; then report disk-space bad "The system disk is ${pct}% full ($free left). Apps stop when it fills."
-elif [ "$pct" -ge "$DISK_WARN" ]; then report disk-space warn "The system disk is ${pct}% full ($free left)."
+short=ok; [ "$pct" -ge "$DISK_WARN" ] && short=short
+sizes here "$short" bash -c "$DU"
+if [ "$pct" -ge "$DISK_BAD" ]; then report disk-space bad "The system disk is ${pct}% full ($free left). Apps stop when it fills.$(grew here)"
+elif [ "$pct" -ge "$DISK_WARN" ]; then report disk-space warn "The system disk is ${pct}% full ($free left).$(grew here)"
 else report disk-space ok "The system disk is ${pct}% full ($free left)."; fi
 
 # --- the disk wearing out or failing (one disk, no second copy on the box) ---
@@ -190,8 +228,13 @@ if [ -n "$SECOND" ]; then
   words="${s_name:-}: disk ${s_pct:-?}% full (${s_free:-?} left), ${s_used:-?}% of the disk's rated life used, ${s_mem:-?} GB of memory free."
   if [ -z "$got" ] || [ "$s_name" = "$(hostname)" ]; then report second-server warn "The second server does not answer, so builds and tests run on this one."
   elif [ "$s_disk" != PASSED ]; then report second-server bad "$words Its disk reports ${s_disk:-nothing}: replace it."
-  elif [ "$s_pct" -ge "$DISK_WARN" ] || [ "${s_used:-0}" -ge 80 ] || [ "${s_failed:-0}" != 0 ]; then report second-server warn "$words ${s_failed:-0} failed services."
-  else report second-server ok "$words"; fi
+  else
+    short=ok; [ "$s_pct" -ge "$DISK_WARN" ] && short=short
+    sizes second "$short" as timeout 300 "$SECOND" --here "sudo -n $DU"
+    if [ "$s_pct" -ge "$DISK_WARN" ]; then report second-server warn "$words$(grew second) ${s_failed:-0} failed services."
+    elif [ "${s_used:-0}" -ge 80 ] || [ "${s_failed:-0}" != 0 ]; then report second-server warn "$words ${s_failed:-0} failed services."
+    else report second-server ok "$words"; fi
+  fi
 fi
 
 # --- services that have died ---
