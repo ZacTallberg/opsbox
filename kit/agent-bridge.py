@@ -773,8 +773,11 @@ class ChatGPT(Maker):
         base = {"cwd": self.o.cwd, "approvalPolicy": policy, "sandbox": box, "approvalsReviewer": reviewer, "developerInstructions": self.o.told}
         if self.model:
             base["model"] = self.model
-        if self.o.dirs and box == "workspace-write":
-            base["config"] = {"sandbox_workspace_write": {"writable_roots": self.o.dirs}}
+        # Only what this account can write to: Codex prepares every folder named here before each command, and one it
+        # may only read (what the owner attaches) made it refuse them all. Reading is open to it everywhere.
+        dirs = [d for d in self.o.dirs if os.access(d, os.W_OK)]
+        if dirs and box == "workspace-write":
+            base["config"] = {"sandbox_workspace_write": {"writable_roots": dirs}}
         if self.o.once and box != "danger-full-access":  # one question, one answer: nothing to run it with
             base["sandbox"] = "read-only"
             base["config"] = {"features.shell_tool": False, "features.multi_agent": False, "web_search": "disabled"}

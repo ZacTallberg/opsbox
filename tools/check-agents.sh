@@ -24,7 +24,7 @@ for a in $which; do
   case "$a" in gemini) prog=antigravity ;; chatgpt) prog=bin/codex ;; esac
   echo "==> $AI_LABEL: chats, steps, stopping, coming back, errors, helpers, the log and the guard"
   D rm -f "$name" >/dev/null 2>&1 || true
-  # (docker's own rules forbid Codex's sandbox its namespaces; its approvals are tried where they are allowed.)
+  # (docker's own rules forbid Codex's sandbox its namespaces)
   D run -d --init --name "$name" -e STANDIN_LOG=/tmp/standin.log --memory 3g --cpus 3 --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     -v "$dir:/opt/agent:ro" -v "$repo/kit:/k:ro" -v "$repo/tools:/t:ro" "$(pin image-python image)" \
     sh -c "ln -s /opt/agent/$prog /usr/local/bin/$AI_CMD; [ -e /usr/bin/python3 ] || ln -s \$(command -v python3) /usr/bin/python3; exec python3 /t/standin_models.py 8099" >/dev/null

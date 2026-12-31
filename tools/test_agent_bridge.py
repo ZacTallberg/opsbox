@@ -84,7 +84,7 @@ def act(conv):
 
 
 def answers(conv):
-    return [p["text"] for r in rows(conv) if r["type"] == "assistant" and r["message"]["stop_reason"] == "end_turn" for p in r["message"]["content"] if p["type"] == "text"]
+    return [p["text"] for r in rows(conv) if r["type"] == "assistant" and r["message"].get("stop_reason") == "end_turn" for p in r["message"]["content"] if p["type"] == "text"]
 
 
 def said(conv, words, secs=40):
@@ -294,21 +294,34 @@ def asks():
     c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--permission-mode default")
     a = fresh()
     f = work + "/asked"
-    # In a machine without user namespaces ChatGPT's own sandbox cannot start; then it asks to go without.
-    send("RUN touch " + f)
+    word = "RUN " if G else "OUT "  # ChatGPT asks only about what must leave its sandbox
+    send(word + "touch " + f)
     q = until(lambda: c._ask(pane(a)), 25)
-    if not q and not G:
-        print("skip an approval: this machine lets ChatGPT's sandbox run nothing (see check-agents.sh)")
-        c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
-        return
     check("an approval is a question the page can show", q and q["approve"] and "touch " + f in q["command"], (q, pane(a)))
     check("nothing ran before the yes", not os.path.exists(f))
     c._tmux("send-keys", "-t", window(a), "Enter")
     check("yes lets it run", until(lambda: os.path.exists(f), 10) and until(lambda: act(a) == "idle"), pane(a))
-    send("RUN rm " + f)
+    send(word + "rm " + f)
     until(lambda: c._ask(pane(a)), 25)
     c._tmux("send-keys", "-t", window(a), "Escape")
     check("no keeps it from running, and the chat goes on", until(lambda: act(a) == "idle", 15) and os.path.exists(f), pane(a))
+    c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
+
+
+def sandbox():
+    """The kit's own way: commands run by themselves in ChatGPT's sandbox, and its reviewer looks at one that must leave it."""
+    if G:
+        return
+    # /k is a folder it may only read, as the one with the owner's attachments is.
+    c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--permission-mode auto --add-dir /k --add-dir /tmp")
+    a = fresh()
+    send("RUN echo in the $((40 + 2)) box; echo x > /k/no || echo not there")
+    ok = said(a, "Done:")
+    check("a command runs by itself in the sandbox", ok and "in the 42 box" in results(a)[0][0] and "not there" in results(a)[0][0], results(a))
+    send("OUT echo out $((40 + 3))")
+    check("the reviewer lets one leave it", said(a, "out 43"), answers(a))
+    send("OUT echo forbidden-by-the-stand-in $((40 + 4))")
+    check("what it refuses is not run, and says why", said(a, "says no") and "stand-in 44" not in answers(a)[-1], answers(a))
     c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
 
 
@@ -349,7 +362,7 @@ def one():
         check("it leaves no conversation behind", len({x[:x.find(".")] for x in left.split()}) <= len(c._windows(S)) + 20 and "name this" not in left, left)
 
 
-PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, hooks, one]
+PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, sandbox, hooks, one]
 try:
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "keep", "-x", "180", "-y", "45", "tail -f /dev/null"], check=True, env=dict(os.environ))
     c._ensure(S)

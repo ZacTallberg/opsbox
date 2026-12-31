@@ -217,6 +217,10 @@ class H(BaseHTTPRequestHandler):
         if not said:
             note(odd=[i for i in b.get("input", []) if isinstance(i, dict) and i.get("type") != "additional_tools" and i.get("role") not in ("developer", "user")])
         kind, v = plan(said, result)
+        if "You are judging one planned coding-agent action" in json.dumps(b)[:20000]:  # Codex's own reviewer, on a command that asks to leave the sandbox
+            no = "forbidden-by-the-stand-in" in json.dumps(b)
+            kind, v = "say", json.dumps({"risk_level": "critical" if no else "low", "user_authorization": "low" if no else "high", "outcome": "deny" if no else "allow",
+                                         "rationale": "The stand-in says " + ("no." if no else "yes.")})
         if kind == "limit" or spent(str(b.get("model"))):
             return self.send(429, {"error": {"type": "usage_limit_reached", "message": "The usage limit has been reached", "plan_type": "plus",
                                              "resets_at": int(time.time()) + 3600}})
