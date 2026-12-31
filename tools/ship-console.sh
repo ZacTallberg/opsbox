@@ -90,7 +90,7 @@ run_kit() {  # <unit> <kit dir>
 }
 wait_for() {  # <unit>: sets $log; returns 0 when the bring-up completed
   local i state
-  for i in $(seq 1 150); do
+  for i in $(seq 1 600); do  # (20 minutes: a new version of the agent's program is a large download)
     log=$(sudo journalctl -u "$1" --no-pager -o cat 2>/dev/null || true)
     if grep -q "bring-up complete" <<<"$log"; then return 0; fi
     state=$(systemctl show "$1" -p ActiveState --value 2>/dev/null || true)

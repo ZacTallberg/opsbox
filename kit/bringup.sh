@@ -83,17 +83,18 @@ install -d -o root -g root -m 755 /usr/local/lib/opsbox
 install -o root -g root -m 644 agents.sh /usr/local/lib/opsbox/agents.sh
 install -o root -g root -m 755 agent-bridge.py agent-hook.py agent-relay.py /usr/local/lib/opsbox/
 for a in gemini chatgpt; do ln -sfn agent-bridge.py "/usr/local/lib/opsbox/agent-$a"; done
+# The agent's program at the version this kit pins, so that an update brings it along and going back to the kit
+# before brings that one's. A new version that cannot be had just now leaves the one here at work.
+if [ -f ../install/30-agent.sh ] && [ -z "${OPSBOX_CLAUDE_BIN:-}" ]; then
+  bash ../install/30-agent.sh install "$AI" | sed 's/^/   /' || { [ -x "$([ "$AI" = claude ] && echo /usr/bin/claude || echo "$AI_BIN")" ] && echo "   WARN: $AI_PROG stays at the version it has (the lines above say why)"; } || exit 1
+fi
 if [ "$AI" = claude ]; then
   # The pinned CLI is the one install/30-agent.sh puts at /usr/bin/claude (docs/ADR/K010). Another claude
   # earlier in PATH (an `npm install -g` whose prefix is /usr/local) is not the one the console runs.
   CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$( [ -x /usr/bin/claude ] && echo /usr/bin/claude || command -v claude || true)}"
   [ -x "$CLAUDE_BIN" ] || { echo "FATAL: the claude CLI is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
 else
-  # The console starts the bridge where it would start `claude`, and the bridge runs the maker's program at
-  # the version this kit pins. A new version that cannot be had just now leaves the one here at work.
-  if [ -f ../install/30-agent.sh ]; then
-    bash ../install/30-agent.sh install "$AI" | sed 's/^/   /' || { [ -x "$AI_BIN" ] && echo "   WARN: $AI_PROG stays at the version it has (the lines above say why)"; } || exit 1
-  fi
+  # The console starts the bridge where it would start `claude`, and the bridge runs the maker's program.
   [ -x "$AI_BIN" ] || { echo "FATAL: $AI_PROG is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
   CLAUDE_BIN=$AI_BRIDGE
 fi

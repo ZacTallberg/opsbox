@@ -127,8 +127,8 @@ in `install/pins.lock`, and moved on purpose.
    at the top of `kit/console_api.py` (`_RUN`, `_DIALOG_*`, `_SPIN`) are what to adjust; the script
    prints the screen it saw.
 3. Point the tests at the new fixture where they name the old one, and run `tools/check-console.sh`.
-4. Commit, push, `tools/ship-console.sh kit`. Another box gets the new pins with its next kit, and
-   `sudo opsbox-setup agent install` puts in the version they name (`opsbox-doctor` says when they differ).
+4. Commit, push, `tools/ship-console.sh kit`. A kit puts in the version its pins name, so another box gets it with its
+   next update; if it could not be downloaded then, `opsbox-doctor` says so, and `sudo opsbox-setup agent install` tries again.
 5. Start a chat on a long step and watch `sudo -u <agent> tmux -L ops list-windows -a -F '#{@conv} #{window_activity}'`
    for a minute: the working chat's number must move every second or two. The console restarts an
    agent whose screen says working and has stopped moving ([ADR 0023](ADR/0023-a-chat-that-says-working-must-be-moving.md)),
