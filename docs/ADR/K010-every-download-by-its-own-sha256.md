@@ -35,7 +35,7 @@ image can be made from it (B2).
 - **Docker and dokku** come from their own signed apt repositories, with both signing keys pinned files.
   dokku's `bootstrap.sh` is no longer run. `10-base.sh` does what it did: Ubuntu's universe component,
   Docker CE when there is no docker, and the same fallback for a release dokku does not publish for.
-  dokku is held at 0.38.17. Docker CE is the newest in Docker's repository, as get.docker.com installed it.
+  dokku is held at 0.38.34. Docker CE is the newest in Docker's repository, as get.docker.com installed it.
 - **herokuish is left out** (`herokuish-` on the apt line; dokku's other suggested packages stay). It
   pulls a 1 GB build image by its tag, and every app here builds from its own Dockerfile.
 - **Images by digest**: `python:3.12-slim@sha256:…` in the console's and the template's Dockerfiles,

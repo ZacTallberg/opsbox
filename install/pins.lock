@@ -15,15 +15,15 @@ node-arm64         22.24.0    2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa3
 claude-code        2.1.358    8c491c68645552103b19e25fd00d91250093c1b658503db0d6de2b71d83004ae  https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.358.tgz
 claude-code-amd64  2.1.358    2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz
 claude-code-arm64  2.1.358    481284aeba50821b2ba3dbd10a9e94e348f85ccc3133b9b8b50ac80123693844  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.358.tgz
-agy-amd64          1.6.6      8a08c31c539213dea27050f72fc2cb040c22c98c7ad16a21d3c392b6fd76a163  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-x64/cli_linux_x64.tar.gz
-agy-arm64          1.6.6      5b29ea903b311672f3fc9cd36f53869a4cd8fe61cc31f4682394bf80425e9cdd  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-arm/cli_linux_arm64.tar.gz
+agy-amd64          1.6.7      5b977614001ccb9463753b89073c78ad2a38cb1f28f411512f9f1764e8d7f597  https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.7/agy_cli_linux_x64.tar.gz
+agy-arm64          1.6.7      64e6b4a11b351e6b9a7bdd17763671cc0ed1bb49a439c2d0395d6057981b1200  https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.7/agy_cli_linux_arm64.tar.gz
 codex-amd64        0.180.0    2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2  https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.gz
 codex-arm64        0.180.0    bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8  https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-aarch64-unknown-linux-musl.tar.gz
 cloudflared-amd64  2026.12.2  a260a36f2ca67f64f71c8cdfda0e1c7a5c8bc32c6da0bb186f4a3e4481a11ac9  https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64.deb
 cloudflared-arm64  2026.12.2  4965447dd47f3a30d3a98cc6b2f17e3bdacf2576d7a987a934b38986397caa33  https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64.deb
 docker-apt-key     9DC858229FC7DD38854AE2D88D81803C0EBFCD88  1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570  https://download.docker.com/linux/ubuntu/gpg
 dokku-apt-key      0027A6FCE4DEB304104D2D13F1FF6851288B3315  2fe8a4ab484717b600c3564d5fefe30f829b1544a8481a0efb96096e9d515735  https://packagecloud.io/dokku/dokku/gpgkey
-dokku              0.38.17    apt  https://packagecloud.io/dokku/dokku
+dokku              0.38.34    apt  https://packagecloud.io/dokku/dokku
 image-python       3.12-slim  df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76  docker.io/library/python:3.12-slim  2026-12-19
 image-browser      1.66.1     1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2  mcr.microsoft.com/playwright/python:v1.66.1-noble  2026-12-18
 lima-macos-arm64   2.3.2      40fcf4757d218735382c25ac69b82eb6cff87e85f55eb476352372080d92cf51  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-arm64.tar.gz
