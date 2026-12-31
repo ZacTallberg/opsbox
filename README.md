@@ -19,7 +19,7 @@ use on my phone", and a few minutes later it is at `https://habits.<your domain>
 **On this page:** [Get it](#get-it) · [Claude, Gemini or ChatGPT](#claude-gemini-or-chatgpt) · [What happens on your computer](#what-happens-on-your-computer) ·
 [What you are asked for, and where it goes](#what-you-are-asked-for-and-where-it-goes) ·
 [Who can see what](#who-can-see-what) · [Before you rely on it](#before-you-rely-on-it) ·
-[Taking it off](#taking-it-off) · [What it does](#what-the-console-does) · [What was tested](#what-was-tested) ·
+[Taking it off](#taking-it-off) · [What it does](#what-the-console-does) ·
 [If the install stops](#if-the-install-stops)
 
 ## Get it
@@ -222,7 +222,7 @@ Your apps, their data and your conversations are stored on your box.
 - **The agent can be wrong, and can be misled by what it reads.** Everything it runs is written to a log first. Keep
   backups, and point it at sites and code you trust.
 - **It is young.** It is one person's daily setup, packaged for others. It has not been run on a real Mac or a real
-  Windows computer yet, nor signed in to a real Google or ChatGPT plan ([what was tested](#what-was-tested)).
+  Windows computer yet, nor signed in to a real Google or ChatGPT plan.
 
 ## Taking it off
 
@@ -341,35 +341,6 @@ After the install the repository lives on the box as the agent's own (`/srv/git/
 console can change and re-ship itself: ask it to. `opsbox-update` (or "update yourself from upstream" in
 a chat) brings later improvements from this repository, checked before they go live and put back if
 they do not work.
-
-## What was tested
-
-December 2026, on fresh Ubuntu 24.04 machines.
-
-| | Claude | Gemini | ChatGPT |
-|---|---|---|---|
-| The first step on this page, as a new person | yes | yes | yes |
-| The whole install, ending with `opsbox-doctor` finding nothing wrong | yes | yes | yes |
-| Chats from the console's page: answers, commands, questions, Stop, helpers, the move to the spare model | yes | yes, against a stand-in for Google's servers | yes, against a stand-in for OpenAI's servers |
-| A chat with the maker's real model, on a real plan | yes | **not yet** | **not yet** |
-
-Gemini and ChatGPT ran in their makers' own programs, exactly as this kit installs them. If you are the first on a real plan
-of theirs, sign the box in with your agent beside you ([step 3](docs/HUMAN-STEPS.md)) and
-[say how it went](https://github.com/ZacTallberg/opsbox/issues).
-
-Also done, with Claude:
-
-- **Three apps at once,** one sentence each, live in 6 to 12 minutes and then changed with a second sentence, every entry
-  kept ([above](#what-one-sentence-makes)).
-- **A real 20-page business site rebuilt** in 31 minutes, at the same addresses, with a working contact form. "We have a
-  new phone number, change it everywhere" then took under 3 minutes.
-- **Changing agent:** one box went from Gemini to ChatGPT to Claude and back, and its chats went with it.
-- **Going wrong:** a sign-in that was refused, a model out of usage, a restart in the middle. The chats went on by themselves.
-- **A small server** (2 processors, 4 GB), **and a sealed machine inside a Linux laptop**.
-- **An update** with a chat open, and `opsbox-uninstall`, which leaves your apps in place.
-
-**Not proven yet:** a real Mac or Windows computer, a Raspberry Pi or other ARM computer to the end of an install, and
-Google's automatic mode on a personal plan. [What was tried on each kind of computer](docs/WHERE.md).
 
 ## Finding your way around
 
