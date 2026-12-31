@@ -222,8 +222,7 @@ Your apps, their data and your conversations are stored on your box.
 - **The agent can be wrong, and can be misled by what it reads.** Everything it runs is written to a log first. Keep
   backups, and point it at sites and code you trust.
 - **It is young.** It is one person's daily setup, packaged for others. It has not been run on a real Mac or a real
-  Windows computer yet, nor signed in to a real Google or ChatGPT plan ([what was tested](#what-was-tested)). If yours is
-  one of these, you are early: please [say how it went](https://github.com/ZacTallberg/opsbox/issues).
+  Windows computer yet, nor signed in to a real Google or ChatGPT plan ([what was tested](#what-was-tested)).
 
 ## Taking it off
 
@@ -279,9 +278,7 @@ first. Three more were made the same way on the same box, in 10 to 15 minutes ea
 </table>
 
 A made-up customer then filled in the quote page from a phone-sized browser, and within a minute
-the request was on the owner's notification channel under the app's name. What that run changed in
-the kit is in
-[docs/ADR/K003](docs/ADR/K003-an-app-is-made-from-a-sentence-and-used-before-it-is-called-done.md).
+the request was on the owner's phone channel under the app's name.
 
 ## What the console does
 
@@ -308,7 +305,8 @@ How it is to use:
 - A long step shows what is happening on it while it runs.
 - Notifications reach your own browser or phone when a chat finishes, needs you, or stops. If they are off everywhere, the
   page says how many have reached nobody.
-- A chat at work always says so: the page does not trust one reading of the screen to call it stopped.
+- A chat at work always says so.
+- Stop ends the turn and every helper the chat has out.
 - An agent that freezes is named within a minute ("Not responding"), and started again by itself on the same conversation
   if it stays that way for three.
 - Attach photos and files; the agent hands files back through "Files left for you", and a report it
@@ -344,77 +342,34 @@ console can change and re-ship itself: ask it to. `opsbox-update` (or "update yo
 a chat) brings later improvements from this repository, checked before they go live and put back if
 they do not work.
 
-The console's shared files, the ones listed in `KIT-SOURCE`, are not edited here: they are made from the console this kit
-came out of, the one its author uses every day, at the commit named there
-([docs/ADR/0022](docs/ADR/0022-made-from-the-console-it-came-out-of.md)). That console runs on Claude; the bridge for
-Gemini and ChatGPT was written for this kit.
-
 ## What was tested
 
-December 2026, on fresh Ubuntu 24.04 machines with 4 processors, unless a line says otherwise.
+December 2026, on fresh Ubuntu 24.04 machines.
 
-**This version, and the builds of the same day that led to it**
+| | Claude | Gemini | ChatGPT |
+|---|---|---|---|
+| The first step on this page, as a new person | yes | yes | yes |
+| The whole install, ending with `opsbox-doctor` finding nothing wrong | yes | yes | yes |
+| Chats from the console's page: answers, commands, questions, Stop, helpers, the move to the spare model | yes | yes, against a stand-in for Google's servers | yes, against a stand-in for OpenAI's servers |
+| A chat with the maker's real model, on a real plan | yes | **not yet** | **not yet** |
 
-- **The first step on this page** (`install/start.sh`), as a new person whose `sudo` asks for a password, once for each of
-  the three. Answering no changed nothing. Answering yes installed the program with its maker's own installer, let `sudo`
-  through and opened the program at its sign-in. The script also runs in the version of bash that macOS has.
-- **The install,** to the end, with Claude, with Gemini and with ChatGPT, each on a machine of its own: a little over 20
-  minutes of the machine's time, and `opsbox-doctor` found nothing wrong.
-- **The kit's own checks** (`tools/check-console.sh`, all of them passed before a version is published): 978 assertions,
-  the page in a real browser at phone size among them.
-- **A real Claude chat,** from the console's page, signed in with the password and the second step. It answered, changed
-  its own box's agent settings when asked to, and went on after the service it runs in was restarted under it.
-- **`opsbox-uninstall`** took the kit off again.
+Gemini and ChatGPT ran in their makers' own programs, exactly as this kit installs them. If you are the first on a real plan
+of theirs, sign the box in with your agent beside you ([step 3](docs/HUMAN-STEPS.md)) and
+[say how it went](https://github.com/ZacTallberg/opsbox/issues).
 
-**Gemini and ChatGPT**
+Also done, with Claude:
 
-These ran with Google's and OpenAI's own programs, as this kit installs them, talking to a **stand-in for the makers'
-servers**. No model of theirs has answered through this console yet, and nobody has signed in to it with a real Google or
-ChatGPT plan. If you are the first, check step 3 of [your steps](docs/HUMAN-STEPS.md) together with your agent. From the
-console's page:
+- **Three apps at once,** one sentence each, live in 6 to 12 minutes and then changed with a second sentence, every entry
+  kept ([above](#what-one-sentence-makes)).
+- **A real 20-page business site rebuilt** in 31 minutes, at the same addresses, with a working contact form. "We have a
+  new phone number, change it everywhere" then took under 3 minutes.
+- **Changing agent:** one box went from Gemini to ChatGPT to Claude and back, and its chats went with it.
+- **Going wrong:** a sign-in that was refused, a model out of usage, a restart in the middle. The chats went on by themselves.
+- **A small server** (2 processors, 4 GB), **and a sealed machine inside a Linux laptop**.
+- **An update** with a chat open, and `opsbox-uninstall`, which leaves your apps in place.
 
-- A chat answers and remembers. Commands run by themselves inside the maker's sandbox and write in the work folder. One
-  that needs `sudo` is let out by a card on the page (Gemini) or by the maker's reviewer (ChatGPT), and what the reviewer
-  refuses does not run.
-- Stop, with a question open or without, and going on after it; a spent allowance said in plain words; the move to the
-  spare model and back; every step in the action log.
-- One machine went from Gemini to ChatGPT to Claude and back to Gemini. Its chats went with it, and a real Claude model
-  told correctly what had been said and run under the other two.
-- **Not seen yet:** Google's automatic mode on a personal plan. The test's account used an API key, where Google does not
-  offer it, so Gemini was tried as the kit works without it: with more cards.
-
-**Earlier versions, on machines of the same kind, with Claude**
-
-- One sentence to a real chat had a small app live on the machine in under 6 minutes with no question asked. The first
-  model was out of usage at the time: the chat was on the spare within half a minute, by itself.
-- Three real chats at the same time, one sentence each, had a private habit tracker, a public sign-up sheet and an hourly
-  price chart live in 6 to 12 minutes, and a second sentence changed each with its entries kept
-  ([above](#what-one-sentence-makes)). The apps were then used from outside the chats, in a phone-sized browser, as a
-  stranger and as the owner: what the chats had said held.
-- "Rebuild https://… here so I can maintain it", said to a real chat about a real 20-page small-business site: 31 minutes
-  later the site was live as an app at the same addresses, with its facts in one file, its own pictures and typeface, a
-  working contact form and an inbox for it, and the comparison passing on all 20 pages. "We have a new phone number,
-  change it everywhere" then took under 3 minutes and one edited file.
-- A sign-in to Claude that was refused, and then a good one put in: the chat that was waiting went on by itself 21 seconds
-  later.
-- Other accounts on the machine (the web server's, an app's, a second person's) could not reach the service that holds the
-  Claude sign-in, before or after a restart of the machine. A chat opened after that restart worked.
-- `opsbox-uninstall` left an app that had been made there in place, and said what only the owner can revoke.
-- On a machine with 2 processors and 4 GB (the size of a $5 server) the install took 7 and a half minutes. The console
-  opened only after the second sign-in step was set up; a key saved on the Keys page was usable by the agent and never
-  shown to it; and a release was taken with one tap on **Your box**, every chat kept.
-- In a sealed machine inside a Linux laptop, made by an account with no `sudo`: the whole install, a restart, and an
-  update, with none of the box's ports open on the laptop.
-
-**Not proven**
-
-- A real Mac and a real Windows computer. [docs/WHERE.md](docs/WHERE.md) says what was proven of each kind.
-- ARM computers (an Apple-chip Mac's machine, a Raspberry Pi) to the end of an install. The parts were installed and
-  started under emulation.
-- The Cloudflare login and DNS record, because they need your account. `install/20-tunnel.sh` follows cloudflared's
-  documented commands and checks the public address itself.
-
-[docs/INSTALL.md](docs/INSTALL.md) says how the agent should treat a machine that is different or already in use.
+**Not proven yet:** a real Mac or Windows computer, a Raspberry Pi or other ARM computer to the end of an install, and
+Google's automatic mode on a personal plan. [What was tried on each kind of computer](docs/WHERE.md).
 
 ## Finding your way around
 
@@ -430,7 +385,6 @@ console's page:
     docs/RUNBOOK.md      day two: updates, changing agent or account, rollback, restore, lockout
     docs/SECURITY.md     what protects it, what that cannot promise, and what is still open
     docs/ADR/            the decisions behind the console, and what each one cost
-    KIT-SOURCE           which files are made upstream, from which commit, and their hashes
     install/  bin/  kit/  console/  template/  tools/
 
 ## Updates, questions and licence
