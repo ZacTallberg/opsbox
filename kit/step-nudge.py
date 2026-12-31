@@ -42,6 +42,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -77,9 +78,20 @@ HEAVY = {"playwright", "pytest", "vitest", "ffmpeg", "cargo", "webpack", "vite",
 CROWDED = ("This box also serves the live sites and is crowded (load %d on %d threads). Run this on the second server "
            "instead: `second '<the same command>'` from this folder sends the copy, runs it there and brings "
            "back what it wrote (ADR 0094; briefs/second.md).")
+def has_image():
+    """The image the words below name is made by the page checks, so a box that never ran one has none."""
+    if "STEP_NUDGE_IMAGE" in os.environ:
+        return bool(os.environ["STEP_NUDGE_IMAGE"])
+    try:
+        return subprocess.run(["docker", "image", "inspect", "ops-pagecheck:1.49.0"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=3).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 INSTALLS = re.compile(r"\bdocker\s+run\b.*\bpip3?\s+install\b[^;&|]*\bplaywright\b", re.S)
 BROWSER = ("This container downloads and installs Playwright every time it starts, 126 to 282 MB written to the disk "
-           "for each run (ADR 0111). `ops-pagecheck:1.49.0` is the same image with it installed, on both servers: use it, "
+           "for each run (ADR 0111). `ops-pagecheck:1.49.0` is the same image with it installed, already here: use it, "
            "drop the pip install, and add `--tmpfs /tmp:exec`. For pictures of a page, `look-app` does all of this.")
 WRAP = {"sudo", "nice", "npx", "exec", "time", "bash", "sh", "python3", "python"}
 
@@ -375,7 +387,7 @@ def main():
             command, words = str(ti.get("command") or ""), []
             if whole_suite(command):
                 words.append(SUITE)
-            if INSTALLS.search(command) and not told_before(data, [str(int(time.time() // 1200))], ":browser"):
+            if INSTALLS.search(command) and has_image() and not told_before(data, [str(int(time.time() // 1200))], ":browser"):
                 words.append(BROWSER)
             busy = crowded() if heavy(command) else None
             if busy and not told_before(data, [str(int(time.time() // 1200))], ":crowded"):

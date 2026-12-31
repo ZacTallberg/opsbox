@@ -1,7 +1,7 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit a70fa37
+commit f8dad7f
 f4ed1a49c393dba940bbad39a00b931fe5106a5c7deb0d152649fea086d07665  kit/console_api.py
 1d230f3448902a66fd7a6caebac99d4f0d1764c1b688d5aeff805aea7ea68eda  kit/term_server.py
 b8be06f6051020baa8481e14efe24b45ac1d9d62008956d74adc317aca0504f3  kit/claude-launch.sh
@@ -19,7 +19,7 @@ ad6f9b5db6cabbd1343f06858a8eecd7615240c0d0e206e2aaef0fe701ed8aa1  kit/login-appl
 e67fe1727f020f54b0f1eaaa28cd3f147d81e4de8225dc0a21303764ec5ae61e  kit/box-health.sh
 60ebe24c3e7b417dbd13feddbbdadeebe37982c6e12f5ed156266cc165aec287  kit/box-tidy.sh
 735b318796043674e05a2e1def09edbe5a8a02e55da685898f492977fbcd4b93  kit/operator-guard.py
-cf98c1c42aa8d3fa12c01682f0e206432d64889c1a0bb201eddc5bf6546b80fd  kit/step-nudge.py
+79f91b287d33cd967881f276d351ca2926c9f87695ca7b699fff2855f1081ba5  kit/step-nudge.py
 41796a4fc65fd4203fcbfacdadda61f15a2747aa20b262e7f8c1aba38d2a68bd  kit/key-store.py
 e2a57930982e363d0c448b02bcfa8c4e950742ab3805057c7fe47c45f6ed6432  kit/box-state.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  console/studio/__init__.py
@@ -53,7 +53,7 @@ f2ae4f77d2325e48b21a9053070f62e0243f3ea24d0a39d9bb9f35e9ae48a730  tools/test_log
 43b057a541385fc5c0822f731a05387cc857655a8f04ae20940a4554e89a5af9  tools/test_login_apply.sh
 af6281a34abaa691d6e870438f653af8e967837bac05d7dd6d7d69cf5e32d701  tools/test_claude_relay.py
 bb64aab78657861d106287b5e39edf3ee753fa1ef0e568a349706ceaca522a31  tools/test_operator_guard.py
-cc89f04805bf97b5e6bbba0bfe90f7c995d1c37d6b2cd37d346e09dd197252f1  tools/test_step_nudge.py
+427066298c0058595ff90327fee25808379c7ee86e8002feccaaf20a148c84a9  tools/test_step_nudge.py
 f24d860d813afd6494b8476742f36edd05bdb68f22bfcb28f3289e587060da3b  tools/test_key_store.sh
 dd8a57aaa2a3ef7e52beddaa492f84548c9a30e1c9ef4867413f99cce510a811  tools/test_box_state.sh
 d5d0a6cc94d330c2a4f68116746dd4a987d3c79af038a9fb4dc91bf150fbafd4  tools/fake_claude.sh

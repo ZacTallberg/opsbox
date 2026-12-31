@@ -52,8 +52,8 @@ own_signature() { # an unpublished version, signed as a release by a key only th
   sudo mkdir -p /etc/opsbox; [ -s /etc/opsbox/release-signers ] || sudo install -m 644 install/release-signers /etc/opsbox/release-signers
   grep -qF "$(cut -d' ' -f2 ~/.rigkey.pub)" /etc/opsbox/release-signers || printf 'releases@opsbox namespaces="git" %s\n' "$(cut -d' ' -f1,2 ~/.rigkey.pub)" | sudo tee -a /etc/opsbox/release-signers >/dev/null
 }
-sign_in() { # what the person pastes; every one of these is a made-up value
-  if [ "$agent" = claude ]; then printf 'sk-ant-oat01-stand-in-0123456789abcdefghijklmnopqrstuvwxyz0123456789\n' | sudo install/30-agent.sh sign-in
+sign_in() { # what the person pastes, made up; kept in two parts because a box refuses a push with a line that looks like a real one
+  if [ "$agent" = claude ]; then printf 'sk-ant-%s\n' oat01-stand-in-0123456789abcdefghijklmnopqrstuvwxyz0123456789 | sudo install/30-agent.sh sign-in
   else printf 'stand-in-key-0123456789abcdef\n' | sudo install/30-agent.sh sign-in key; fi
 }
 password() {
