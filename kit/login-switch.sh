@@ -221,10 +221,11 @@ case "$verb" in
     # Everything it writes is in one folder, removed however this ends: the service that asked is
     # started again by a move to another sign-in, and takes a reading in flight down with it.
     cur="$(in_force || true)"; all="$(names)"; out="$(mktemp -d /tmp/login-switch.XXXXXX)"
-    # Ended however this ends: readings still starting are stopped first, and the folder is removed
-    # again if one of them was writing into it as it went. A second stop (sudo passes one on, a service's
-    # stop reaches every process) must not end the clean-up half way: it is not listened to by then.
-    trap 'trap "" TERM INT HUP; set +e; kill $(jobs -p) 2>/dev/null; rm -rf "$out" 2>/dev/null || { sleep 0.3; rm -rf "$out"; }; true' EXIT; trap 'exit 143' TERM INT HUP
+    # Ended however this ends: readings still starting are stopped first, and the folder is removed again if one
+    # of them was writing into it as it went. A second stop (sudo passes one on, a service's stop reaches every
+    # process) can come at any moment, so whichever way out it takes has the whole of the clean-up before it.
+    gone() { trap "" TERM INT HUP; set +e; kill $(jobs -p) 2>/dev/null; rm -rf "$out" 2>/dev/null || { sleep 0.3; rm -rf "$out"; }; true; }
+    trap gone EXIT; trap 'gone; exit 143' TERM INT HUP
     chmod 711 "$out"
     flock -u 8
     for n in $all; do reading "$n" "$arg" "$out/$n.d" > "$out/$n" 8>&- & done

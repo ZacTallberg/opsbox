@@ -1,7 +1,7 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit 2108bfb
+commit bffa620
 acdb66f0883cf2e6efd86dc81360cc7bbc10de2e7f8c89bc15f8f23dcc09a20c  kit/console_api.py
 1d230f3448902a66fd7a6caebac99d4f0d1764c1b688d5aeff805aea7ea68eda  kit/term_server.py
 b8be06f6051020baa8481e14efe24b45ac1d9d62008956d74adc317aca0504f3  kit/claude-launch.sh
@@ -15,7 +15,7 @@ bbfe2a6efd3d561887285e0cee9772ffbbaf1cdb5f9624cf4f60f24245954e4c  kit/tool-log.p
 db19e884fa71bbb6db4ed35075122e990b2043f4a0427b185a9504010f39beb1  kit/storage-gate.sh
 df2717faffc9527fa8b57d6199cb79de28feadc4c1de4db748b05a4dad3b681e  kit/log-files.sh
 ad6f9b5db6cabbd1343f06858a8eecd7615240c0d0e206e2aaef0fe701ed8aa1  kit/login-apply.sh
-df5189882125e4bc62173dc4862048211829814a51f2bea09cda0910f35a4b91  kit/login-switch.sh
+875634ef2d8032cce98a647d2ff3d1a9e79e6b87b1a69e13a71df47cf0025f2c  kit/login-switch.sh
 abba36a6e38ff01c88b64ed1dc8d5600fb74469501cb0615ef60aafd1fe36f72  kit/box-health.sh
 60ebe24c3e7b417dbd13feddbbdadeebe37982c6e12f5ed156266cc165aec287  kit/box-tidy.sh
 735b318796043674e05a2e1def09edbe5a8a02e55da685898f492977fbcd4b93  kit/operator-guard.py
