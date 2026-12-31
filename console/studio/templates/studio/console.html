@@ -2601,7 +2601,7 @@
     permTick = setInterval(function () { if (lastPerm && $('permwait')) $('permwait').textContent = waitWords(lastPerm); }, 1000);
     function answer(decision) {
       haptic(); permAnswered = Date.now(); answeredKey = key; permOpen = false; slot.innerHTML = ''; clearInterval(permTick);
-      api('/respond', { decision: decision, conv: lastLiveId || undefined, command: p.command || '', what: p.what || '' }).then(function (r) {
+      api('/respond', { decision: decision, conv: lastLiveId || undefined, who: p.who || '', command: p.command || '', what: p.what || '' }).then(function (r) {
         if (r && r.ok) toast(decision === 'approve' ? allowedWords(p) : 'Declined. It carries on without that');
         else if (r && r.error === 'no-prompt') toast('Nothing is waiting for an answer');
         else if (r && r.error === 'changed') { permAnswered = 0; toast('That question had gone and another is up. Nothing was answered: read the new one'); }

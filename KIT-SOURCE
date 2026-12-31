@@ -1,8 +1,8 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit 9346056
-d9c0ace4f766667f53139a3beb934710d5eb5cb98940d6de3832a4e1452bbbb0  kit/console_api.py
+commit 2108bfb
+acdb66f0883cf2e6efd86dc81360cc7bbc10de2e7f8c89bc15f8f23dcc09a20c  kit/console_api.py
 1d230f3448902a66fd7a6caebac99d4f0d1764c1b688d5aeff805aea7ea68eda  kit/term_server.py
 b8be06f6051020baa8481e14efe24b45ac1d9d62008956d74adc317aca0504f3  kit/claude-launch.sh
 316eebe6bcc7aba0b8918e400e4f146dc8259225c09b2ed40f68f163b68f7d68  kit/claude-relay.py
@@ -16,7 +16,7 @@ db19e884fa71bbb6db4ed35075122e990b2043f4a0427b185a9504010f39beb1  kit/storage-ga
 df2717faffc9527fa8b57d6199cb79de28feadc4c1de4db748b05a4dad3b681e  kit/log-files.sh
 ad6f9b5db6cabbd1343f06858a8eecd7615240c0d0e206e2aaef0fe701ed8aa1  kit/login-apply.sh
 df5189882125e4bc62173dc4862048211829814a51f2bea09cda0910f35a4b91  kit/login-switch.sh
-e67fe1727f020f54b0f1eaaa28cd3f147d81e4de8225dc0a21303764ec5ae61e  kit/box-health.sh
+abba36a6e38ff01c88b64ed1dc8d5600fb74469501cb0615ef60aafd1fe36f72  kit/box-health.sh
 60ebe24c3e7b417dbd13feddbbdadeebe37982c6e12f5ed156266cc165aec287  kit/box-tidy.sh
 735b318796043674e05a2e1def09edbe5a8a02e55da685898f492977fbcd4b93  kit/operator-guard.py
 79f91b287d33cd967881f276d351ca2926c9f87695ca7b699fff2855f1081ba5  kit/step-nudge.py
@@ -39,11 +39,11 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  console/studio
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  console/studio/management/commands/__init__.py
 b1653eaaa492a50319e1055846fc6524664c604d3667171c4af977e1ede2f077  console/studio/management/commands/secondstep.py
 52b461f0a615c55c09586d4a0939c2640835bb71e4e6d60d2b7e1bc5f3ce5f34  console/studio/management/commands/members.py
-363e8511bb95aae5c3d5c927143452a605a4d2c5399ff74343a64460ebb75e0e  console/studio/templates/studio/console.html
+fecf7497a1b958f7ed2fea582ccc7a3adf11b457b8ffa24bc4e842c3e5700ca0  console/studio/templates/studio/console.html
 eb45d9ec07fa30147e8a20a1a4f5bb8b58fa1f6abde9b2eab559c07246f706b0  console/studio/static/studio/console-sw.js
 15fabce5b65898b32b03f5ed25e9f891a729ad4c0d6d877110a7744aa847a894  console/studio/static/studio/vendor/marked.min.js
 aaf5b285046aa3a9ac0c70611ed7f01fd0177b9b57fcadfc2a677518b6aa4e42  console/studio/static/studio/vendor/purify.min.js
-5ab29e541756b5076dea947e7de4a265000e898089dc6f92bd042af343b28faa  tools/test_console_queue.py
+271c3867769efd982ff8862fc7152ce14cc3da77d24016c0b77c1c13eae83f3e  tools/test_console_queue.py
 0870f655ab20ba27555a3caa3636a9787fb4dd31d2c8a67185a0b85b59e2d4a8  tools/test_console_chats.py
 0f4288798e84cac753970b399cb6b77af4d40949a03af54990490c0d9e2bf805  tools/test_console_windows.py
 fe1937de50c1c22702fb71fa06ae0522cb08d4879208df23ab465f8e74137ac4  tools/test_console_hooks.py

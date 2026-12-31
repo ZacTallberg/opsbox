@@ -213,12 +213,16 @@ if [ -f "$STATE/droplet-offbox.result" ]; then
 fi
 
 # --- the kit other people install, proven nightly from its public link (kit-nightly.sh, ADR 0114) ---
+# Its timer is turned on by this link, whose age is how long there has been something to show.
+KIT_TIMER="${KIT_TIMER:-/etc/systemd/system/timers.target.wants/ops-kit-nightly.timer}"
 if [ -f "$STATE/kit-nightly.result" ]; then
   read -r k_level k_at k_words < "$STATE/kit-nightly.result" || true
   k_age=$(( (now - ${k_at:-0}) / 3600 ))
   if [ "$k_level" != ok ]; then report kit-install warn "The opsbox kit: $k_words"
   elif [ "$k_age" -gt 80 ]; then report kit-install warn "The opsbox kit's test install last ran $k_age hours ago. The nightly run has stopped."
   else report kit-install ok "The opsbox kit: $k_words"; fi
+elif k_since=$(stat -c %Y "$KIT_TIMER" 2>/dev/null) && [ $((now - k_since)) -gt 93600 ]; then
+  report kit-install warn "The opsbox kit's nightly test install has never finished, since it was turned on $(( (now - k_since) / 86400 )) days ago: journalctl -u ops-kit-nightly"
 fi
 
 # --- does that copy read back (backup-verify.sh, nightly after the copy) ---

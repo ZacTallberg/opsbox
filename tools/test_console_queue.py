@@ -194,9 +194,16 @@ ok = c._classify(NO_FIRST) == "needs-you" and c._dialog(NO_FIRST) == {"approve":
 ok = ok and c.respond("x", "approve", asked) == {"ok": True} and keys == ["Down", "Enter"]
 keys.clear(); c._pane = _screen(True)
 ok = ok and c.respond("x", "approve", asked)["ok"] is False and keys == ["Down"]
+# Another question took its place while the cursor moved: a file's has no command, so all that was shown is compared.
+nth = lambda n: "Write the file number %d" % n
+FILE = NO_FIRST.replace("Run the stand-in's command", nth(1)).replace(" sudo -n id -un\n╌", "╌")
+c._pane = lambda s: (FILE.replace(" ❯ No\n   Yes", "   No\n ❯ Yes").replace(nth(1), nth(2)) if "Down" in keys else FILE)
+for seen in ({"command": "", "what": nth(1)}, c._ask(FILE), None):
+    keys.clear()
+    ok = ok and c._ask(FILE)["command"] == "" and c.respond("x", "approve", seen) == {"ok": False, "error": "changed"} and keys == ["Down"]
 c._pane, c._tmux = real
 bad += not ok
-print(("ok  " if ok else "FAIL"), "Allow answers a question whose cursor starts on No, and presses nothing when the cursor did not move", "" if ok else keys)
+print(("ok  " if ok else "FAIL"), "Allow answers a question whose cursor starts on No, and presses nothing when the cursor did not move or another question came", "" if ok else keys)
 ok = c._dialog(DIALOG) == {"approve": True} and c._permission_prompt(DIALOG)["command"] == "touch probe.txt" \
     and c._dialog(cases["needs-you (a dialog that is not a yes/no)"]) == {"approve": False} \
     and c._dialog(cases["idle (prompt and status wording in its output)"]) is None
@@ -1108,9 +1115,9 @@ ok = notes == [None, None, "Needs you", None, None, None, "Needs you", None]
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"a question is announced when it appears, once, even in a chat whose own turn ended long ago: {notes}")
 
-answered, logged = [], []
+answered, logged, shown = [], [], []
 keep = (c.respond, c._keeper_log, c.ASK_WAIT)
-c.respond = lambda target, decision: answered.append((target, decision)) or {"ok": True}
+c.respond = lambda target, decision, seen=None: answered.append((target, decision)) or shown.append(seen) or {"ok": True}
 c._keeper_log = lambda s, conv, what: logged.append(what)
 W = {"wid": "@7", "conv": "conv-7"}
 c.ASK_WAIT = 180
@@ -1155,7 +1162,7 @@ yes = c.submit("u-test", "Okay.")
 other = c.submit("u-test", "ok but use the other folder")
 c._ASKING["@7"] = (c._ask_key(HELPER_ASKS), __import__("time").time())
 fresh = c.submit("u-test", "ok")
-ok = yes.get("state") == "answered" and answered == [("@7", "approve")] and other.get("state") == "queued" and other.get("held") == "question" \
+ok = yes.get("state") == "answered" and answered == [("@7", "approve")] and shown[-1] == c._ask(HELPER_ASKS) and other.get("state") == "queued" and other.get("held") == "question" \
     and fresh.get("state") == "queued" and held == ["ok but use the other folder", "ok"] and not typed
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a plain yes typed under a question that has been on the page answers it; anything else is held and says why")

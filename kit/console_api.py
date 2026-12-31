@@ -4167,10 +4167,11 @@ def submit(s, text, now=False, conv=""):
         now = False  # a frozen agent reads nothing: the message is held and goes to the one started in its place
     with _QLOCK:
         waiting = len(_for(_q_load(s), conv, on_screen))
-    if act == "needs-you" and _YES.match(text) and target in _ASKING and time.time() - _asked_since(target) >= 3:
-        # A plain yes typed under a yes/no question that has been on the page is the answer to it.
-        a = _ask(_pane(target))
-        if a and a["approve"] and respond(target, "approve").get("ok"):
+    shown = _pane(target) if act == "needs-you" and _YES.match(text) and target in _ASKING else None
+    if shown and time.time() - _asked_since(target, shown) >= 3:
+        # A plain yes typed under a yes/no question that has been on the page is the answer to it, and to no other.
+        a = _ask(shown)
+        if a and a["approve"] and respond(target, "approve", a).get("ok"):
             return {"ok": True, "state": "answered", "conv": conv, "queue": queue_list(s, conv)}
     tried = {}
     # A chat he stopped takes what he writes next at once, ahead of what it holds from before the
@@ -4513,25 +4514,24 @@ def respond(s, decision, seen=None):
     """Answer the dialog Claude Code is showing. Approve presses Enter on "Yes"; deny cancels the
     pending action (Esc). A key is sent only while that dialog is on screen, so a repeated click
     cannot answer the next one or type into the conversation, and the answer is only reported as
-    given once the dialog has gone. `seen` is the question as the page showed it ({command, what}):
+    given once the dialog has gone. `seen` is the question as the page showed it ({who, command, what}):
     if the one on screen is no longer that one (it timed out and the agent asked the next), nothing
-    is pressed, and the page shows the new one."""
+    is pressed, and the page shows the new one. The same is looked at again after every wait in here."""
     if decision not in ("approve", "deny"):
         return {"ok": False, "error": "bad decision"}
     before = _pane(s)
     d = _dialog(before)
     if not d:
         return {"ok": False, "error": "no-prompt"}
-    if seen is not None:
-        a = _ask(before) or {}
-        if (a.get("command", ""), a.get("what", "")) != (str(seen.get("command") or ""), str(seen.get("what") or "")):
-            return {"ok": False, "error": "changed"}
+    asks = lambda a: tuple(str((a or {}).get(k) or "") for k in ("who", "command", "what"))  # noqa: E731
+    first = _ask(before)
+    if seen is not None and asks({"who": first["who"], **seen}) != asks(first):
+        return {"ok": False, "error": "changed"}
     if decision == "approve" and not d["approve"]:
         return {"ok": False, "error": "not-a-yes-no"}
     if d.get("draft"):
         # Text left unsent in the box holds the keys: Claude Code's own ctrl+s puts it aside. The
         # answer is given only to the same question, once it takes keys.
-        first = _ask(before)
         _tmux("send-keys", "-t", s, "C-s")
         for _ in range(20):
             time.sleep(0.2)
@@ -4539,12 +4539,11 @@ def respond(s, decision, seen=None):
             d = _dialog(before)
             if d and not d.get("draft"):
                 break  # (between the two drawings there is a moment with neither on screen)
-        now = _ask(before)
         if not d:
             return {"ok": False, "error": "no-prompt"}
         if d.get("draft"):
             return {"ok": False, "error": "still-asking"}
-        if (now["command"], now["what"]) != (first["command"], first["what"]) or (decision == "approve" and not d["approve"]):
+        if asks(_ask(before)) != asks(first) or (decision == "approve" and not d["approve"]):
             return {"ok": False, "error": "changed"}
     if decision == "approve" and d.get("down"):
         _tmux("send-keys", "-t", s, "Down")
@@ -4556,7 +4555,7 @@ def respond(s, decision, seen=None):
         else:
             return {"ok": False, "error": "still-asking"}
         # The same question still, not one that took its place while the cursor moved.
-        if seen is not None and (_ask(before) or {}).get("command", "") != str(seen.get("command") or ""):
+        if asks(_ask(before)) != asks(first):
             return {"ok": False, "error": "changed"}
     _tmux("send-keys", "-t", s, "Enter" if decision == "approve" else "Escape")
     asked = _foot(before, 16)
