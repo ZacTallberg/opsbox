@@ -24,12 +24,12 @@ while read -r old new ref; do
   case "$old" in *[!0]*) base="$old" ;; *) base="$EMPTY" ;; esac
   while IFS= read -r f; do
     case "$f" in
-      .env|*/.env|id_rsa|*/id_rsa|id_ed25519|*/id_ed25519|claude.env|*/claude.env|cert.pem|*/cert.pem)
+      .env|*/.env|id_rsa|*/id_rsa|id_ed25519|*/id_ed25519|claude.env|*/claude.env|cert.pem|*/cert.pem|.codex/auth.json|*/.codex/auth.json|antigravity-oauth-token*|*/antigravity-oauth-token*|opsbox-api-key|*/opsbox-api-key)
         echo "REFUSED: credential-shaped file in push: $f" >&2; block=1 ;;
     esac
   done < <(git diff --name-only --diff-filter=AM "$base" "$new" 2>/dev/null || true)
-  if git diff "$base" "$new" 2>/dev/null | grep -qE '^\+.*(sk-ant-[a-zA-Z0-9_-]{20,}|BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|"TunnelSecret" *: *"[A-Za-z0-9+/=]{20,}")'; then
-    echo "REFUSED: an added line looks like a live credential (an Anthropic key or token, a private key, a tunnel secret)" >&2
+  if git diff "$base" "$new" 2>/dev/null | grep -qE '^\+.*(sk-ant-[a-zA-Z0-9_-]{20,}|sk-(proj|svcacct|admin)-[a-zA-Z0-9_-]{20,}|BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|"TunnelSecret" *: *"[A-Za-z0-9+/=]{20,}")'; then
+    echo "REFUSED: an added line looks like a live credential (an Anthropic or OpenAI key or token, a private key, a tunnel secret)" >&2
     block=1
   fi
 done

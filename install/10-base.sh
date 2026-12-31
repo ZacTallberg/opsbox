@@ -2,7 +2,8 @@
 # Step 1: the box itself. Settings file, packages, Docker and dokku, the firewall, the repository
 # directory and the opsbox-* commands. Idempotent: run it again after changing a setting.
 #
-#   sudo install/10-base.sh --domain example.com [--operator NAME] [--agent-user NAME] [--model ID]
+#   sudo install/10-base.sh --domain example.com [--agent claude|gemini|chatgpt] [--model ID]
+#                           [--operator NAME (you sign in with it)] [--agent-user NAME (its Linux account)]
 #                           [--time-zone Area/City] [--lan-cidr 192.168.0.0/24] [--ssh-from CIDR]
 #                           [--firewall ufw|none] [--skip-dokku]
 #   sudo install/10-base.sh --image     for a machine image: all of the above that needs no domain (no
@@ -14,21 +15,21 @@
 # install/pins.lock: nothing is downloaded that is not checked against that file (docs/ADR/K010).
 . "$(dirname "$0")/lib.sh"
 need_root
-DOMAIN="" OPERATOR_ARG="" AGENT_ARG="" MODEL_ARG="" TZ_ARG="" LAN_ARG="" SSH_ARG="" FW_ARG="" SKIP_DOKKU=0 IMAGE=0
+DOMAIN="" AI_ARG="" OPERATOR_ARG="" AGENT_ARG="" MODEL_ARG="" TZ_ARG="" LAN_ARG="" SSH_ARG="" FW_ARG="" SKIP_DOKKU=0 IMAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --domain) DOMAIN=$2; shift ;; --operator) OPERATOR_ARG=$2; shift ;; --agent-user) AGENT_ARG=$2; shift ;;
+    --domain) DOMAIN=$2; shift ;; --agent) AI_ARG=$2; shift ;; --operator) OPERATOR_ARG=$2; shift ;; --agent-user) AGENT_ARG=$2; shift ;;
     --model) MODEL_ARG=$2; shift ;; --time-zone) TZ_ARG=$2; shift ;; --lan-cidr) LAN_ARG=$2; shift ;;
     --ssh-from) SSH_ARG=$2; shift ;; --firewall) FW_ARG=$2; shift ;; --skip-dokku) SKIP_DOKKU=1 ;;
     --image) IMAGE=1 ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
   shift
 done
 DOKKU_VERSION=$(pin dokku version)
 if [ "$IMAGE" = 1 ]; then
-  [ -z "$DOMAIN$OPERATOR_ARG$AGENT_ARG$MODEL_ARG$TZ_ARG$LAN_ARG$SSH_ARG$FW_ARG" ] \
+  [ -z "$DOMAIN$AI_ARG$OPERATOR_ARG$AGENT_ARG$MODEL_ARG$TZ_ARG$LAN_ARG$SSH_ARG$FW_ARG" ] \
     || die "--image takes no settings: they belong to each machine, and its run with --domain writes them"
   [ ! -e "$CONF" ] || die "$CONF exists, so this machine is set up already: run this without --image"
 fi
@@ -40,7 +41,10 @@ if [ "$IMAGE" = 1 ]; then
 elif [ ! -e "$CONF" ]; then
   [ -n "$DOMAIN" ] || die "first run: pass --domain <your domain> (the name your apps will live under)"
   printf '%s' "$DOMAIN" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' || die "'$DOMAIN' does not look like a domain name"
+  agent_facts "${AI_ARG:-claude}" || exit 1
+  [ -z "$MODEL_ARG" ] || agent_model --model "$MODEL_ARG" >/dev/null || exit 1
   install -o root -g root -m 644 "$OPSBOX_REPO/install/opsbox.env.example" "$CONF"
+  set_conf OPSBOX_AGENT "$AI"; set_conf OPSBOX_MODEL "$AI_MODEL"; set_conf OPSBOX_FALLBACK_MODEL "$AI_SPARE"
   set_conf OPSBOX_DOMAIN "$DOMAIN"
   set_conf OPSBOX_OPS_HOST "ops.$DOMAIN"
   [ -z "$OPERATOR_ARG" ] || set_conf OPSBOX_OPERATOR "$OPERATOR_ARG"
@@ -66,7 +70,8 @@ if [ "$IMAGE" = 0 ]; then
   if getent group "$AGENT" >/dev/null && ! id "$AGENT" >/dev/null 2>&1; then
     die "a group named '$AGENT' exists with no such user; choose another OPSBOX_AGENT_USER in $CONF"
   fi
-  note "domain $OPSBOX_DOMAIN · console https://$HOST · agent account $AGENT · operator sign-in '$OPERATOR'"
+  [ -z "$AI_ARG" ] || [ "$AI_ARG" = "$AI" ] || warn "this box is set to $AI_LABEL already: sudo opsbox-setup agent use $AI_ARG moves it"
+  note "domain $OPSBOX_DOMAIN · console https://$HOST · agent $AI_LABEL ($AI_PROG), as the account $AGENT · operator sign-in '$OPERATOR'"
 fi
 
 say "packages"
@@ -188,6 +193,9 @@ cp -r "$OPSBOX_REPO/template" /usr/local/share/opsbox/template
 rm -rf /usr/local/share/opsbox/install
 cp -r "$OPSBOX_REPO/install" /usr/local/share/opsbox/install
 chown -R root:root /usr/local/share/opsbox/install
+install -d -o root -g root -m 755 /usr/local/lib/opsbox
+install -o root -g root -m 644 "$OPSBOX_REPO/kit/agents.sh" /usr/local/lib/opsbox/agents.sh
+install -o root -g root -m 755 "$OPSBOX_REPO/kit/agent-bridge.py" /usr/local/lib/opsbox/agent-bridge.py
 git -C "$OPSBOX_REPO" rev-parse --short=7 HEAD > /usr/local/share/opsbox/VERSION 2>/dev/null || echo unknown > /usr/local/share/opsbox/VERSION
 install -d -o root -g root -m 755 /var/lib/opsbox /var/lib/opsbox/blessed /var/lib/opsbox/canary
 note "$(ls /usr/local/bin/opsbox-* | xargs -n1 basename | tr '\n' ' ')"

@@ -972,7 +972,7 @@
         </button>
       </div>
     </div>
-    <p class="ailine" id="ailine">Claude can be wrong or out of date: check what matters.</p>
+    <p class="ailine" id="ailine">{{ console_agent|default:"Claude" }} can be wrong or out of date: check what matters.</p>
   </div>
 </div>
 
@@ -1091,6 +1091,7 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var API = '/console-api';
+  var AGENT = '{{ console_agent|default:"Claude" }}';  // whose agent answers here
   var EMBED = document.documentElement.classList.contains('embed');
   // The CSRF cookie by the exact name the server puts on the page (ADR 0072), the last of that name as
   // the server reads it; a page served without the name looks for one ending in "csrftoken".
@@ -2000,7 +2001,7 @@
       if (isLast && !turn.pending && isCut()) {
         // The console restarts a chat that was cut off by itself (not one you stopped): say which.
         var kw = keeper.state === 'will' ? 'Cut off · restarting by itself' : keeper.state === 'gave-up' ? 'Cut off ' + keeper.tries + ' times · needs you'
-          : keeper.state === 'sign-in' ? 'Claude cannot sign in on the box' : keeper.state === 'out' ? 'Out of usage · it carries on by itself when a model answers' : (tail.stopped ? 'You stopped this' : 'Stopped before finishing') + (tail.at ? ' · ' + clock(tail.at) : '');
+          : keeper.state === 'sign-in' ? AGENT + ' cannot sign in on the box' : keeper.state === 'out' ? 'Out of usage · it carries on by itself when a model answers' : (tail.stopped ? 'You stopped this' : 'Stopped before finishing') + (tail.at ? ' · ' + clock(tail.at) : '');
         h += '<div class="cutcard" data-k="cut"><span>' + kw + '</span>'
           + (keeper.state === 'sign-in' ? '' : '<button type="button" id="cutno" class="quiet">' + (keeper.state === 'will' ? 'Leave it' : 'Dismiss') + '</button>'
             + '<button type="button" id="cutgo">' + (keeper.state === 'will' ? 'Now' : 'Continue') + '</button>') + '</div>';
@@ -2898,7 +2899,7 @@
     if (j) return 'Running ' + (j.run || 'a command');
     var b = d && d.between, secs = b ? b.secs + (Date.now() - now.at) / 1000 : 0;
     if (!b) return '';
-    if (b.is === 'waiting') return secs > 6 ? 'Waiting for Claude to answer, ' + fmtDur(secs) : '';
+    if (b.is === 'waiting') return secs > 6 ? 'Waiting for ' + AGENT + ' to answer, ' + fmtDur(secs) : '';
     return b.is ? (b.is === 'thinking' ? 'Thinking' : 'Writing the next step') + (secs > 6 ? ', ' + fmtDur(secs) : '') : '';
   }
   function paintLive(list, more) {

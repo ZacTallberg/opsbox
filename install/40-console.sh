@@ -11,7 +11,7 @@
 need_root
 load_conf
 command -v dokku >/dev/null 2>&1 || die "dokku is not installed: install/10-base.sh"
-command -v claude >/dev/null 2>&1 || die "the claude CLI is not installed: install/30-agent.sh install"
+[ -x "$AI_BIN" ] || command -v "$AI_CMD" >/dev/null 2>&1 || die "$AI_PROG is not installed: install/30-agent.sh install"
 STORAGE=/var/lib/dokku/data/storage/$APP
 
 if [ "${1:-}" = password ]; then
@@ -63,6 +63,7 @@ opsbox-app-secret "$APP" SECRET_KEY --random 32 --keep >/dev/null
 cfg APP_HOST "$HOST"
 cfg OPERATOR_USERNAME "$OPERATOR"
 cfg CONSOLE_NAME "${OPSBOX_NAME:-Operator}"
+cfg CONSOLE_AGENT_NAME "$AI_LABEL"
 cfg HOST_MEDIA_DIR "$STORAGE/media"
 cfg TIME_ZONE "${OPSBOX_TIME_ZONE:-UTC}"
 # The agent's own folders exist before the app's container first writes beside them.

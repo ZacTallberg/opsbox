@@ -309,6 +309,30 @@ def asks():
     c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
 
 
+def hooks():
+    """The action log and the guard, asked by the maker's own program (kit/agent-hook.py)."""
+    log, f = home + "/actions", home + "/.gemini/config/hooks.json" if G else "/etc/codex/hooks.json"
+    if not G and os.getuid():
+        return print("skip the hooks: ChatGPT reads them from /etc/codex, which only root can write")
+    open(log, "w").close()
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    with open(f, "w") as o:
+        subprocess.run([sys.executable, os.path.join(kit, "agent-hook.py"), "--file", agent, "/mnt/kept", log], stdout=o, check=True)
+    os.chmod(f, 0o444)
+    a = fresh()
+    send("RUN echo looked")
+    said(a, "looked")
+    with open(log) as o:
+        got = [json.loads(x) for x in o]
+    check("a step is in the action log, under the chat's name", any(g["chat"] == a and g["tool"] == "Bash" and "echo looked" in g["what"] for g in got), (got, pane(a)))
+    send("RUN echo rm /mnt/kept/one")
+    said(a, "Done:")
+    check("what the guard refuses does not run, and the chat is told why", until(lambda: "nothing is deleted from the backups" in json.dumps([results(a)[-1:], answers(a)[-1:]]), 10) and not any(x[0].startswith("rm /mnt") for x in results(a)), (results(a), pane(a)))
+    send("and after that?")
+    check("the chat goes on", said(a, "and after that?"), (answers(a), pane(a)))
+    os.unlink(f)
+
+
 def one():
     r = subprocess.run([bridge, "-p", "name this", "--model", MODEL, "--effort", "low", "--tools", "", "--no-session-persistence", "--system-prompt", "You name chats.",
                         "--disable-slash-commands", "--strict-mcp-config"], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
@@ -322,7 +346,7 @@ def one():
         check("it leaves no conversation behind", len({x[:x.find(".")] for x in left.split()}) <= len(c._windows(S)) + 20 and "name this" not in left, left)
 
 
-PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, one]
+PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, hooks, one]
 try:
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "keep", "-x", "180", "-y", "45", "tail -f /dev/null"], check=True, env=dict(os.environ))
     c._ensure(S)

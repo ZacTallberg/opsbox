@@ -116,10 +116,12 @@ def console(request):
     get_token(request)
     nonce = secrets.token_urlsafe(16)
     html = render_to_string("studio/console_site.html", {
+        "console_agent": getattr(settings, "CONSOLE_AGENT", "Claude"),
         "console_name": settings.CONSOLE_NAME, "console_title": settings.CONSOLE_NAME + " console",
         "profile_name": request.user.get_username(), "csp_nonce": nonce, "console_version": CONSOLE_VERSION,
         "embed": request.GET.get("embed") == "1", "second_on": second.is_on(request.user),
         "is_operator": is_operator(request.user), "csrf_cookie": settings.CSRF_COOKIE_NAME,
+        "laptops": bool(getattr(settings, "DESK_HOST", "")) and is_operator(request.user),
     })
     resp = _secure(HttpResponse(html))
     resp["Content-Security-Policy"] = (

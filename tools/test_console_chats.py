@@ -629,6 +629,8 @@ cl = CONFIRM.splitlines()
 top = max(i for i, l in enumerate(cl) if "Switch model?" in l) - 1
 WORKING = "\n".join(cl[:top] + cl[next(i for i, l in enumerate(cl) if "No, go back" in l) + 1:])
 c.MODEL, c.FALLBACK, c.RESERVE = "claude-fable-5-2", "claude-opus-5-5", 0.05
+check("a model is called by one word, whoever makes it", [c._short(m) for m in ("claude-opus-5-5", "gemini-4-neon-high", "gemini-3.1-pro-low", "gpt-6.3-astra", "")]
+      == ["Opus", "Neon", "Pro", "Astra", "the model"])
 c.USAGE_FILE, c.SPENT_FILE = os.path.join(c.LIVE_DIR, "usage.json"), os.path.join(c.LIVE_DIR, "model-spent.json")
 c.SIGNINS_FILE = os.path.join(c.LIVE_DIR, "usage-signins.json")
 c._SIGNINS["held"] = None
@@ -829,7 +831,7 @@ check("the switch's answer is a sign-in's name or nothing, and a model's name is
 # reading taken after the mark outranks it and the mark goes; a reading from before it does not.
 with open(c.LOGIN_NOTE, "w") as f:
     json.dump({"name": "second", "place": 2, "of": 3, "at": 100, "why": "chosen"}, f)
-c._SIGNINS["held"] = {"signins": []}
+c._SIGNINS["held"] = {"at": 0, "signins": []}
 def mark_then_read(read_at, used=0.01, note_at=100, sheet=None):
     with open(c.LOGIN_NOTE, "w") as f:
         json.dump({"name": "second", "place": 2, "of": 3, "at": note_at, "why": "chosen"}, f)
@@ -855,7 +857,7 @@ check("a sheet row read before that reading does not hold the sign-in back, and 
 # it in force because Fable has more left, and takes Opus back once it answers.
 c.MODEL, c.FALLBACK = "claude-opus-5-6", "claude-fable-5-2"
 c.SPENT_FILE = os.path.join(c.LIVE_DIR, "model-spent-week.json")
-c._SIGNINS["held"] = {"signins": []}
+c._SIGNINS["held"] = {"at": 0, "signins": []}
 for p in (c.OVERRIDE, c.SPENT_FILE):
     if os.path.exists(p):
         os.remove(p)
@@ -873,6 +875,81 @@ c._FB.update(recheck=0.0)
 c.recover_step(T0 + 99999)
 check("Fable with more left moves nothing off Opus, and a stand-in goes back to Opus once Opus answers",
       stays == (None, "claude-opus-5-6") and c.model_now() == "claude-opus-5-6" and moves == ["claude-opus-5-6"], (stays, moves))
+# With the stand-in in force it is the week of every model that ends (ADR 0098; 2026-12-30: 91% used on
+# Opus, two other sign-ins with room, and nothing looking). The sign-in is left before that, with no
+# refusal: on Fable if another has any, else on Opus; one put in force by hand is left too.
+keep_week = c.MODEL, c.FALLBACK, c.SPENT_FILE
+c.MODEL, c.FALLBACK = "claude-fable-5-2", "claude-opus-5-6"
+c.SPENT_FILE = os.path.join(c.LIVE_DIR, "model-spent.json")
+keep_file, keep_read, sheets = c._file_signin, c.signins_read, []
+c._file_signin = lambda: ("third", c.signin_mark())
+c.signins_read = lambda now=None: sheets.append(now)
+def week_end(used, override, has, why="fallback"):
+    for p in (c.OVERRIDE, c.SPENT_FILE, os.path.join(c.LIVE_DIR, "model-spent-week.json")):
+        if os.path.exists(p):
+            os.remove(p)
+    if override:
+        with open(c.OVERRIDE, "w") as f:
+            f.write(override + "\n")
+    with open(c.LOGIN_NOTE, "w") as f:
+        json.dump({"name": "third", "place": 3, "of": 3, "at": 100, "why": why}, f)
+    c._METER["held"] = {"tok": c._tok_hash(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")), "windows": {
+        "week": {"used": used, "resets": int(T0 + 86400), "at": int(T0)}}}
+    asked.clear(); answers.clear(); answers.update(has)
+    c._AHEAD.update(at=0.0, failed=0.0, week=0.0)
+    c.ahead_step(T0 + 10)
+    return list(asked), c.model_now(), sorted(c._spent_file(T0, os.path.join(c.LIVE_DIR, "model-spent-week.json")))
+F, O = "next claude-fable-5-2", "next claude-opus-5-6"
+week = [week_end(0.91, c.FALLBACK, {O: "first"}), week_end(0.96, c.FALLBACK, {O: "first"}),
+        week_end(0.96, c.FALLBACK, {F: "first", O: "first"}), week_end(0.96, "", {O: "first"}, "chosen"), week_end(0.96, c.FALLBACK, {})]
+again = (c._AHEAD.update(at=0.0), c.ahead_step(T0 + 100), list(asked))[2]
+check("near the end of the week of every model another sign-in is put in force before a refusal, on Fable if one has any, else on Opus; with none it is asked again in ten minutes",
+      week == [([], c.FALLBACK, []), ([F, O], c.FALLBACK, ["third"]), ([F], c.MODEL, ["third"]), ([F, O], c.FALLBACK, ["third"]), ([F, O], c.FALLBACK, ["third"])]
+      and again == [F, O], (week, again))
+# What a reader found (ADR 0098): the mark goes on the sign-in the file holds and not on the one the note
+# names; a look while a move is on its way does nothing; a later reading with room lifts the mark.
+WEEKF = os.path.join(c.LIVE_DIR, "model-spent-week.json")
+c._file_signin = lambda: ("added", c.signin_mark())
+by_file = week_end(0.96, c.FALLBACK, {O: "first"})
+c._file_signin = lambda: ("first", "0" * 12)
+on_its_way = week_end(0.96, c.FALLBACK, {O: "second"})
+def sheet(used, at):
+    with open(WEEKF, "w") as f:
+        json.dump({"third": int(T0 + 86400)}, f)
+    os.utime(WEEKF, (T0, T0))
+    c._SIGNINS["held"] = {"at": int(at), "signins": [{"name": "third", "windows": {"week": {"used": used, "resets": int(T0 + 9 * 86400), "at": int(at)}}}]}
+    return sorted(c._week_spent(T0 + 1000))
+lifts = sheet(0.01, T0 - 50), sheet(0.93, T0 + 50), sheet(0.01, T0 + 50)
+check("the spent week is written down for the sign-in the file holds, not while a move is on its way, and lifted by a later reading with room",
+      by_file == ([F, O], c.FALLBACK, ["added"]) and on_its_way == ([], c.FALLBACK, []) and lifts == (["third"], ["third"], []), (by_file, on_its_way, lifts))
+# One that stops working is left for one near its end when there is no other; and one just moved to is
+# read with nobody here, or the studios could spend it to the end unseen.
+sheet(0.97, T0 + 50)
+keep_sw, keep_ws, tries = c._switch, c._week_spent, []
+c._switch = lambda verb, model, last=False: (tries.append(last), "third" if last else "")[1]
+c._week_spent = lambda now=None: {"third": 1}
+def broken(last):
+    tries.clear(); c._LG.update(asked=0.0)
+    return c._other_login({"wid": "@1", "conv": "chat-1"}, {}, T0 + 5000, c.FALLBACK, last=last), list(tries)
+c._window_tok, keep_wt = (lambda wid: c._tok_now()), c._window_tok
+left = broken(False), broken(True)
+c._switch, c._week_spent, c._window_tok = keep_sw, keep_ws, keep_wt
+keep_seen, keep_keeper = dict(c._SEEN), dict(c._KEEPER)
+c._SEEN.clear(); c._KEEPER.clear()
+def idle(windows):
+    c._METER["held"] = {"tok": c.signin_mark(), "windows": windows}
+    return c._usage_wanted(T0 + 1000)
+wk = lambda used: {"week": {"used": used, "resets": int(T0 + 86400), "at": int(T0)}}
+unread = idle({}), idle(wk(0.85)), idle(wk(0.3))
+c._SEEN.update(keep_seen); c._KEEPER.update(keep_keeper)
+check("a sign-in that stops working is left for one near its end when there is no other; with nobody here a sign-in not read yet, or near its end, is still read",
+      left == (("", [False]), ("new-login", [False, True])) and unread == (c.USAGE_IDLE, c.USAGE_IDLE, 0), (left, unread))
+c._file_signin, c.signins_read = keep_file, keep_read
+c._SIGNINS["held"] = {"at": 0, "signins": []}
+for p in (c.OVERRIDE, os.path.join(c.LIVE_DIR, "model-spent-week.json")):
+    if os.path.exists(p):
+        os.remove(p)
+c.MODEL, c.FALLBACK, c.SPENT_FILE = keep_week
 # A long reading (a helper's record of a hundred megabytes, read from its start after a restart) is
 # done with the records lock let go, so the page and every other record go on (2026-12-23: the lock
 # was held five minutes and the watchdog killed the service). It reads the same as a short one.

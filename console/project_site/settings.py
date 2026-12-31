@@ -153,6 +153,8 @@ KEYS_DIR = DATA_DIR / "keys"
 BOX_DIR = DATA_DIR / "box"
 # What this console is called: the sign-in page, the header, the tab, the phone's home screen.
 CONSOLE_NAME = os.environ.get("CONSOLE_NAME", "Operator").strip()[:40] or "Operator"
+# What the page calls the agent: Claude, Gemini or ChatGPT (the bring-up sets it from OPSBOX_AGENT).
+CONSOLE_AGENT = "".join(c for c in os.environ.get("CONSOLE_AGENT_NAME", "") if c.isalnum() or c == " ")[:20].strip() or "Claude"
 # This console faces the internet with a root agent behind it, so a password alone opens nothing but
 # the page that sets up the second step (docs/SECURITY.md). Set REQUIRE_SECOND_STEP=0 only on a box
 # that nothing outside your own network can reach.

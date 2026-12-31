@@ -140,6 +140,16 @@ if sudo -n true 2>/dev/null && command -v iptables >/dev/null 2>&1; then
 else
   echo "==> the console's firewall rule: SKIPPED (needs sudo and iptables)"
 fi
+echo "==> Claude, Gemini or ChatGPT: one list of facts, the same log and guard, a brief for each (docs/ADR/K017)"
+bash "$tmp/tools/test_agent_hook.sh"
+for a in claude gemini chatgpt; do
+  ( . "$tmp/kit/agents.sh"; agent_facts "$a" && [ "$(agent_model OPSBOX_MODEL "$AI_MODEL")" = "$AI_MODEL" ] && [ "$(agent_model OPSBOX_FALLBACK_MODEL "$AI_SPARE")" = "$AI_SPARE" ] \
+      && [ -z "$(agent_model OPSBOX_MODEL llama-4 2>/dev/null)" ] && awk -v n="$AI_PIN" '$1 == n || index($1, n "-") == 1 { f = 1 } END { exit !f }' "$tmp/install/pins.lock" ) \
+    || { echo "FAIL: kit/agents.sh does not hold together for $a (its own models, its pin)"; exit 1; }
+  grep -q "^    $a) label=" "$tmp/install/start.sh" || { echo "FAIL: install/start.sh does not offer $a"; exit 1; }
+done
+# (their own programs, run for real against stand-in servers: tools/check-agents.sh, by hand when a pin moves)
+grep -q 'AI_BRIDGE' "$b" && grep -q 'agent-hook.py --file' "$b" || { echo "FAIL: bringup.sh does not put Gemini or ChatGPT behind the bridge, or leaves their steps out of the log"; exit 1; }
 echo "==> the brief fills in"
 sed -e 's|@@[A-Z_]*@@|x|g' "$tmp/kit/operator-CLAUDE.md.tmpl" | grep -q '^@BOX.md$' || { echo "FAIL: the brief no longer imports BOX.md"; exit 1; }
 for ph in $(grep -o '@@[A-Z_]*@@' "$tmp/kit/operator-CLAUDE.md.tmpl" | sort -u); do

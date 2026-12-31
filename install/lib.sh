@@ -4,6 +4,9 @@ OPSBOX_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONF=/etc/opsbox/opsbox.env
 # pin, fetch_pinned, browser_image: every download is checked against its sha256 (docs/ADR/K010).
 . "$OPSBOX_REPO/install/pins.sh"
+# agent_facts, agent_model, agent_env: what differs between Claude, Gemini and ChatGPT (docs/ADR/K017).
+# Beside this checkout, or where the bring-up put it for the copy `opsbox-setup` runs.
+if [ -r "$OPSBOX_REPO/kit/agents.sh" ]; then . "$OPSBOX_REPO/kit/agents.sh"; else . /usr/local/lib/opsbox/agents.sh; fi
 say()  { printf '==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
@@ -19,6 +22,7 @@ load_conf() {
   HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"
   AGENT="${OPSBOX_AGENT_USER:-opsagent}"
   OPERATOR="${OPSBOX_OPERATOR:-operator}"
+  agent_facts "${OPSBOX_AGENT:-claude}" || exit 1
 }
 # set_conf KEY VALUE: replace or append one setting, keeping the comments around it.
 set_conf() {

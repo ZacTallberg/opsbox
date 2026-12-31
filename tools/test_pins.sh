@@ -83,10 +83,10 @@ form=$(awk '/^[[:space:]]*(#|$)/ { next }
   END { if (!n) print "no pins at all" }' "$lock" 2>&1)
 check "install/pins.lock: every line has a version, a sha256 (or a signed repository) and its source" "$([ -z "$form" ] && echo ok)" "$form"
 split=""
-for g in node claude-code cloudflared; do
+for g in node claude-code agy codex cloudflared; do
   [ "$(awk -v g="$g" '$1 == g || $1 == g "-amd64" || $1 == g "-arm64" { print $2 }' "$lock" 2>/dev/null | sort -u | wc -l)" = 1 ] || split="$split $g"
 done
-check "Node.js, the claude CLI and cloudflared are the same versions on amd64 and arm64" "$([ -z "$split" ] && echo ok)" "differ:$split"
+check "Node.js, the three agents' programs and cloudflared are the same versions on amd64 and arm64" "$([ -z "$split" ] && echo ok)" "differ:$split"
 
 # Where something is downloaded at install, it is by fetch_pinned or from a signed package repository.
 sweep=$(cd "$root" && grep -nHE \

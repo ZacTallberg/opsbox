@@ -448,6 +448,12 @@ class Gemini(Maker):
         # The sign-in in a file of the agent's own (there is no keyring on a server), the version the kit
         # pinned, and an error said within seconds instead of a silence of minutes.
         env.update(AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1", AGY_CLI_DISABLE_AUTO_UPDATE="1", AGY_CLI_MODEL_API_MAX_RETRIES="2")
+        try:
+            # A key in place of a sign-in (`opsbox-setup agent sign-in key`), in a file only this account reads.
+            with open(os.path.join(HOME, ".gemini", "opsbox-api-key"), encoding="utf-8") as f:
+                env["GEMINI_API_KEY"] = f.read().strip() or env.get("GEMINI_API_KEY", "")
+        except OSError:
+            pass
         if env.get("GEMINI_API_KEY"):
             # With a key in place of a sign-in the program needs it in its environment; the shells it
             # starts do not, and bash reads this file before it runs anything in them.
@@ -1393,6 +1399,10 @@ class Chat:
             self.flush()
             self.rec.failed(words, kind)
             self.new += [""] + self.scr.lines("  ⎿  ", words, "     ")
+            if kind == "authentication_failed":
+                # The running program holds the sign-in that was refused: the next message starts it again,
+                # and it reads whatever the person has signed in with by then.
+                self.trouble = Refused(words, kind)
         else:
             self.flush(end=True, usage=usage)
             self.new += ["", f"✻ Worked for {took(spent)}"]

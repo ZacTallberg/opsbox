@@ -19,6 +19,8 @@ find "$dest" -type f \( -name '*.py' -o -name '*.md' -o -name '*.html' -o -name 
       -e "s|__OPS_HOST__|${OPSBOX_OPS_HOST:-ops.$OPSBOX_DOMAIN}|g" -e "s|__OPERATOR__|${OPSBOX_OPERATOR:-operator}|g"
 [ -d "/srv/git/$slug.git" ] || opsbox-mirror "$slug" >/dev/null
 cd "$dest"
+# Claude reads CLAUDE.md and the others AGENTS.md: one file under both names, so it is true for whichever comes.
+ln -s CLAUDE.md AGENTS.md
 git init -q -b main
 git add -A
 git commit -q -m "Start $slug from the opsbox app template"

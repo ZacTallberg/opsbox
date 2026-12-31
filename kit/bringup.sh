@@ -9,8 +9,9 @@
 # The agent account has passwordless sudo and docker: it is the operator's hands on this box and,
 # through its SSH key, on other hosts. Nothing but the operator's sign-in reaches it.
 #
-# Settings come from /etc/opsbox/opsbox.env (see install/opsbox.env.example). The agent's permission
-# mode is OPSBOX_CLAUDE_FLAGS there. Running with no permission checks at all
+# Which agent it is, Claude, Gemini or ChatGPT, is OPSBOX_AGENT there (docs/ADR/K017); what differs between
+# them is in agents.sh. Settings come from /etc/opsbox/opsbox.env (see install/opsbox.env.example). The
+# agent's permission mode is OPSBOX_AGENT_FLAGS there. Running with no permission checks at all
 # (--dangerously-skip-permissions) makes the CLI show a one-time warning that the operator accepts
 # responsibility for; that acceptance is the operator's own to give, in the console.
 # Whatever the mode, what the agent does is written to a log it cannot rewrite (docs/ADR/0010).
@@ -20,14 +21,18 @@ CONF=/etc/opsbox/opsbox.env
 [ -r "$CONF" ] || { echo "FATAL: $CONF is missing (install/ writes it; see install/opsbox.env.example)" >&2; exit 1; }
 # shellcheck disable=SC1090
 . "$CONF"
+# shellcheck disable=SC1091
+. ./agents.sh
+agent_facts "${OPSBOX_AGENT:-claude}" || exit 1
 : "${OPSBOX_DOMAIN:?set OPSBOX_DOMAIN in $CONF}"
 U="${OPSBOX_AGENT_USER:-opsagent}"
 APP="${OPSBOX_OPS_APP:-ops}"
 HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"
 OPERATOR="${OPSBOX_OPERATOR:-operator}"
-MODEL="${OPSBOX_MODEL:-claude-fable-5-2}"
+MODEL="${OPSBOX_MODEL:-$AI_MODEL}"
 EFFORT="${OPSBOX_EFFORT:-high}"
-FLAGS="${OPS_CLAUDE_FLAGS:-${OPSBOX_CLAUDE_FLAGS:---permission-mode auto}}"
+# (OPSBOX_CLAUDE_FLAGS is its name in a settings file from before there was a choice of agent.)
+FLAGS="${OPS_CLAUDE_FLAGS:-${OPSBOX_AGENT_FLAGS:-${OPSBOX_CLAUDE_FLAGS:---permission-mode auto}}}"
 FALLBACK="${OPSBOX_FALLBACK_MODEL:-}"
 ASK_WAIT="${OPSBOX_ASK_WAIT:-180}"
 TERM_PORT="${OPSBOX_TERM_PORT:-7795}"
@@ -58,6 +63,7 @@ full_model() {
     *) echo "FATAL: $1=$2 in $CONF is not a model's full name (like claude-opus-5-6)" >&2; return 1 ;;
   esac
 }
+[ "$AI" = claude ] || full_model() { agent_model "$@"; }
 MODEL="$(full_model OPSBOX_MODEL "$MODEL")"
 FALLBACK="$(full_model OPSBOX_FALLBACK_MODEL "$FALLBACK")"
 
@@ -67,11 +73,27 @@ echo "==> packages"
 need=()
 for p in tmux python3-websockets python3-cryptography acl curl git iptables rsync e2fsprogs smartmontools; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ "${#need[@]}" -gt 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq "${need[@]}" >/dev/null; fi
-# The pinned CLI is the one install/30-agent.sh puts at /usr/bin/claude (docs/ADR/K010). Another claude
-# earlier in PATH (an `npm install -g` whose prefix is /usr/local) is not the one the console runs.
-CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$( [ -x /usr/bin/claude ] && echo /usr/bin/claude || command -v claude || true)}"
-[ -x "$CLAUDE_BIN" ] || { echo "FATAL: the claude CLI is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
-echo "   claude: $CLAUDE_BIN ($("$CLAUDE_BIN" --version 2>/dev/null || echo '?'))"
+# What the install steps and the opsbox-* commands read of the agents, and what stands between the console
+# and Google's or OpenAI's program: here whichever agent is chosen, so that changing it needs no new kit.
+install -d -o root -g root -m 755 /usr/local/lib/opsbox
+install -o root -g root -m 644 agents.sh /usr/local/lib/opsbox/agents.sh
+install -o root -g root -m 755 agent-bridge.py agent-hook.py /usr/local/lib/opsbox/
+for a in gemini chatgpt; do ln -sfn agent-bridge.py "/usr/local/lib/opsbox/agent-$a"; done
+if [ "$AI" = claude ]; then
+  # The pinned CLI is the one install/30-agent.sh puts at /usr/bin/claude (docs/ADR/K010). Another claude
+  # earlier in PATH (an `npm install -g` whose prefix is /usr/local) is not the one the console runs.
+  CLAUDE_BIN="${OPSBOX_CLAUDE_BIN:-$( [ -x /usr/bin/claude ] && echo /usr/bin/claude || command -v claude || true)}"
+  [ -x "$CLAUDE_BIN" ] || { echo "FATAL: the claude CLI is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
+else
+  # The console starts the bridge where it would start `claude`, and the bridge runs the maker's program at
+  # the version this kit pins. A new version that cannot be had just now leaves the one here at work.
+  if [ -f ../install/30-agent.sh ]; then
+    bash ../install/30-agent.sh install "$AI" | sed 's/^/   /' || { [ -x "$AI_BIN" ] && echo "   WARN: $AI_PROG stays at the version it has (the lines above say why)"; } || exit 1
+  fi
+  [ -x "$AI_BIN" ] || { echo "FATAL: $AI_PROG is not installed (install/30-agent.sh installs it)" >&2; exit 1; }
+  CLAUDE_BIN=$AI_BRIDGE
+fi
+echo "   $AI_CMD: $CLAUDE_BIN ($("$CLAUDE_BIN" --version 2>/dev/null || echo '?'))"
 
 echo "==> agent account $U (sudo without a password, docker)"
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash "$U"
@@ -101,6 +123,9 @@ install -d -o "$U" -g "$U" -m 755 "$CTRL/live" "$CTRL/owners"
 backbone_sig() { { cat "$CTRL/tmux-backbone.sh" || true; grep -vE '^(#|Memory[A-Za-z]*=|OOMPolicy=|$)' /etc/systemd/system/opsbox-tmux.service || true; } 2>/dev/null | sha256sum; }
 BACKBONE_BEFORE=$(backbone_sig)
 for f in claude-launch.sh tmux-backbone.sh term_server.py console_api.py webpush.py tool-log.py git-hook.sh console-firewall.sh storage-gate.sh log-files.sh login-apply.sh login-switch.sh claude-relay.py box-health.sh box-tidy.sh; do install -o root -g root -m 755 "$f" "$CTRL/$f"; done
+# What the console noted about the last agent's sign-in and spent models says nothing about another's.
+if [ -s "$CTRL/agent" ] && [ "$(cat "$CTRL/agent")" != "$AI" ]; then rm -f "$CTRL/live/model-override" "$CTRL/live/signin" "$CTRL/live/login-now"; fi
+printf '%s\n' "$AI" > "$CTRL/agent"; chmod 644 "$CTRL/agent"
 # The console's own model, where the launcher and the relay read it.
 printf '%s\n' "$MODEL" > "$CTRL/console-model"; chmod 644 "$CTRL/console-model"
 touch "$CTRL/undo.log" && chown "$U:$U" "$CTRL/undo.log"
@@ -308,6 +333,20 @@ json.dump(d, open(tmp, "w"), indent=2)
 os.chmod(tmp, 0o644)
 os.replace(tmp, p)
 PY
+# The same log and the same guard for Google's or OpenAI's program, through its own hooks (agent-hook.py).
+# OpenAI's are in root's own file for the machine. Google's program reads them only from the agent's home,
+# so there the file is root's and marked unchangeable where the disk can do that.
+if [ "$AI" != claude ]; then
+  case "$AI_HOOKS" in
+    /*) hooks=$AI_HOOKS; install -d -o root -g root -m 755 "$(dirname "$hooks")" ;;
+    *) hooks=$H/$AI_HOOKS; sudo -u "$U" mkdir -p -m 700 "$H/$AI_DIR"; sudo -u "$U" mkdir -p "$(dirname "$hooks")" ;;
+  esac
+  chattr -i "$hooks" 2>/dev/null || true
+  /usr/bin/python3 -I /usr/local/lib/opsbox/agent-hook.py --file "$AI" "${OPSBOX_BACKUP_DEST:-}" > /etc/opsbox/agent-hooks.json
+  chmod 644 /etc/opsbox/agent-hooks.json
+  rm -f "$hooks"; install -o root -g root -m 444 /etc/opsbox/agent-hooks.json "$hooks"
+  [ "$AI" != gemini ] || chattr +i "$hooks" 2>/dev/null || true
+fi
 sudo -u "$U" -H python3 - <<'PY'
 import json, os
 p = os.path.expanduser("~/.claude/settings.json")
@@ -338,7 +377,7 @@ PY
 # console would land in them. They are answered here for the agent's own work folder; what they say
 # is in docs/HUMAN-STEPS.md for the operator to read. The notice for running with no permission
 # checks is NOT answered here: that one is the operator's own to accept, in the console.
-sudo -u "$U" -H python3 - "$WORK" "$("$CLAUDE_BIN" --version 2>/dev/null | awk '{print $1}')" <<'PY'
+[ "$AI" != claude ] || sudo -u "$U" -H python3 - "$WORK" "$("$CLAUDE_BIN" --version 2>/dev/null | awk '{print $1}')" <<'PY'
 import json, os, sys
 work, version = sys.argv[1], sys.argv[2]
 p = os.path.expanduser("~/.claude.json")
@@ -373,14 +412,19 @@ chmod 644 "$CTRL/gitconfig-work"
 sudo -u "$U" -H git config --global "includeIf.gitdir:$WORK/.path" "$CTRL/gitconfig-work"
 # The brief is replaced by every kit install. What the agent learns about this box goes in BOX.md,
 # which the brief imports and which is written once and never overwritten.
-sed -e "s|@@DOMAIN@@|$OPSBOX_DOMAIN|g" -e "s|@@OPS_HOST@@|$HOST|g" -e "s|@@OPS_APP@@|$APP|g" \
+# It is written once for all three agents: a part between `<!-- only claude -->` (or `gemini chatgpt`) and
+# `<!-- end -->` is for those named. Claude Code reads CLAUDE.md, the other two AGENTS.md.
+awk -v me="$AI" '/^<!-- only [a-z ]*-->$/ { off = (index($0, " " me " ") == 0); next } /^<!-- end -->$/ { off = 0; next } !off' operator-CLAUDE.md.tmpl \
+  | sed -e "s|@@DOMAIN@@|$OPSBOX_DOMAIN|g" -e "s|@@OPS_HOST@@|$HOST|g" -e "s|@@OPS_APP@@|$APP|g" \
     -e "s|@@AGENT_USER@@|$U|g" -e "s|@@OPERATOR@@|$OPERATOR|g" -e "s|@@HOSTNAME@@|$(hostname)|g" \
-    -e "s|@@MODEL@@|$MODEL|g" -e "s|@@API_PORT@@|$API_PORT|g" operator-CLAUDE.md.tmpl > "$WORK/CLAUDE.md.new"
-if grep -q '@@[A-Z_]*@@' "$WORK/CLAUDE.md.new"; then echo "FATAL: the brief has an unfilled placeholder" >&2; rm -f "$WORK/CLAUDE.md.new"; exit 1; fi
-install -o "$U" -g "$U" -m 644 "$WORK/CLAUDE.md.new" "$WORK/CLAUDE.md" && rm -f "$WORK/CLAUDE.md.new"
+    -e "s|@@AGENT_LABEL@@|$AI_LABEL|g" -e "s|@@AGENT_PROGRAM@@|$AI_PROG|g" -e "s|@@BRIEF@@|$AI_BRIEF|g" \
+    -e "s|@@MODEL@@|$MODEL|g" -e "s|@@API_PORT@@|$API_PORT|g" > "$WORK/$AI_BRIEF.new"
+if grep -q '@@[A-Z_]*@@' "$WORK/$AI_BRIEF.new"; then echo "FATAL: the brief has an unfilled placeholder" >&2; rm -f "$WORK/$AI_BRIEF.new"; exit 1; fi
+install -o "$U" -g "$U" -m 644 "$WORK/$AI_BRIEF.new" "$WORK/$AI_BRIEF" && rm -f "$WORK/$AI_BRIEF.new"
+if [ "$AI_BRIEF" = CLAUDE.md ]; then rm -f "$WORK/AGENTS.md"; else rm -f "$WORK/CLAUDE.md"; fi
 [ -e "$WORK/BOX.md" ] || install -o "$U" -g "$U" -m 644 BOX.md.starter "$WORK/BOX.md"
 install -d -o root -g root -m 755 /etc/opsbox
-grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' /etc/opsbox/claude.env \
+[ "$AI" != claude ] || grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' /etc/opsbox/claude.env \
   || echo "   WARN: no token in /etc/opsbox/claude.env yet (install/30-agent.sh token; docs/HUMAN-STEPS.md step 3)"
 
 echo "==> systemd units"
@@ -413,10 +457,23 @@ $pin
 Environment=\"CC_CLAUDE_FLAGS=$FLAGS\"
 Restart=always
 RestartSec=3"
+# Google's and OpenAI's programs keep their own sign-in and need none of Claude's settings. They read one brief
+# and not what it imports, so the bridge hands them what this box has learned (BOX.md).
+if [ "$AI" != claude ]; then
+  common="$(printf '%s\n' "$common" | grep -vE '^(EnvironmentFile=-/etc/opsbox/claude.env|Environment=(DISABLE_AUTOUPDATER|ANTHROPIC_|CLAUDE_CODE_).*)$')
+Environment=OPSBOX_NOTES=$WORK/BOX.md"
+fi
 # Only the backbone holds the sign-in to Claude (docs/ADR/K013): the bridge and the control service
 # hold none, so nothing they start can read it. What the control service asks of Claude goes through
 # the switch, which reads the one in force as root, and live/signin names it, never the token.
 services="$(printf '%s\n' "$common" | grep -vx 'EnvironmentFile=-/etc/opsbox/claude.env')"
+# The switch between kept sign-ins is Claude's: without it the control service says so and offers none.
+login_switch=""
+if [ "$AI" = claude ]; then
+  # More than one sign-in to Claude (sudo opsbox-setup agent another <name>): when the one in force
+  # runs out or stops working, the service moves every chat to the next that answers, and back.
+  login_switch="Environment=\"CONSOLE_LOGIN_SWITCH=sudo -n $CTRL/login-switch.sh --agent $U --note $CTRL/live/login-now\""
+fi
 # Every chat and every command the agents run lives in the tmux unit. OPSBOX_MEMORY_MAX is the room
 # they all share. If the kernel has to kill something, it takes that one process and the rest carry
 # on (OOMPolicy=continue); the default would stop the unit, and with it every conversation.
@@ -476,9 +533,9 @@ Environment=CONSOLE_HOSTS=$HOST
 # (OPSBOX_FALLBACK_MODEL; empty leaves them waiting). Set on this service only: the tmux unit is not
 # touched, so no conversation ends when it changes.
 Environment=CONSOLE_FALLBACK_MODEL=$FALLBACK
-# More than one sign-in to Claude (sudo opsbox-setup agent another <name>): when the one in force
-# runs out or stops working, the service moves every chat to the next that answers, and back.
-Environment="CONSOLE_LOGIN_SWITCH=sudo -n $CTRL/login-switch.sh --agent $U --note $CTRL/live/login-now"
+$login_switch
+# Whose agent this is, in what the console says of it.
+Environment=CONSOLE_AGENT_NAME=$AI_LABEL
 # A question nobody answers: after this many seconds the console answers no, as Claude Code does
 # for the chat's own agent, and the chat carries on.
 Environment=CONSOLE_ASK_WAIT=$ASK_WAIT
@@ -666,6 +723,8 @@ systemctl start --no-block opsbox-box.service
 /usr/local/bin/opsbox-key take "$KEYS"
 # The relay is up before the backbone, and is started again only when it changed: a restart cuts the
 # answers on their way through it.
+# (Claude's alone: with another agent there is no relay, and nothing listens on its port.)
+if [ "$AI" = claude ]; then
 systemctl enable -q opsbox-claude-relay.service
 relay_sig="$(cat "$CTRL/claude-relay.py" "$CTRL/console-firewall.sh" /etc/systemd/system/opsbox-claude-relay.service | sha256sum)"
 if [ "$(cat "$CTRL/.relay-started" 2>/dev/null)" != "$relay_sig" ] || ! systemctl is-active -q opsbox-claude-relay.service; then
@@ -673,6 +732,10 @@ if [ "$(cat "$CTRL/.relay-started" 2>/dev/null)" != "$relay_sig" ] || ! systemct
   printf '%s\n' "$relay_sig" > "$CTRL/.relay-started"
 fi
 printf '%s\n' "$RELAY_PORT" > "$CTRL/relay-port"
+else
+  systemctl disable -q --now opsbox-claude-relay.service opsbox-login.path 2>/dev/null || true
+  rm -f "$CTRL/relay-port" "$CTRL/.relay-started"
+fi
 systemctl enable -q opsbox-tmux.service opsbox-termd.service opsbox-api.service
 if [ "$(backbone_sig)" != "$BACKBONE_BEFORE" ] \
    || ! systemctl is-active -q opsbox-tmux.service; then
@@ -682,18 +745,25 @@ else
 fi
 sleep 2
 systemctl restart opsbox-termd.service opsbox-api.service
+if [ "$AI" = claude ]; then
 systemctl enable -q --now opsbox-login.path
 # Only the backbone holds the sign-in; this also writes live/signin, which names it to the control
 # service. A sign-in file this cannot use is said, and is not a reason to leave the console half installed.
 bash "$CTRL/login-apply.sh" "$U" ops 2>&1 | sed 's/^/   /' \
   || echo "   WARN: the sign-in to Claude was not applied (the line above says why); the rest is installed"
+fi
 sleep 2
-for s in opsbox-claude-relay opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
+for s in $([ "$AI" != claude ] || echo opsbox-claude-relay) opsbox-tmux opsbox-termd opsbox-api; do echo "   $s: $(systemctl is-active $s)"; done
 
 # The routes hand requests to the app's own container, so they are written once it has one: an app
 # that exists but was never deployed (a first ship that failed) is treated as not there yet, where
 # it used to stop every later run of the install with "nginx rejected the config".
 APP_LIVE=0; if dokku apps:exists "$APP" >/dev/null 2>&1 && [ "$(dokku ps:report "$APP" --deployed 2>/dev/null)" = true ]; then APP_LIVE=1; fi
+# The page names the agent too. A changed name restarts the app, not the chats.
+if dokku apps:exists "$APP" >/dev/null 2>&1 && [ "$(dokku config:get "$APP" CONSOLE_AGENT_NAME 2>/dev/null || true)" != "$AI_LABEL" ]; then
+  dokku config:set --no-restart "$APP" "CONSOLE_AGENT_NAME=$AI_LABEL" >/dev/null
+  [ "$APP_LIVE" = 0 ] || dokku ps:restart "$APP" >/dev/null || echo "   WARN: the console's page did not restart: it names the last agent until its next ship" >&2
+fi
 if [ "$APP_LIVE" = 1 ]; then
   echo "==> upload size: nginx must pass what the console accepts (25 MB per file)"
   dokku nginx:set "$APP" client-max-body-size 30m >/dev/null && dokku proxy:build-config "$APP" >/dev/null || echo "   (could not set the upload size)" >&2
@@ -779,7 +849,9 @@ done
 if id www-data >/dev/null 2>&1 && sudo -u www-data curl -s -m 3 -o /dev/null "http://127.0.0.1:$RELAY_PORT/" 2>/dev/null; then
   echo "FATAL: the www-data account can reach the relay to Claude on port $RELAY_PORT" >&2; exit 1
 fi
-if sudo -u "$U" bash -c "exec 3<>/dev/tcp/127.0.0.1/$RELAY_PORT" 2>/dev/null; then echo "   the relay to Claude answers $U on port $RELAY_PORT, and no other account"
+if [ "$AI" != claude ]; then
+  if ss -ltnH "sport = :$RELAY_PORT" 2>/dev/null | grep -q .; then echo "   WARN: something still listens on port $RELAY_PORT, where Claude's relay was" >&2; fi
+elif sudo -u "$U" bash -c "exec 3<>/dev/tcp/127.0.0.1/$RELAY_PORT" 2>/dev/null; then echo "   the relay to Claude answers $U on port $RELAY_PORT, and no other account"
 else echo "   WARN: the relay to Claude does not answer $U on port $RELAY_PORT (journalctl -u opsbox-claude-relay); chats use the sign-in directly" >&2; fi
 echo "   nginx reaches ports $TERM_PORT-$API_PORT; $others other accounts on the box cannot"
 printf '{"at": "bring-up check"}\n' | sudo -u "$U" tee -a "$ALOG" >/dev/null || { echo "FATAL: the agent cannot add to $ALOG" >&2; exit 1; }

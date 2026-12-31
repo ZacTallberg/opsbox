@@ -6,7 +6,7 @@ import re
 
 from django.core.files.storage import FileSystemStorage
 
-NOT_A_NAME = re.compile(r"^(claude.*\.md|agents\.md|gemini\.md|copilot-instructions\.md|\.?mcp\.json|"
+NOT_A_NAME = re.compile(r"^(claude.*\.md|agents.*\.md|gemini\.md|copilot-instructions\.md|\.?mcp\.json|"
                         r"settings(\.local)?\.json|makefile|dockerfile|.*\.(sh|py|service))$", re.I)
 
 

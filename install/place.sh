@@ -123,7 +123,7 @@ vm() {
     fi
     if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
       if sudo -n true 2>/dev/null; then sudo -n usermod -aG kvm "$(id -un)"; else human "in a terminal of your own: sudo usermod -aG kvm $(id -un)"; fi
-      die "this account may not use the processor's virtualisation until it signs in again. $([ "$os" = windows ] && echo 'In PowerShell: wsl --shutdown, then open Ubuntu again' || echo 'Sign out and in'), start Claude Code again in ~/opsbox, and run: bash install/place.sh vm"
+      die "this account may not use the processor's virtualisation until it signs in again. $([ "$os" = windows ] && echo 'In PowerShell: wsl --shutdown, then open Ubuntu again' || echo 'Sign out and in'), start your agent again in ~/opsbox, and run: bash install/place.sh vm"
     fi
   fi
 

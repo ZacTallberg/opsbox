@@ -87,7 +87,7 @@ def key(u):
 
 # A file the site names must never be one a program on this box treats as its own instructions or
 # settings (a CLAUDE.md beside files the agent reads is loaded as its brief), nor a hidden one.
-NOT_A_NAME = re.compile(r"^(claude.*\.md|agents\.md|gemini\.md|copilot-instructions\.md|\.?mcp\.json|settings(\.local)?\.json|makefile|dockerfile|.*\.(sh|py|service))$", re.I)
+NOT_A_NAME = re.compile(r"^(claude.*\.md|agents.*\.md|gemini\.md|copilot-instructions\.md|\.?mcp\.json|settings(\.local)?\.json|makefile|dockerfile|.*\.(sh|py|service))$", re.I)
 
 
 def plain(part):

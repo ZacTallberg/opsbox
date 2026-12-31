@@ -1,28 +1,178 @@
 #!/usr/bin/env bash
-# Step 3: the agent. The claude CLI, and the link to a Claude subscription.
+# Step 3: the agent. The maker's own program for the agent chosen (OPSBOX_AGENT: claude, gemini or
+# chatgpt), and the link to your own account with that maker. docs/HUMAN-STEPS.md step 3.
 #
-#   sudo install/30-agent.sh install     Node.js and the claude CLI at the versions pinned, with their sha256,
-#                                        in install/pins.lock (needs no settings: a machine image runs it too)
-#   sudo install/30-agent.sh token       HUMAN: store the long-lived token that `claude setup-token` printed.
-#                                        Asked for at the terminal, hidden; never on the command line, never echoed.
+#   sudo install/30-agent.sh install     that program at the version pinned, with its sha256, in
+#                                        install/pins.lock (`install gemini` needs no settings: for an image)
+#   sudo install/30-agent.sh sign-in     HUMAN: link your account, at the terminal. Claude: paste the token that
+#                                        `claude setup-token` printed. Gemini: open a link, paste back a code.
+#                                        ChatGPT: open a link and type the short code shown.
+#   sudo install/30-agent.sh sign-in key HUMAN: Gemini or ChatGPT with an API key, billed by use, in place of a plan
+#   sudo install/30-agent.sh verify      one real request with that sign-in and the configured model
+#   sudo install/30-agent.sh use <claude|gemini|chatgpt>   move this box to another agent: installs it, signs
+#                                        in, and brings every chat back on it with what was said so far
+#   sudo install/30-agent.sh move-chats  restart idle open chats now, for a changed model
+# Claude only:
+#   sudo install/30-agent.sh token       the same as sign-in. Hidden; never on the command line, never echoed.
 #   sudo install/30-agent.sh another <name>   HUMAN: keep a second (third...) account's token as a spare: chats
 #                                        move to it by themselves when the one in force runs out, and back
 #   sudo install/30-agent.sh sign-ins    every sign-in kept, in order, and which is in force (no token shown)
 #   sudo install/30-agent.sh previous    go back to the token that was in use before the last `token`
-#   sudo install/30-agent.sh move-chats  restart idle open chats now, for a changed model (a changed token
-#                                        reaches them by itself)
-#   sudo install/30-agent.sh verify      one real request with that token and the configured model, as a
-#                                        throwaway account; says exactly what the subscription answered
-#
-# The subscription link is a token, not a login on this box: a person runs `claude setup-token` on any
-# machine with a browser (or here, pasting the link into a browser elsewhere), signs in with the account
-# that has the Claude Pro/Max/Team subscription, and gets a token good for about a year. The console's
-# services read it from /etc/opsbox/claude.env (root only). docs/HUMAN-STEPS.md step 3.
+
+# Where each sign-in is kept. Claude's is a token good for about a year, in /etc/opsbox/claude.env, which only
+# root reads: a relay puts it into each request, and the agent never holds it. Google's and OpenAI's programs
+# keep their own sign-in in the agent account's home (~/.gemini, ~/.codex) and renew it there, so the agent's
+# account can read it (docs/SECURITY.md).
 . "$(dirname "$0")/lib.sh"
 need_root
 cmd="${1:-}"
-if [ "$cmd" != install ] || [ -e "$CONF" ]; then load_conf; fi
+if [ "$cmd" != install ] || [ -e "$CONF" ]; then load_conf; else agent_facts "${2:-claude}" || exit 1; fi
+case "$cmd" in install|use) [ -z "${2:-}" ] || agent_facts "$2" || exit 1 ;; esac
 TOKFILE=/etc/opsbox/claude.env
+[ "$cmd" != sign-in ] || [ "$AI" != claude ] || cmd=token
+case "$cmd" in token|another|sign-ins|previous)
+  [ "$AI" = claude ] || die "'$cmd' is Claude's; this box runs $AI_LABEL (OPSBOX_AGENT in $CONF). Its sign-in: sudo opsbox-setup agent sign-in" ;;
+esac
+
+# --- Google's and OpenAI's programs -----------------------------------------------------------------------
+# They run as the agent's account, and their sign-in is in that account's home.
+agent_account() {
+  id "$AGENT" >/dev/null 2>&1 || useradd -m -s /bin/bash "$AGENT"
+  AGENT_HOME=$(getent passwd "$AGENT" | cut -d: -f6)
+  chmod 750 "$AGENT_HOME"
+}
+as_agent() { (cd / && exec sudo -u "$AGENT" -H env $(agent_env) PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
+GEMINI_KEY() { echo "$AGENT_HOME/.gemini/opsbox-api-key"; }
+signed_in() {
+  case "$AI" in
+    claude) grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$TOKFILE" ;;
+    gemini) [ -s "$(GEMINI_KEY)" ] || as_agent "$AI_BIN" login --status >/dev/null 2>&1 </dev/null ;;
+    chatgpt) as_agent "$AI_BIN" login status >/dev/null 2>&1 </dev/null ;;
+  esac
+}
+# Whether Google's program talks to Google with a key or with the person's own sign-in is a setting of its own.
+gemini_provider() {
+  as_agent python3 -I - "$1" <<'PY'
+import json, os, sys
+p = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
+os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+try:
+    d = json.load(open(p))
+except (OSError, ValueError):
+    d = {}
+d.pop("modelProvider", None)
+if sys.argv[1]:
+    d["modelProvider"] = sys.argv[1]
+with open(p + ".new", "w") as f:
+    json.dump(d, f, indent=2)
+os.replace(p + ".new", p)
+PY
+}
+sign_in() {
+  agent_account
+  [ -x "$AI_BIN" ] || die "$AI_PROG is not installed: sudo opsbox-setup agent install"
+  if [ "${1:-}" = key ]; then
+    if [ ! -t 0 ]; then key=$(cat); else
+      human "paste an API key of your own from $([ "$AI" = gemini ] && echo "Google AI Studio (aistudio.google.com, Get API key)" || echo "platform.openai.com (API keys)"). It will not be shown. Its use is billed to you by $AI_MAKER, apart from any plan."
+      read -r -s -p "key: " key; echo
+    fi
+    key=$(printf '%s' "$key" | tr -d ' \r\n\t')
+    [ "${#key}" -ge 20 ] || die "that is not an API key"
+    # (through a pipe: printf is the shell's own, so the key is on no command line.)
+    if [ "$AI" = gemini ]; then
+      printf '%s\n' "$key" | as_agent sh -c 'umask 077; mkdir -p ~/.gemini && cat > ~/.gemini/opsbox-api-key.new && mv ~/.gemini/opsbox-api-key.new ~/.gemini/opsbox-api-key'
+      gemini_provider gemini
+    else
+      printf '%s\n' "$key" | as_agent "$AI_BIN" login --with-api-key || die "$AI_PROG did not take that key (the lines above say why)"
+    fi
+    unset key
+  elif [ "$AI" = gemini ]; then
+    human "a Google link comes next. Open it in any browser, sign in with the account that has your Google AI plan, and paste back the code it gives you."
+    gemini_provider ""
+    as_agent sh -c 'rm -f ~/.gemini/opsbox-api-key'
+    as_agent "$AI_BIN" login --no-browser || die "the sign-in did not finish; run this again for a new link"
+  else
+    human "a link and a short code come next. Open the link in any browser, sign in with the account that has your ChatGPT plan, and type the code. If ChatGPT says device codes are off, turn on 'device code' sign-in in its Security settings and run this again."
+    as_agent "$AI_BIN" login --device-auth || die "the sign-in did not finish; run this again for a new code"
+  fi
+  signed_in || die "$AI_PROG still says nobody is signed in"
+  note "signed in. It is kept in $AGENT_HOME/$AI_DIR, by $AI_PROG, and renewed there."
+}
+
+install_program() {
+  local arch want have dir work
+  arch=$(agent_arch); want=$(pin "$AI_PIN") || die "$AI_PROG is pinned for amd64 and arm64; this machine is $arch"
+  command -v curl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq ca-certificates curl >/dev/null; }
+  # The console's half of it: what stands between the console and this maker's program (kit/agent-bridge.py).
+  install -d -o root -g root -m 755 /usr/local/lib/opsbox /opt/opsbox-agents
+  if [ -r "$OPSBOX_REPO/kit/agent-bridge.py" ]; then
+    install -o root -g root -m 755 "$OPSBOX_REPO/kit/agent-bridge.py" /usr/local/lib/opsbox/agent-bridge.py
+  fi
+  [ ! -e /usr/local/lib/opsbox/agent-bridge.py ] || ln -sfn agent-bridge.py "$AI_BRIDGE"
+  # Each version in a folder of its own, root's, with a link in front: a chat at work keeps the one it started with.
+  dir=/opt/opsbox-agents/$AI_CMD-$want
+  if [ ! -x "$dir/run" ]; then
+    say "$AI_PROG $want, from $AI_MAKER"
+    work=$(mktemp -d /opt/opsbox-agents/.new.XXXXXX)
+    # shellcheck disable=SC2064
+    trap "rm -rf '${work:?}'" EXIT
+    fetch_pinned "$AI_PIN" "$work/program.tar.gz" || exit 1
+    mkdir "$work/p"; tar -xzf "$work/program.tar.gz" -C "$work/p" --no-same-owner
+    chown -R root:root "$work/p"; chmod -R u+rwX,go+rX,go-w "$work/p"
+    case "$AI" in
+      gemini) [ -f "$work/p/antigravity" ] && chmod 755 "$work/p/antigravity" && ln -s antigravity "$work/p/run" ;;
+      chatgpt) [ -x "$work/p/bin/codex" ] && ln -s bin/codex "$work/p/run" ;;
+    esac || die "$AI_PROG's archive does not hold the program expected in it"
+    rm -rf "${dir:?}"; mv "$work/p" "$dir"; rm -rf "${work:?}"; trap - EXIT
+  fi
+  ln -sfn "$(readlink -f "$dir/run")" "$AI_BIN"
+  have=$(as_nobody "$AI_BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+  [ "$have" = "$want" ] || die "$AI_BIN says it is version ${have:-nothing}, and the pinned one is $want"
+  note "$AI_CMD $have at $AI_BIN"
+  sandbox
+}
+as_nobody() { local d rc=0; d=$(mktemp -d); chown nobody "$d"; (cd "$d" && runuser -u nobody -- env HOME="$d" $(agent_env) "$@") || rc=$?; rm -rf "${d:?}"; return $rc; }
+
+# Both programs keep a command they run without asking inside a sandbox made of user namespaces, which
+# Ubuntu 24.04 lets only named programs use. Each maker documents the AppArmor profile that names its own;
+# without it their automatic mode asks before every command, or runs none.
+sandbox() {
+  if [ "$AI" = chatgpt ]; then
+    install -d -o root -g root -m 755 /etc/codex
+    if [ ! -e /etc/codex/config.toml ] || grep -q '^# Written by opsbox' /etc/codex/config.toml; then
+      cat > /etc/codex/config.toml <<'TOML'
+# Written by opsbox (install/30-agent.sh): Codex's settings for this machine.
+# There is no keyring on a server: the sign-in is a file in the agent's own home.
+cli_auth_credentials_store = "file"
+# The box's brief is longer than some of Codex's limits.
+project_doc_max_bytes = 65536
+check_for_update_on_startup = false
+TOML
+      chmod 644 /etc/codex/config.toml
+    fi
+    command -v bwrap >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq bubblewrap >/dev/null; }
+  fi
+  [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] || return 0
+  if [ "$AI" = gemini ]; then
+    cat > /etc/apparmor.d/opsbox-agy <<PROFILE
+# Written by opsbox (install/30-agent.sh), as Google documents it: Antigravity CLI may make its sandbox.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile opsbox-agy $(dirname "$(readlink -f "$AI_BIN")" | sed 's/-[0-9.]*$/-*/')/antigravity flags=(unconfined) {
+  userns,
+  include if exists <local/opsbox-agy>
+}
+PROFILE
+    apparmor_parser -r /etc/apparmor.d/opsbox-agy || warn "AppArmor did not take the profile for $AI_PROG: its automatic mode will ask before each command"
+  elif [ ! -e /etc/apparmor.d/bwrap-userns-restrict ]; then
+    local p=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+    [ -e "$p" ] || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq apparmor-profiles >/dev/null; }
+    if [ -e "$p" ] && install -o root -g root -m 644 "$p" /etc/apparmor.d/bwrap-userns-restrict && apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict; then
+      note "AppArmor lets Codex make its sandbox"
+    else warn "AppArmor did not take the profile for Codex's sandbox: its automatic mode will ask before each command"; fi
+  fi
+}
 
 # The sign-in is the one file $TOKFILE. The console follows a change to it by itself (a path unit runs
 # kit/login-apply.sh): the tmux server that holds the conversations is given the new token without
@@ -51,8 +201,48 @@ hand_over() {
   note "sudo install/30-agent.sh move-chats restarts the idle ones (their conversations are resumed)."
 }
 
+claude_token() ( # in a shell of its own: its umask ends with it
+  install -d -o root -g root -m 755 /etc/opsbox
+  if [ ! -t 0 ]; then tok=$(cat); else
+    human "paste the token that \`claude setup-token\` printed (it starts with sk-ant-oat). It will not be shown."
+    read -r -s -p "token: " tok; echo
+  fi
+  tok=$(printf '%s' "$tok" | tr -d ' \r\n\t')
+  case "$tok" in sk-ant-oat*) ;; *) die "that is not a setup-token token (those start with sk-ant-oat). An API key (sk-ant-api...) is a different thing: docs/HUMAN-STEPS.md step 3" ;; esac
+  umask 077
+  # The token in use until now is kept beside the new one: going back is `30-agent.sh previous`.
+  # (compared through a pipe: printf is the shell's own, so the token is on no command line.)
+  if [ -s "$TOKFILE" ] && ! printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" | cmp -s - "$TOKFILE"; then cp -p "$TOKFILE" "$TOKFILE.previous"; fi
+  printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$TOKFILE"
+  unset tok
+  chown root:root "$TOKFILE"; chmod 600 "$TOKFILE"
+  note "stored in $TOKFILE (root only)"
+)
+# One word from Google's or OpenAI's agent, asked the way the console asks it: as the agent's account, with the
+# sign-in it has, through the bridge. $1 is the model; the answer is in $out.
+ask_other() {
+  out=$(as_agent OPSBOX_AGENT_ONCE=110 timeout 130 "$AI_BRIDGE" -p "Reply with the single word READY." --model "$1" --effort low </dev/null 2>&1) \
+    && printf '%s' "$out" | grep -q READY
+}
+verify_other() {
+  local model=$1 spare=$2 said
+  signed_in || die "nobody is signed in to $AI_PROG yet: sudo opsbox-setup agent sign-in"
+  say "one real request: model $model"
+  if ask_other "$model"; then note "$AI_LABEL answered with $model: READY"; return 0; fi
+  said=$out
+  printf '%s\n' "$said" | tail -5 | sed 's/^/    | /'
+  if [ -n "$spare" ] && [ "$spare" != "$model" ] && ask_other "$spare"; then
+    note "the sign-in works: $spare answered READY, and $model did not (the lines above say why)."
+    note "If its allowance is spent, leave the settings: chats run on $spare until it is back."
+    note "If your plan does not include $model, set OPSBOX_MODEL=$spare in $CONF, then: sudo opsbox-setup agent use $AI"
+    return 0
+  fi
+  die "the request failed: the lines above are what $AI_PROG said. The sign-in: sudo opsbox-setup agent sign-in. The model: OPSBOX_MODEL in $CONF"
+}
+
 case "$cmd" in
   install)
+    if [ "$AI" != claude ]; then install_program; exit 0; fi
     # Each file is downloaded from the source pinned in install/pins.lock and checked against its sha256
     # before anything is unpacked (docs/ADR/K010). The claude version is the pin's alone.
     arch=$(dpkg --print-architecture)
@@ -94,22 +284,34 @@ case "$cmd" in
     note "claude $(/usr/bin/claude --version 2>&1 | head -1) at /usr/bin/claude"
     [ "$(/usr/bin/claude --version 2>/dev/null | awk '{print $1}')" = "$want" ] || die "/usr/bin/claude is not the pinned version $want"
     ;;
+  sign-in)
+    sign_in "${2:-}"
+    systemctl is-active -q opsbox-tmux.service 2>/dev/null && note "a chat that was refused before carries on with this sign-in at its next message."
+    exit 0
+    ;;
+  use)
+    [ -n "${2:-}" ] || die "which one: sudo opsbox-setup agent use claude, gemini or chatgpt"
+    # Everything the new agent needs is in place, and has answered, before anything of the old one is changed.
+    was="${OPSBOX_AGENT:-claude}"; model="${OPSBOX_MODEL:-$AI_MODEL}"; spare="${OPSBOX_FALLBACK_MODEL:-}"
+    # A model of the other maker's means nothing here. One of this maker's own is the person's choice: it stays.
+    [ "$was" = "$AI" ] || { model=$AI_MODEL; spare=$AI_SPARE; }
+    bash "$0" install "$AI"
+    agent_account
+    if [ "$AI" = claude ]; then signed_in || claude_token
+    else signed_in || sign_in; verify_other "$model" "$spare"; fi
+    set_conf OPSBOX_AGENT "$AI"; set_conf OPSBOX_MODEL "$model"
+    if grep -q '^OPSBOX_FALLBACK_MODEL=' "$CONF" || [ -n "$spare" ]; then set_conf OPSBOX_FALLBACK_MODEL "$spare"; fi
+    [ "$AI" != claude ] || bash "$0" verify || { [ "$was" = claude ] || { set_conf OPSBOX_AGENT "$was"; set_conf OPSBOX_MODEL "${OPSBOX_MODEL:-}"; set_conf OPSBOX_FALLBACK_MODEL "${OPSBOX_FALLBACK_MODEL:-}"; }; die "Claude did not answer, so nothing was changed"; }
+    kit=$(cat "$AGENT_HOME/claude-control/kit.dir" 2>/dev/null || true)
+    if [ -x "$kit/bringup.sh" ] || [ -r "$kit/bringup.sh" ]; then
+      say "the console moves to $AI_LABEL: its chats stop and come back with what was said in them"
+      bash "$kit/bringup.sh" > /var/log/opsbox-agent-use.log 2>&1 || { tail -15 /var/log/opsbox-agent-use.log >&2; die "the bring-up stopped there (all of it: /var/log/opsbox-agent-use.log). To go back: sudo opsbox-setup agent use $was"; }
+      note "done. sudo opsbox-doctor --live asks it one question."
+    else note "$CONF now names $AI_LABEL; install/40-console.sh installs the console for it"; fi
+    exit 0
+    ;;
   token)
-    install -d -o root -g root -m 755 /etc/opsbox
-    if [ ! -t 0 ]; then tok=$(cat); else
-      human "paste the token that \`claude setup-token\` printed (it starts with sk-ant-oat). It will not be shown."
-      read -r -s -p "token: " tok; echo
-    fi
-    tok=$(printf '%s' "$tok" | tr -d ' \r\n\t')
-    case "$tok" in sk-ant-oat*) ;; *) die "that is not a setup-token token (those start with sk-ant-oat). An API key (sk-ant-api...) is a different thing: docs/HUMAN-STEPS.md step 3" ;; esac
-    umask 077
-    # The token in use until now is kept beside the new one: going back is `30-agent.sh previous`.
-    # (compared through a pipe: printf is the shell's own, so the token is on no command line.)
-    if [ -s "$TOKFILE" ] && ! printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" | cmp -s - "$TOKFILE"; then cp -p "$TOKFILE" "$TOKFILE.previous"; fi
-    printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$TOKFILE"
-    unset tok
-    chown root:root "$TOKFILE"; chmod 600 "$TOKFILE"
-    note "stored in $TOKFILE (root only)"
+    claude_token
     hand_over
     ;;
   another|sign-ins)
@@ -153,6 +355,7 @@ case "$cmd" in
     done
     ;;
   verify)
+    if [ "$AI" != claude ]; then agent_account; verify_other "${OPSBOX_MODEL:-$AI_MODEL}" "${OPSBOX_FALLBACK_MODEL:-}"; exit 0; fi
     grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$TOKFILE" || die "no token in $TOKFILE yet: sudo install/30-agent.sh token"
     model="${OPSBOX_MODEL:-claude-fable-5-2}"; spare="${OPSBOX_FALLBACK_MODEL:-}"
     say "one real request: model $model"
@@ -189,5 +392,5 @@ case "$cmd" in
       die "the request failed (exit $rc). A model the plan does not include, an expired or mistyped token, or a usage limit: the lines above are what Claude Code said. Set OPSBOX_MODEL in $CONF (a model's full name: claude-opus-5-6, claude-sonnet-5-5) if the model is the problem"
     fi
     ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

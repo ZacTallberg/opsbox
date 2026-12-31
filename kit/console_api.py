@@ -4510,7 +4510,7 @@ def keeper_step(s, w, k, now=None):
     restarted = failed and k.get("moved", 0) >= tail["at"] and now - k.get("moved", 0) < 180
     words = _refusal_words(tail, _pane(w["wid"]) or "") if failed else ""
     if failed and not restarted and _NO_SIGN_IN.search(words):
-        did = _other_login(w, k, now, model_now())
+        did = _other_login(w, k, now, model_now(), last=True)
         if did:
             return did
         told, k["state"] = k.get("state") == "sign-in", "sign-in"
@@ -4669,9 +4669,13 @@ _MODEL_NAMES = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_DEFAULT
 _FB = {"asked": 0.0, "told": False, "recheck": 0.0}
 
 
+AGENT_NAME = os.environ.get("CONSOLE_AGENT_NAME") or "Claude"  # whose agent this is, in words a person reads
+
+
 def _short(model):
-    """claude-opus-5-6 -> Opus, for words the operator reads."""
-    m = re.match(r"(?:claude-)?([a-z]+)", model or "")
+    """claude-opus-5-6 -> Opus, for words the operator reads. Another maker's puts its number first
+    (gemini-4-neon-high -> Neon, gpt-6.3-astra -> Astra): the shareable kit runs those too."""
+    m = re.match(r"(?:claude-|gemini-|gpt-)?(?:[\d.]+-)*([a-z]+)", model or "")
     return m.group(1).capitalize() if m else (model or "the model")
 
 
@@ -4878,14 +4882,16 @@ def login_now():
         return {}
 
 
-def _switch(verb, model):
+def _switch(verb, model, last=False):
     """Ask the switch to put another sign-in in force (`next`: any other that answers on this
-    model; `home`: one ahead of the one in force). The name of the one it chose, "" for none."""
+    model; `home`: one ahead of the one in force). The name of the one it chose, "" for none.
+    `last`: one with only the end of its week left will do too."""
     if not LOGIN_SWITCH or not re.fullmatch(r"[A-Za-z0-9._-]+", model or ""):
         return ""
     # A sign-in whose week of the console's own model is spent is not one to move to (ADR 0044): it
     # still answers, and would be left again a minute later.
-    spent = sorted(_spent()) if model == MODEL else []
+    # Nor, on any model, one whose week of every model is (ADR 0098).
+    spent = sorted(set(_spent() if model == MODEL else ()) | set(() if last else _week_spent()))
     try:
         r = subprocess.run(LOGIN_SWITCH + (["--skip", ",".join(spent)] if spent else []) + [verb, model],
                            capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
@@ -4905,10 +4911,10 @@ def _switch(verb, model):
     return name
 
 
-def _other_login(w, k, now, model):
+def _other_login(w, k, now, model, last=False):
     """A chat cannot go on with the sign-in it has. Returns "moved" when another is already in
     force and the chat was started again on it, "new-login" when another was found and put in
-    force, "" for nothing."""
+    force, "" for nothing. `last`: one near the end of its week is taken when there is no other."""
     tok = _tok_now()
     if tok and _window_tok(w["wid"]) not in ("", tok):
         if now - k.get("moved", 0) < 90 or not _restart_chat(w):
@@ -4919,7 +4925,7 @@ def _other_login(w, k, now, model):
     if not LOGIN_SWITCH or now - _LG["asked"] < 600 or (note.get("why") in ("fallback", "back") and now - note.get("at", 0) < 600):
         return ""  # asked, or moved, within the last ten minutes (the note's time outlives a restart of this service)
     _LG["asked"] = now
-    if not _switch("next", model):
+    if not (_switch("next", model) or (last and _week_spent() and _switch("next", model, last=True))):
         return ""
     if model == MODEL:
         try:
@@ -5027,7 +5033,8 @@ def _move_here(w, k, model):
 
 def _other_login_on_other_model(w, k, now):
     tok = _tok_now()
-    if not LOGIN_SWITCH or not _switch("next", FALLBACK):
+    # (After a refusal the last few percent of another's week are better than none.)
+    if not LOGIN_SWITCH or not (_switch("next", FALLBACK) or (_week_spent() and _switch("next", FALLBACK, last=True))):
         return False
     with open(OVERRIDE + ".tmp", "w", encoding="utf-8") as f:
         f.write(FALLBACK + "\n")
@@ -5111,7 +5118,7 @@ def recover_step(now=None):
 RESERVE = min(0.5, max(0.0, float(os.environ.get("CONSOLE_MODEL_RESERVE") or 0.05)))
 # Kept apart for each meter: a sign-in spent of Fable is not spent of Opus (ADR 0061).
 SPENT_FILE = os.path.join(LIVE_DIR, "model-spent.json" if _own_meter() == "fable" else "model-spent-week.json")
-_AHEAD = {"at": 0.0, "busy": False, "failed": 0.0, "back": 0.0}
+_AHEAD = {"at": 0.0, "busy": False, "failed": 0.0, "back": 0.0, "week": 0.0}
 _MOVING_IN_PLACE = set()
 _SWITCH_ASK = re.compile(r"^\s*Switch model\?\s*$")
 _SWITCH_YES = re.compile(r"^\s*❯\s*1\.\s*Yes, switch to ")
@@ -5130,9 +5137,9 @@ def _near_end(w, now):
         and (bool(w.get("resets")) or now - (w.get("at") or 0) < 7 * 86400)
 
 
-def _spent_file(now):
+def _spent_file(now, path=None):
     try:
-        with open(SPENT_FILE, encoding="utf-8") as f:
+        with open(path or SPENT_FILE, encoding="utf-8") as f:
             d = json.load(f)
     except (OSError, ValueError):
         d = {}
@@ -5153,17 +5160,96 @@ def _spent(now=None):
     return out
 
 
-def _spent_keep(name, resets, now):
-    d = _spent_file(now)
+def _spent_keep(name, resets, now, path=None):
+    path = path or SPENT_FILE
+    d = _spent_file(now, path)
     if d.get(name) == int(resets):
+        if path == _week_file():
+            os.utime(path)  # found so again: a reading from before now does not lift it (_week_spent)
         return
     d[name] = int(resets)
     try:
-        with open(SPENT_FILE + ".tmp", "w", encoding="utf-8") as f:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(d, f)
-        os.replace(SPENT_FILE + ".tmp", SPENT_FILE)
+        os.replace(path + ".tmp", path)
     except OSError:
         pass
+
+
+def _week_file():
+    return os.path.join(LIVE_DIR, "model-spent-week.json")
+
+
+def _week_spent(now=None):
+    """{sign-in: when its week starts again}, for each whose week of every model was found within
+    RESERVE of its end (as _spent is for the console's own model's). A reading of that sign-in taken
+    after the mark, and well clear of the line, outranks it (as in ADR 0056: the week was started
+    again early, or a fresh account was kept under that name)."""
+    now = now or time.time()
+    out = _spent_file(now, _week_file())
+    try:
+        marked = os.path.getmtime(_week_file()) if out else 0
+    except OSError:
+        marked = now
+    for e in _signins_held().get("signins", []):
+        w = e["windows"].get("week")
+        if _near_end(w, now) and w.get("resets"):
+            out.setdefault(e["name"], int(w["resets"]))
+        elif w and (w.get("at") or 0) > marked and not _ended(w, now) and w["used"] < 1 - 2 * RESERVE:
+            out.pop(e["name"], None)
+    return out
+
+
+def _file_signin():
+    """(name, mark) of the sign-in the file itself holds, as the switch lists it: the note goes on
+    naming the last one it moved to when another is put into the file by hand (ADR 0024)."""
+    try:
+        r = subprocess.run(LOGIN_SWITCH + ["--wait", "20", "list"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return "", ""
+    m = re.search(r"^\d+ ([a-z0-9-]+) ([0-9a-f]{12}) in-force$", r.stdout or "", re.M)
+    return m.groups() if m else ("", "")
+
+
+def _week_ahead(now):
+    """The week of every model within RESERVE of its end on the sign-in in force, for a console whose
+    own model has a week of its own (Fable): past it neither model answers there, so another sign-in
+    is put in force first, on the console's own model if one has any, else on the stand-in. One put
+    in force by hand is left too: there is no model left to move to on it. True when it moved (ADR 0098)."""
+    if not LOGIN_SWITCH or _own_meter() == "week":
+        return False
+    if _spent_file(now, _week_file()) and now - _signins_held()["at"] > 6 * 3600:
+        signins_read(now)  # one passed over is read now and then, so that one with room again is found
+    w = _usage_held()["windows"].get("week")
+    if not _near_end(w, now) or now - _AHEAD["week"] < 600:
+        return False
+    name, mark = _file_signin()
+    if not name or mark != signin_mark():
+        _AHEAD["week"] = now - 540  # a move is on its way: that reading is of the one before. Looked at again in a minute
+        return False
+    _AHEAD["week"] = now  # none to move to: asked again in ten minutes
+    _spent_keep(name, w.get("resets") or now + 7 * 86400, now, _week_file())
+    left = max(0, round((1 - w["used"]) * 100))
+    for model in (MODEL, FALLBACK):
+        if not model or not _switch("next", model):
+            continue
+        if model == MODEL:
+            try:
+                os.remove(OVERRIDE)
+            except OSError:
+                pass
+        elif model_now() != model:
+            with open(OVERRIDE + ".tmp", "w", encoding="utf-8") as f:
+                f.write(model + "\n")
+            os.replace(OVERRIDE + ".tmp", OVERRIDE)
+        _FB.update(told=False, recheck=now)
+        _PROBE.update(asked=0.0, bad=0)
+        _AHEAD["week"] = 0.0
+        _keeper_log("", "", f"The week had {left}% left on {name}: another sign-in put in force on {_short(model)} before it ran out")
+        return True
+    if now - _signins_held()["at"] > 3600:
+        signins_read(now)  # what is held of the others may be old: read before the next look
+    return False
 
 
 def _held_back(now):
@@ -5312,6 +5398,9 @@ def ahead_step(now=None):
     now = now or time.time()
     if now - _AHEAD["at"] < 60:
         return None
+    if _week_ahead(now):
+        _AHEAD["at"] = now
+        return None  # login_news says it, from the note the switch left
     if model_now() != MODEL:
         if FALLBACK and model_now() == FALLBACK:
             _AHEAD["at"] = now
@@ -5672,7 +5761,7 @@ def keeper_loop():
                         notify(s, f"Out of usage on {_short(MODEL)}", f"Chats carry on with {_short(FALLBACK)} until it is back. First: {name}", w["conv"], "high", "high", "warning")
                         continue
                     if did == "usage-out":
-                        notify(s, "Claude is not answering", f"{_short(MODEL)} does not answer on any sign-in, and neither does {_short(FALLBACK) if FALLBACK else 'any other model'}. Chats wait and are tried again.", w["conv"], "high", "high", "warning")
+                        notify(s, f"{AGENT_NAME} is not answering", f"{_short(MODEL)} does not answer{' on any sign-in' if LOGIN_SWITCH else ''}, and neither does {_short(FALLBACK) if FALLBACK else 'any other model'}. Chats wait and are tried again.", w["conv"], "high", "high", "warning")
                         continue
                     if did in ("moved", "new-login"):
                         continue  # (a new sign-in is told once, from the switch's own note: see login_news)
@@ -5691,7 +5780,7 @@ def keeper_loop():
                     elif did == "gave-up":
                         notify(s, f"Stopped: {name}", f"It stopped {k.get('tries', 0)} times in a row and needs you.", w["conv"], "high", "high", "warning")
                     elif did == "sign-in":
-                        notify(s, "Sign-in problem on the box", "Claude cannot sign in, so chats cannot run. It needs you.", w["conv"], "high", "high", "warning")
+                        notify(s, "Sign-in problem on the box", f"{AGENT_NAME} cannot sign in, so chats cannot run. It needs you.", w["conv"], "high", "high", "warning")
             if not bad and noted.get(s) != (working, waiting):
                 with _guard("the keeper", s):
                     with open(_open_note(s) + ".tmp", "w", encoding="utf-8") as f:
@@ -5944,6 +6033,7 @@ def restore_conversation(s, sid):
 # costs no request and another sign-in's figures are never shown as this one's.
 USAGE_EVERY = int(os.environ.get("CONSOLE_USAGE_EVERY") or 600)
 USAGE_LIVE = max(15, int(os.environ.get("CONSOLE_USAGE_LIVE") or 30))
+USAGE_IDLE = 1800
 USAGE_FILE = os.path.join(LIVE_DIR, "usage.json")
 _METERS = (("week", "seven_day"), ("fable", "seven_day_overage_included"), ("session", "five_hour"))
 _METER = {"tried": 0.0, "held": None, "ok": True}
@@ -6040,7 +6130,8 @@ def _usage_wanted(now=None):
     """How old a reading may be, in seconds, for whoever would see a new one. With a page in view
     (in the last minute and a half): USAGE_LIVE when a chat here, or a helper of one, has been at
     work since the reading held (the figures have moved), else USAGE_EVERY (they move only by use
-    from somewhere else). With no page: USAGE_EVERY while a chat is at work, 0 with nobody there.
+    from somewhere else). With no page: USAGE_EVERY while a chat is at work; with nobody there 0, or
+    USAGE_IDLE once USAGE_WARN of the week is used and there may be another sign-in to move to.
     ("At work" is the keeper having read its screen so, not "a chat the keeper is looking after":
     one it gave up on, or one waiting days for an answer, would keep this asking for nobody.)"""
     now = now or time.time()
@@ -6053,7 +6144,13 @@ def _usage_wanted(now=None):
     # "I don't want to see a stale value").
     if read < worked <= now and (page or recent):
         return USAGE_LIVE
-    return USAGE_EVERY if page or recent else 0
+    if page or recent:
+        return USAGE_EVERY
+    # The studios and the runners spend the same sign-in with nobody here, and only this console moves
+    # them off it: near the end of the week it goes on looking, and one not read yet (it has just been
+    # moved to) is read (ADR 0098).
+    w = _usage_held()["windows"].get("week")
+    return USAGE_IDLE if LOGIN_SWITCH and (not w or w["used"] >= USAGE_WARN and not _ended(w, now)) else 0
 
 
 def usage_step(wanted, now=None):

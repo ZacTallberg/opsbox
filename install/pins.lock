@@ -15,6 +15,10 @@ node-arm64         22.24.0    2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa3
 claude-code        2.1.322    39f9d22aa2938cf276494d46b0c2bb593b4ef923323d02bf3cc5805b9d9a71c9  https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.322.tgz
 claude-code-amd64  2.1.322    3cc175d82980c20ab66057d345bd2d913244f8cf1791d10722a1225214b57219  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.322.tgz
 claude-code-arm64  2.1.322    74da2ac1f318733a976390a48486756ed8fd99dcc4bdb0b484e3cfd63f61ae5c  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.322.tgz
+agy-amd64          1.6.6      8a08c31c539213dea27050f72fc2cb040c22c98c7ad16a21d3c392b6fd76a163  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-x64/cli_linux_x64.tar.gz
+agy-arm64          1.6.6      5b29ea903b311672f3fc9cd36f53869a4cd8fe61cc31f4682394bf80425e9cdd  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-arm/cli_linux_arm64.tar.gz
+codex-amd64        0.180.0    2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2  https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.gz
+codex-arm64        0.180.0    bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8  https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-aarch64-unknown-linux-musl.tar.gz
 cloudflared-amd64  2026.12.2  a260a36f2ca67f64f71c8cdfda0e1c7a5c8bc32c6da0bb186f4a3e4481a11ac9  https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64.deb
 cloudflared-arm64  2026.12.2  4965447dd47f3a30d3a98cc6b2f17e3bdacf2576d7a987a934b38986397caa33  https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64.deb
 docker-apt-key     9DC858229FC7DD38854AE2D88D81803C0EBFCD88  1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570  https://download.docker.com/linux/ubuntu/gpg

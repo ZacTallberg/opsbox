@@ -5,8 +5,9 @@
 # in /etc/opsbox and the tunnel's config, the agent's conversations and notes, a consistent copy of
 # every SQLite database (taken with sqlite3's .backup, never a raw copy of an open file, and checked),
 # and a dump of every dokku postgres service (checked by reading it back).
-# The Claude token and the tunnel's credentials are in the copy: the destination must be as private
-# as the box. Restoring is in docs/RUNBOOK.md.
+# Claude's token and the tunnel's credentials are in the copy: the destination must be as private
+# as the box. A Gemini or ChatGPT sign-in is not: a restored box signs in again, and its chats go on
+# from their own records, which are here. Restoring is in docs/RUNBOOK.md.
 #   sudo opsbox-backup            run now
 #   sudo opsbox-backup --list     the runs that exist
 set -euo pipefail
@@ -27,7 +28,7 @@ fi
 AGENT="${OPSBOX_AGENT_USER:-opsagent}"
 STORAGE=/var/lib/dokku/data/storage
 install -d -m 700 "$DEST"
-# The backup holds the keys to this box (the Claude token, the tunnel's credentials, sign-in data):
+# The backup holds the keys to this box (Claude's token, the tunnel's credentials, sign-in data):
 # a place that cannot keep it to root alone (a disk formatted for Windows, a shared folder) is refused.
 [ "$(stat -c '%a %u' "$DEST")" = "700 0" ] \
   || { echo "$DEST cannot be kept to root alone (it is '$(stat -c '%a %U' "$DEST")'): a backup there could be read by others. Use a disk with Linux permissions." >&2; exit 1; }

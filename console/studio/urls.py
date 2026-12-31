@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import files, views
+from . import files, laptops, views
 
 urlpatterns = [
     path("console/", views.console, name="studio-console"),
@@ -18,6 +18,9 @@ urlpatterns = [
     path("console/files/", files.console_files, name="studio-console-files"),
     path("console/files-act", files.console_files_act, name="studio-console-files-act"),
     path("console/files/<path:name>", files.console_file, name="studio-console-file"),
+    path("console/laptops/", laptops.laptops, name="studio-console-laptops"),
+    path("desk/in", laptops.desk_in, name="studio-desk-in"),
+    path("desk/auth", laptops.desk_auth, name="studio-desk-auth"),
     path("console/sw.js", views.console_sw, name="studio-console-sw"),
     path("console/manifest.json", views.console_manifest, name="studio-console-manifest"),
 ]

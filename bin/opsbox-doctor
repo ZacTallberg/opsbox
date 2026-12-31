@@ -3,8 +3,8 @@
 # and what is waiting on a person. Read-only. Exit status 0 only when nothing is wrong (things
 # waiting on a person do not fail it unless --strict).
 #   sudo opsbox-doctor            the checks that cost nothing
-#   sudo opsbox-doctor --live     also one real request to Claude with the stored token and model, whether the claude CLI is
-#                                 the binary Anthropic published, and whether upstream has improvements
+#   sudo opsbox-doctor --live     also one real request to the agent (Claude, Gemini or ChatGPT) with the stored sign-in and
+#                                 model, whether Claude's program is the one Anthropic published, and whether upstream has improvements
 #   sudo opsbox-doctor --strict   a pending human step counts as a failure
 set -u
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
@@ -24,7 +24,10 @@ if [ ! -r "$CONF" ]; then fail "$CONF is missing: nothing is installed (install/
 . "$CONF"
 APP="${OPSBOX_OPS_APP:-ops}"; HOST="${OPSBOX_OPS_HOST:-$APP.$OPSBOX_DOMAIN}"; U="${OPSBOX_AGENT_USER:-opsagent}"
 OPERATOR="${OPSBOX_OPERATOR:-operator}"; TP="${OPSBOX_TERM_PORT:-7795}"; AP="${OPSBOX_API_PORT:-7796}"; RP="${OPSBOX_RELAY_PORT:-7790}"
-ok "domain $OPSBOX_DOMAIN · console https://$HOST · agent $U · operator '$OPERATOR' · model ${OPSBOX_MODEL:-?}"
+# What differs between the three agents (kit/agents.sh). A box from before there was a choice runs Claude.
+if [ -r /usr/local/lib/opsbox/agents.sh ]; then . /usr/local/lib/opsbox/agents.sh; else agent_facts() { AI=claude AI_LABEL=Claude AI_BRIEF=CLAUDE.md AI_BIN=/usr/bin/claude; }; fi
+agent_facts "${OPSBOX_AGENT:-claude}" 2>/dev/null || { fail "OPSBOX_AGENT is '$OPSBOX_AGENT' in $CONF: it is claude, gemini or chatgpt"; agent_facts claude; }
+ok "domain $OPSBOX_DOMAIN · console https://$HOST · agent $AI_LABEL as $U · operator '$OPERATOR' · model ${OPSBOX_MODEL:-?}"
 info "opsbox commands from commit $(cat /usr/local/share/opsbox/VERSION 2>/dev/null || echo '?')"
 page() { local p=$1; shift; curl -s -m 10 "$@" -H "Host: $HOST" -H "X-Forwarded-Proto: https" "http://127.0.0.1$p"; }
 
@@ -45,12 +48,13 @@ if id "$U" >/dev/null 2>&1; then
   ok "account $U exists"
   if sudo -u "$U" sudo -n true 2>/dev/null; then ok "$U has passwordless sudo"; else fail "$U cannot sudo without a password"; fi
   if id -nG "$U" | tr ' ' '\n' | grep -qx docker; then ok "$U is in the docker group"; else fail "$U is not in the docker group"; fi
-  [ -s "/home/$U/work/CLAUDE.md" ] && ok "brief installed (/home/$U/work/CLAUDE.md)" || fail "the agent's brief is missing"
+  [ -s "/home/$U/work/$AI_BRIEF" ] && ok "brief installed (/home/$U/work/$AI_BRIEF)" || fail "the agent's brief is missing"
   [ -s "/home/$U/work/BOX.md" ] && ok "box notes present (/home/$U/work/BOX.md)" || fail "/home/$U/work/BOX.md is missing"
   [ -d "/home/$U/work/opsbox/.git" ] && ok "the agent's checkout of this kit: /home/$U/work/opsbox ($(sudo -u "$U" git -C "/home/$U/work/opsbox" rev-parse --short=7 HEAD 2>/dev/null))" || fail "the agent has no checkout of opsbox (install/40-console.sh)"
 else
   fail "account $U does not exist (install/40-console.sh)"
 fi
+if [ "$AI" = claude ]; then
 cb=/usr/bin/claude; [ -x "$cb" ] || cb=$(command -v claude || true)   # the one the console runs (kit/bringup.sh)
 if [ -n "$cb" ]; then
   v=$("$cb" --version 2>/dev/null | awk '{print $1}')
@@ -92,21 +96,69 @@ if grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat' /etc/opsbox/claude.env; then
 else
   wait_ "no subscription token yet: a person runs \`claude setup-token\`, then sudo opsbox-setup agent token (docs/HUMAN-STEPS.md step 3)"
 fi
+else
+# Google's or OpenAI's program, run as the agent's account with that account's own sign-in, behind the bridge.
+as_agent() { (cd / && exec sudo -u "$U" -H env $(agent_env) PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
+want=$(awk -v n="$AI_PIN" '$1 == n { print $2; exit }' /usr/local/share/opsbox/install/pins.lock 2>/dev/null)
+v=$(as_agent "$AI_BIN" --version 2>/dev/null </dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+if [ -z "$v" ]; then fail "$AI_PROG does not run at $AI_BIN (sudo opsbox-setup agent install)"
+elif [ "$v" = "$want" ]; then ok "$AI_PROG $v (the pinned version)"
+else fail "$AI_PROG is $v but install/pins.lock pins ${want:-nothing}: sudo opsbox-setup agent install puts the pinned one in (docs/RUNBOOK.md)"; fi
+if [ -x "$AI_BRIDGE" ]; then ok "the console reaches it through $AI_BRIDGE"; else fail "$AI_BRIDGE is missing: the console cannot start $AI_LABEL (install the kit again)"; fi
+if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+  # Without its sandbox a program's automatic mode asks before every command, or runs none.
+  case "$AI" in gemini) prof=opsbox-agy ;; *) prof=bwrap ;; esac
+  if grep -q "^$prof " /sys/kernel/security/apparmor/profiles 2>/dev/null; then ok "AppArmor lets $AI_PROG make its sandbox"
+  else fail "AppArmor does not let $AI_PROG make its sandbox, so its automatic mode asks before every command (sudo opsbox-setup agent install)"; fi
+fi
+case "$AI" in
+  gemini) [ -s "/home/$U/.gemini/opsbox-api-key" ] || as_agent "$AI_BIN" login --status >/dev/null 2>&1 </dev/null ;;
+  chatgpt) as_agent "$AI_BIN" login status >/dev/null 2>&1 </dev/null ;;
+esac
+if [ $? = 0 ]; then
+  ok "$AI_LABEL is signed in, as $U"
+  if [ "$LIVE" = 1 ]; then
+    ask() { as_agent OPSBOX_AGENT_ONCE=110 timeout 130 "$AI_BRIDGE" -p "Reply with the single word READY." --model "$1" --effort low 2>&1 </dev/null; }
+    m="${OPSBOX_MODEL:-$AI_MODEL}"; spare="${OPSBOX_FALLBACK_MODEL:-}"
+    out=$(ask "$m"); why=$(printf '%s' "$out" | tail -1 | cut -c1-160)
+    if [[ "$out" == *READY* ]]; then ok "$AI_LABEL answered with $m"
+    elif [ -n "$spare" ] && [ "$spare" != "$m" ] && [[ "$(ask "$spare")" == *READY* ]]; then
+      ok "$AI_LABEL answered with $spare, which chats run on while $m does not answer ($why)"
+    else fail "$AI_LABEL did not answer: $why"; fi
+  else
+    info "not asked of $AI_LABEL (run with --live for one real request)"
+  fi
+else
+  wait_ "nobody is signed in to $AI_LABEL yet: a person runs sudo opsbox-setup agent sign-in, in a terminal (docs/HUMAN-STEPS.md step 3)"
+fi
+fi
 
 sec "console services"
-for s in opsbox-claude-relay opsbox-tmux opsbox-termd opsbox-api; do
+for s in $([ "$AI" = claude ] && echo opsbox-claude-relay) opsbox-tmux opsbox-termd opsbox-api; do
   if systemctl is-active -q "$s"; then ok "$s running"; else fail "$s is not running: journalctl -u $s -n 30"; fi
 done
 c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TP/healthz"); [ "$c" = 200 ] && ok "terminal bridge healthy (:$TP)" || fail "terminal bridge /healthz answered ${c:-nothing}"
 c=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$AP/status"); [ "$c" = 403 ] && ok "control plane refuses a request with no signed-in operator (:$AP)" || fail "control plane answered ${c:-nothing} to an anonymous request (want 403)"
 if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ":($TP|$AP|$RP)$" | grep -vq '^127\.0\.0\.1:'; then fail "a console port listens beyond loopback"; else ok "console ports listen on loopback only"; fi
 if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$AP/" 2>/dev/null; then fail "another account on the box can reach the console's ports (opsbox-firewall.service)"; else ok "other accounts on the box are refused the console's ports"; fi
-if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$RP/" 2>/dev/null; then fail "another account on the box can use your Claude sign-in through the relay on :$RP (opsbox-claude-relay.service)"; else ok "other accounts on the box are refused the relay to Claude (:$RP)"; fi
+[ "$AI" != claude ] || if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$RP/" 2>/dev/null; then fail "another account on the box can use your Claude sign-in through the relay on :$RP (opsbox-claude-relay.service)"; else ok "other accounts on the box are refused the relay to Claude (:$RP)"; fi
 # One file a month; an install from before that has the single file.
 ALOG=/var/log/opsbox/actions-$(date -u +%Y-%m).jsonl; [ -e "$ALOG" ] || ALOG=/var/log/opsbox/actions.jsonl
 if [ -e "$ALOG" ]; then
   if lsattr "$ALOG" 2>/dev/null | cut -d' ' -f1 | grep -q a; then ok "action log is append-only ($(wc -l < "$ALOG") lines)"; else fail "the action log can be rewritten: $ALOG is not append-only"; fi
-  grep -qs '/usr/local/lib/opsbox/tool-log.py' /etc/claude-code/managed-settings.json && ok "the agent's actions are logged (hook installed)" || fail "the action-log hook is missing from /home/$U/.claude/settings.json"
+  if [ "$AI" = claude ]; then
+    grep -qs '/usr/local/lib/opsbox/tool-log.py' /etc/claude-code/managed-settings.json && ok "the agent's actions are logged (hook installed)" || fail "the action-log hook is missing from /etc/claude-code/managed-settings.json (install the kit again)"
+  else
+    # Their programs pass over a hook that will not start, and say nothing: so it is compared, and started.
+    case "$AI_HOOKS" in /*) hooks=$AI_HOOKS ;; *) hooks=/home/$U/$AI_HOOKS ;; esac
+    probe=$(mktemp); say='{"tool_name":"Bash","tool_input":{"command":"true"}}'
+    [ "$AI" != gemini ] || say='{"toolCall":{"name":"run_command","args":{"CommandLine":"true"}}}'
+    printf '%s' "$say" | /usr/bin/python3 -I /usr/local/lib/opsbox/agent-hook.py "$AI" "$probe" >/dev/null 2>&1
+    if ! cmp -s "$hooks" /etc/opsbox/agent-hooks.json; then fail "the action-log hook at $hooks is missing or changed (install the kit again)"
+    elif [ -s "$probe" ]; then ok "the agent's actions are logged (hook installed, and it runs)"
+    else fail "the action-log hook does not run (/usr/local/lib/opsbox/agent-hook.py)"; fi
+    rm -f "$probe"
+  fi
   [ -n "${OPSBOX_ACTION_LOG_COPY:-}" ] && ok "action log copied to $OPSBOX_ACTION_LOG_COPY every 5 minutes" || info "the action log is not copied off the box (OPSBOX_ACTION_LOG_COPY)"
 else
   fail "there is no action log at $ALOG (install the kit again)"

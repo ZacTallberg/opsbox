@@ -6,7 +6,7 @@
 #     --and-logs                     also delete the action log (/var/log/opsbox)
 # Never touched: your apps and their data (dokku, /var/lib/dokku), the repositories in /srv/git,
 # Docker, nginx, and your backups. Take those away yourself if you mean to.
-# Not something a box can do for you: the Claude token and the Cloudflare tunnel still work
+# Not something a box can do for you: the agent's sign-in and the Cloudflare tunnel still work
 # elsewhere until you revoke them where they were made. This says where.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run it with sudo" >&2; exit 2; }
@@ -15,6 +15,20 @@ for a in "$@"; do case "$a" in --remove) remove=1 ;; --and-agent-home) home=1 ;;
 # shellcheck disable=SC1091
 . /etc/opsbox/opsbox.env 2>/dev/null || true
 U="${OPSBOX_AGENT_USER:-opsagent}"; APP="${OPSBOX_OPS_APP:-ops}"
+# Which makers this box has ever been signed in to: each is one to revoke. Read before the facts are deleted.
+H=$(getent passwd "$U" | cut -d: -f6 || true); H=${H:-/home/$U}
+if [ -r /usr/local/lib/opsbox/agents.sh ]; then . /usr/local/lib/opsbox/agents.sh
+else OPSBOX_AGENTS=claude; agent_facts() { AI_LABEL=Claude AI_REVOKE="claude.ai, Settings, Claude Code"; }; fi
+revoke=""
+for a in $OPSBOX_AGENTS; do
+  case "$a" in
+    claude) [ -s /etc/opsbox/claude.env ] || continue ;;
+    gemini) [ -e "$H/.gemini/antigravity-cli/antigravity-oauth-token" ] || [ -e "$H/.gemini/opsbox-api-key" ] || continue ;;
+    chatgpt) [ -s "$H/.codex/auth.json" ] || continue ;;
+  esac
+  agent_facts "$a" && revoke="$revoke
+  - end the $AI_LABEL sign-in: $AI_REVOKE"
+done
 units=$(ls /etc/systemd/system 2>/dev/null | grep -E '^opsbox-.*\.(service|timer|path)$' || true)
 files="/etc/opsbox /etc/console-keys /etc/sudoers.d/$U /etc/cron.d/opsbox-canary /etc/cron.d/opsbox-backup /etc/needrestart/conf.d/50-opsbox-backbone.conf
 /etc/sudoers.d/opsbox-install /usr/local/bin/outbox /usr/local/bin/ship /usr/local/bin/chatwork /usr/local/share/opsbox /usr/local/lib/opsbox /var/lib/opsbox /etc/cloudflared /root/.cloudflared
@@ -25,13 +39,13 @@ say ""
 say "Removed:"
 say "  - the console's services: $(echo $units | wc -w) units (the chats end), the Cloudflare tunnel's service and its credentials"
 say "  - the console app '$APP' and its data (its sign-in, its uploads)"
-say "  - the kit's commands (opsbox-*, ship, chatwork), its settings (/etc/opsbox, with the Claude token), saved keys (/etc/console-keys)"
+say "  - the kit's commands (opsbox-*, ship, chatwork), its settings (/etc/opsbox), the agent's program and its sign-ins, saved keys (/etc/console-keys)"
 say "  - the agent account's right to sudo$([ "$home" = 1 ] && echo ', the account and its home (every conversation)' || echo '; the account is locked and its home kept')"
 say "  - $([ "$logs" = 1 ] && echo 'the action log' || echo 'not the action log (/var/log/opsbox is kept; --and-logs removes it)')"
-say "Left as they are: your other apps and their data, /srv/git, dokku, Docker, nginx, your backups."
+say "Left as they are: your other apps and their data, /srv/git, dokku, Docker, nginx, Ubuntu's packages, your backups."
 say ""
 say "Still yours to do, because only you can:"
-say "  - revoke the Claude token: claude.ai, Settings, Claude Code (it works for a year wherever a copy is)"
+[ -z "$revoke" ] || say "${revoke#?} (it works wherever a copy is; an API key is deleted where it was made)"
 say "  - delete the tunnel and the '*' DNS record in the Cloudflare dashboard (Zero Trust, Networks, Tunnels)"
 say "  - revoke any key you saved on the Keys page at the service that issued it"
 say "  - your backups hold copies of all of the above"
@@ -54,7 +68,17 @@ for u in $units; do rm -f "/etc/systemd/system/${u:?}"; done
 for f in $files; do rm -rf "${f:?}"; done
 for f in /usr/local/bin/opsbox-*; do [ "$f" = /usr/local/bin/opsbox-uninstall ] || rm -f "${f:?}"; done
 rm -rf /opt/opsbox-kit-*
-# The log hook is taken out of root's settings for Claude Code; anything else there is left.
+# Google's and OpenAI's programs, as the kit put them here, their hooks, and the sign-ins (which are in the
+# agent's home, so they go even when the home is kept).
+chattr -i "$H/.gemini/config/hooks.json" 2>/dev/null
+for f in "$H/.gemini/config/hooks.json" /etc/codex/hooks.json; do grep -qs opsbox/agent-hook.py "$f" && rm -f "${f:?}"; done
+grep -qs '^# Written by opsbox' /etc/codex/config.toml && rm -f /etc/codex/config.toml
+rmdir /etc/codex 2>/dev/null
+for c in agy codex; do case "$(readlink /usr/local/bin/$c 2>/dev/null)" in /opt/opsbox-agents/*) rm -f "/usr/local/bin/${c:?}" ;; esac; done
+rm -rf /opt/opsbox-agents
+rm -f "$H"/.gemini/antigravity-cli/antigravity-oauth-token* "$H"/.gemini/antigravity-cli/antigravity-unified-session* "$H/.gemini/opsbox-api-key" "$H/.codex/auth.json"
+if [ -e /etc/apparmor.d/opsbox-agy ]; then apparmor_parser -R /etc/apparmor.d/opsbox-agy 2>/dev/null; rm -f /etc/apparmor.d/opsbox-agy; fi
+# The kit's hooks are taken out of root's settings for Claude Code; anything else there is left.
 python3 - <<'PY'
 import json, os
 p = "/etc/claude-code/managed-settings.json"
@@ -63,13 +87,15 @@ try:
 except (OSError, ValueError):
     d = None
 if isinstance(d, dict):
-    pre = [g for g in d.get("hooks", {}).get("PreToolUse", []) if not any("opsbox/tool-log.py" in h.get("command", "") for h in g.get("hooks", []))]
-    if pre:
-        d["hooks"]["PreToolUse"] = pre
-    else:
-        d.get("hooks", {}).pop("PreToolUse", None)
-        if not d.get("hooks"):
-            d.pop("hooks", None)
+    hooks = d.get("hooks", {})
+    for when in list(hooks):
+        left = [g for g in hooks[when] if not any("/usr/local/lib/opsbox/" in h.get("command", "") for h in g.get("hooks", []))]
+        if left:
+            hooks[when] = left
+        else:
+            del hooks[when]
+    if not hooks:
+        d.pop("hooks", None)
     if d:
         json.dump(d, open(p, "w"), indent=2)
     else:
@@ -86,4 +112,4 @@ rm -f /usr/local/bin/opsbox-uninstall
 say ""
 left=$(ls -d /etc/opsbox /etc/console-keys /etc/sudoers.d/"$U" /opt/opsbox-kit-* /usr/local/bin/opsbox-* 2>/dev/null | tr '\n' ' ')
 say "Removed. What is left of it: ${left:-nothing}."
-say "Now revoke the Claude token and delete the tunnel, as listed above."
+say "Now end the sign-in and delete the tunnel, as listed above."

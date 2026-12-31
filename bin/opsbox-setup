@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # opsbox-setup <step> [...]: run one of this kit's setup steps as it stands on this box today.
-#   sudo opsbox-setup agent token | previous | verify | move-chats     the Claude subscription
-#   sudo opsbox-setup agent another <name> | sign-ins                  a spare Claude account, and the list
+#   sudo opsbox-setup agent sign-in | verify                           link your account with the agent's maker; ask it one question
+#   sudo opsbox-setup agent use claude | gemini | chatgpt              move this box to another agent, its chats with it
+#   sudo opsbox-setup agent install | move-chats                       the pinned program again; restart idle chats
+#   sudo opsbox-setup agent token | previous | another <name> | sign-ins   Claude only: its token, the one before, spares
 #   sudo opsbox-setup console password                                 the console password
 #   sudo opsbox-setup tunnel ...                                       the Cloudflare tunnel
 #   sudo opsbox-setup extras                                           canary, backup, notifications
@@ -18,7 +20,7 @@ case "${1:-}" in
   extras) s=50-extras.sh ;;
   updates) s=updates-key.sh
     [ "${2:-}" = key ] || { echo "usage: sudo opsbox-setup updates key [owner/repository]" >&2; exit 2; } ;;
-  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 step="$1"; shift
 [ -f "$here/$s" ] || { echo "$here/$s is not on this box yet: ship the kit once (tools/ship-console.sh kit), or run install/$s from a checkout" >&2; exit 1; }
