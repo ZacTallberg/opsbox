@@ -131,14 +131,10 @@ during the install. Read each one, and allow it when it matches what the agent j
 ### If the install stops
 
 - Every step is safe to run again. Ask your agent to read what the step printed, fix the cause and repeat it.
+- `sudo opsbox-doctor` on the box says in plain words what is right, wrong, or waiting on you.
+- Take the newest version and repeat the step: `git pull` in `~/opsbox`, `install/on-box --send`, then the step again.
 - Still stuck: [open an issue](https://github.com/ZacTallberg/opsbox/issues/new?template=problem.md) with what
   `sudo opsbox-doctor --report` prints. It leaves out your domain, addresses, account and app names.
-- **If you downloaded opsbox on 30 or 31 December 2026** and the step `install/40-console.sh` failed, that was a fault in
-  that version, mended since. Tell your agent: "run `git pull` in ~/opsbox, bring the box's copy up to date with
-  `install/on-box --send`, then run `sudo install/40-console.sh` on the box again".
-- `sudo opsbox-doctor` on the box says in plain words what is right, wrong, or waiting on you.
-- Still stuck: [open an issue](https://github.com/ZacTallberg/opsbox/issues) with what the step printed. Leave out
-  passwords, tokens and keys.
 
 ## Claude, Gemini or ChatGPT
 

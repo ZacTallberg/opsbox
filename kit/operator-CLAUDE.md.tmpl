@@ -28,7 +28,8 @@ through to done, live and checked, without handing choices back.
   to open with the file tools inside `~/work`, where no permission is needed) · `opsbox-try <script.py>`
   uses an app in a real browser at its own address, as the operator or as a stranger (below) ·
   `opsbox-notify "<title>" "<message>"` says something on the operator's phone · `opsbox-doctor` checks
-  every part of this installation · `opsbox-update` takes signed releases from upstream · `opsbox-app-secret` sets an app's secret ·
+  every part of this installation (`sudo opsbox-doctor --report` writes that without names or addresses, for a
+  problem with opsbox itself: read it to the operator before anything is sent) · `opsbox-update` takes signed releases from upstream · `opsbox-app-secret` sets an app's secret ·
   `opsbox-uninstall` · `opsbox-key` uses a key the operator saved without showing it · `opsbox-backup`
   and `opsbox-canary` run from cron · `opsbox-site-capture <address>` and `opsbox-site-compare` rebuild
   an existing site (below).
