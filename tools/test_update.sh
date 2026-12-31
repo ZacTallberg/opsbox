@@ -9,7 +9,7 @@ check() { if [ "$2" = ok ]; then echo "ok   $1"; else echo "FAIL $1 ${3:-}"; bad
 g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 printf 'OPSBOX_AGENT_USER=%s\n' "$(id -un)" > "$t/env"
-export OPSBOX_ENV="$t/env" OPSBOX_MIRROR_DIR="$t/box.git" HOME="$t/home"
+export OPSBOX_UPDATE_HERE=1 OPSBOX_ENV="$t/env" OPSBOX_MIRROR_DIR="$t/box.git" HOME="$t/home"
 # The first part is about an upstream with no signed releases at all: a box that has a signers file
 # (every box installed by this kit) must not read its own here.
 export OPSBOX_SIGNERS="$t/no-signers-file"
@@ -43,6 +43,12 @@ check "an update whose checks fail is taken back out of the box's repository, an
 out="$(up "$t/up" --to "$v2")"; rc=$?
 check "the version that was named is the one applied, not the newest" \
   "$([ "$rc" = 0 ] && [ "$(git --git-dir="$t/box.git" show main:a.txt)" = two ] && ! git --git-dir="$t/box.git" cat-file -e main:FAIL 2>/dev/null && [ "$(git --git-dir="$t/box.git" rev-parse refs/opsbox/upstream-taken)" = "$v2" ] && echo ok)" "rc=$rc $out"
+# The app went live and the kit half failed: the app goes back too, and only then (docs/ADR/K019).
+half() { printf '#!/usr/bin/env bash\necho "$1" >> "%s"\n[ "$1" != "%s" ]\n' "$t/calls" "$1" > "$t/up/tools/ship-console.sh"; g -C "$t/up" rm -qf --ignore-unmatch FAIL; g -C "$t/up" add -A; g -C "$t/up" commit -q -m "the $1 half fails"; : > "$t/calls"; }
+now="$(boxmain)"; half kit; out="$(up "$t/up" --to "$(git -C "$t/up" rev-parse HEAD)")"; rc=$?; c1="$(tr '\n' ' ' < "$t/calls")"
+half app; out2="$(up "$t/up" --to "$(git -C "$t/up" rev-parse HEAD)")"; rc2=$?; c2="$(tr '\n' ' ' < "$t/calls")"
+check "an update whose kit half fails puts the app back too, and one whose app half fails has nothing to put back" \
+  "$([ "$rc" != 0 ] && [ "$rc2" != 0 ] && [ "$c1" = "app kit back " ] && [ "$c2" = "app " ] && [ "$(boxmain)" = "$now" ] && echo ok)" "rc=$rc/$rc2 [$c1] [$c2] $out"
 # Upstream's history is rewritten (or the address now leads elsewhere).
 g -C "$t/up" reset -q --hard "$(git -C "$t/up" rev-list --max-parents=0 HEAD)"; echo evil > "$t/up/a.txt"; g -C "$t/up" add -A; g -C "$t/up" commit -q -m "a different second"
 ve="$(git -C "$t/up" rev-parse HEAD)"; now="$(boxmain)"

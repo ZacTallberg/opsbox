@@ -28,6 +28,20 @@ case "$mode" in
   --to) printf '%s' "$want" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "usage: opsbox-update --to <the version --check named>" >&2; exit 2; } ;;
   *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
+# Taking a version is a job of its own (docs/ADR/K019): a terminal that closes, or the chat that asked for
+# it being restarted by the very kit it installs, does not cut it in half. This only shows what it says.
+if [ "$mode" = --to ] && [ -z "${OPSBOX_UPDATE_HERE:-}" ] && [ -d /run/systemd/system ]; then
+  mkdir -p "$HOME/work/.update"
+  find "$HOME/work/.update" -maxdepth 1 -name 'opsbox-update-*' -mtime +30 -delete 2>/dev/null || true
+  unit=opsbox-update-$(date +%s); log="$HOME/work/.update/$unit.log"; : > "$log"
+  sudo systemd-run -q --collect --unit "$unit" --uid "$U" --setenv OPSBOX_UPDATE_HERE=1 -p "StandardOutput=append:$log" -p "StandardError=append:$log" \
+    /bin/bash -c '"$1" --to "$2"; echo $? > "$3.rc"' _ "$(readlink -f "$0")" "$want" "$log"
+  echo "==> the update runs by itself as $unit and finishes if this window closes (it writes to $log)"
+  tail -n +1 --pid=$$ -f "$log" & shown=$!
+  while [ ! -s "$log.rc" ] && systemctl is-active -q "$unit"; do sleep 1; done
+  sleep 1; kill "$shown" 2>/dev/null || true
+  exit "$(cat "$log.rc" 2>/dev/null || echo 1)"
+fi
 mirror="${OPSBOX_MIRROR_DIR:-/srv/git/opsbox.git}"
 [ -d "$mirror" ] || { echo "there is no $mirror: this box was not installed from the kit's repository" >&2; exit 1; }
 up="${OPSBOX_UPSTREAM:-$(git -C "$HOME/work/opsbox" remote get-url upstream 2>/dev/null || true)}"
@@ -44,7 +58,7 @@ if [ "$mode" = --to ]; then
   flock -n 8 || { echo "an update is already running on this box" >&2; exit 1; }
 fi
 w=$(mktemp -d "$HOME/work/.update/opsbox.XXXXXX")
-done_=0
+done_=0; app_live=0
 tidy() { cd /; rm -rf "${w:?}"; }
 trap tidy EXIT
 # Cut off (a closed pipe, a hang-up, a stop) it still leaves through the same door, and cleans up.
@@ -124,10 +138,14 @@ pushed=$(git rev-parse HEAD)
 # version can be tried again once whatever stopped it is mended.
 back() {
   rc=$?
+  trap '' HUP INT TERM PIPE
   if [ "$done_" != 1 ]; then
+    # The app went live and the kit did not: a new app on an old kit is no version anyone has checked.
+    [ "$app_live" != 1 ] || tools/ship-console.sh back || app_live=2
     if git --git-dir="$mirror" update-ref refs/heads/main "$before" "$pushed" 2>/dev/null; then
       echo "==> the update did not go through: this box's copy of the kit is as it was before" >&2
-      echo "    (the live app and kit were put back by the ship itself)" >&2
+      [ "$app_live" = 2 ] && echo "    but the console app is still the new one: ask the agent to look at it" >&2 \
+        || echo "    (and so are the live app and kit)" >&2
     else
       echo "==> the update did not go through, and $mirror has moved since: it still holds the merge. Look before shipping the console." >&2
     fi
@@ -138,6 +156,7 @@ back() {
 trap back EXIT
 echo "==> merged ${full:0:12}; shipping the console app"
 tools/ship-console.sh app
+app_live=1
 echo "==> shipping the kit"
 tools/ship-console.sh kit
 done_=1

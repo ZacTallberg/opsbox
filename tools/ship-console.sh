@@ -4,9 +4,11 @@
 #   tools/ship-console.sh app   build HEAD, put it live, confirm the stamp and sign-in; restore the old image if not
 #   tools/ship-console.sh kit   install the host kit (brief, launcher, services) detached; live conversations
 #                               are kept unless the tmux backbone itself changed (see kit/bringup.sh)
+#   tools/ship-console.sh back  the app only: if HEAD's is live, the one that was live before it again
+#                               (opsbox-update, when the kit half did not go in: docs/ADR/K019)
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-what="${1:-}"; [ "$what" = app ] || [ "$what" = kit ] || { echo "usage: $0 app|kit" >&2; exit 2; }
+what="${1:-}"; case "$what" in app|kit|back) ;; *) echo "usage: $0 app|kit|back" >&2; exit 2 ;; esac
 # shellcheck disable=SC1091
 . /etc/opsbox/opsbox.env
 app="${OPSBOX_OPS_APP:-ops}"
@@ -19,6 +21,18 @@ cd "$repo"
 mkdir -p "$HOME/claude-control/live" 2>/dev/null || true
 if [ -d "$HOME/claude-control/live" ] && [ -w "$HOME/claude-control/live" ]; then exec 9>"$HOME/claude-control/live/ship-$app.lock"; else exec 9>"/run/lock/ship-$app.lock"; fi
 flock -n 9 || { echo "==> another chat is shipping the console: waiting for it to finish"; flock -w 1800 9; }
+# The build the live page names. (Not the image: dokku runs one of its own made from the one it was given.)
+live_build() { curl -s --max-time 20 -H "Host: $host" http://127.0.0.1/ | grep -oE 'build-[0-9a-f]{7,12}' | head -1 | cut -d- -f2 || true; }
+wasfile="$HOME/.local/state/opsbox-live-before"   # "<shipped> <what was live before it>"
+if [ "$what" = back ]; then
+  sha=$(git rev-parse --short=7 HEAD); live=$(live_build); now="" was=""
+  read -r now was < "$wasfile" 2>/dev/null || true
+  [ "$live" = "$sha" ] && [ "$now" = "$sha" ] && [ -n "$was" ] || { echo "==> the live app is ${live:-not answering}: nothing to put back"; exit 0; }
+  if sudo docker image inspect "$app:$was" >/dev/null 2>&1 && sudo dokku git:from-image "$app" "$app:$was" >/dev/null 2>&1 && [ "$(live_build)" = "$was" ]; then
+    echo "==> the console app is build-$was again, as it was"; exit 0
+  fi
+  echo "the console app could not be put back to build-$was: build-$(live_build) is live" >&2; exit 1
+fi
 [ -z "$(git status --porcelain)" ] || { echo "commit first: the tree has changes" >&2; exit 1; }
 git fetch -q origin
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "push first: HEAD is not origin/main (pull if someone else shipped)" >&2; exit 1; }
@@ -53,6 +67,7 @@ fi
 if [ "$what" = app ]; then
   # check-console.sh built $app:$sha from a clean export. The pipeline puts it live, confirms the
   # stamp and that the console answers, restores the previous image if not, and records the ship.
+  was=$(live_build); [ "$was" = "$sha" ] || { mkdir -p "$(dirname "$wasfile")"; echo "$sha $was" > "$wasfile"; }
   SHIP_LOCKED=1 bash "$repo/kit/ship.sh" "$app" "$repo" --image "$app:$sha" --stamp-file console/app/build_sha.txt \
     --url "https://$host/" --check "https://$host/studio/console/"
   exit $?

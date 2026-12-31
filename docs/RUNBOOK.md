@@ -160,14 +160,16 @@ browser's day to the one its image gives).
 
 Ask it. The agent's brief (`kit/operator-CLAUDE.md.tmpl`) tells it how: work in its own copy
 (`chatwork opsbox`), add a check to `tools/` for anything that touches the sign-in or the page, land,
-then `tools/ship-console.sh app` or `kit`. Both run the full checks first and put the previous version
-back on failure.
+then `tools/ship-console.sh app` or `kit`. Both run the full checks first (`kit` straight after `app` does
+not repeat them) and put the previous version back on failure.
 
 **Taking improvements from upstream:** `opsbox-update --check` says how far behind the repository you
 installed from this box is, lists the changes, names the changed files that run as root here, and gives
-the exact version. `opsbox-update --to <that version>` merges it into the box's own copy, runs every
-check and ships the app and the kit; each ship puts the previous one back if it fails, and the merge is
-taken back out with it. Code taken this way runs as root on your box: it comes only over https or ssh,
+the exact version. `opsbox-update --to <that version>` merges it into the box's own copy and
+ships the app and the kit. It runs as a job of its own, so it finishes even if the window or the chat that
+started it closes; if either half fails, both are put back and the merge is taken out again (K019). With
+changes of your own in it, the merged version runs every check first; a signed release as it stands has
+passed them (K018). Code taken this way runs as root on your box: it comes only over https or ssh,
 and a version that does not continue the last one taken is refused ([SECURITY.md](SECURITY.md)). If the
 repository is private, `sudo opsbox-setup updates key` gives the box a key of its own and points its
 upstream at it over ssh; add the key it prints to the repository as a read-only deploy key (K009). In a
