@@ -33,6 +33,7 @@ os.environ.update({
     "HOME": home, "TERM_TMUX_SOCKET": sock, "TERM_CWD": work, "TERM_CMD": "bash " + os.path.join(kit, "claude-launch.sh"),
     "CONSOLE_STATE_DIR": os.path.join(home, "state"), "CLAUDE_BIN": bridge, "CC_CLAUDE_FLAGS": "--dangerously-skip-permissions",
     "CONSOLE_MAX_LIVE": "6", "TERM_TMUX_SESSION": "keep", "CC_MODEL": MODEL, "CONSOLE_FALLBACK_MODEL": "",
+    "OPSBOX_AGENT_RELAY": os.path.join(home, "agent-relay.json"),
     "GEMINI_API_KEY": "stand-in", "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:8099", "SK": "stand-in",
     "OPSBOX_CODEX_ARGS": """-c model_provider=standin -c 'model_providers.standin={name="standin",base_url="http://127.0.0.1:8099/v1",env_key="SK",wire_api="responses"}'"""})
 if G:
@@ -422,6 +423,34 @@ def hooks():
     os.unlink(f)
 
 
+def moves():
+    """The sign-in goes to the box's relay while a chat is open (kit/agent-relay.py), and comes back."""
+    a = fresh()
+    send("before the relay")
+    said(a, "before the relay")
+
+    def program():
+        for p in under(c._tmux("display-message", "-p", "-t", window(a), "#{pane_pid}").stdout.strip()):
+            try:
+                with open(f"/proc/{p}/cmdline") as f, open(f"/proc/{p}/environ") as e:
+                    line, env = f.read().split("\0"), e.read().split("\0")
+            except OSError:
+                continue
+            if "agent-" + agent not in " ".join(line) and any(os.path.basename(x) in ("agy", "codex", "antigravity") for x in line[:1]):
+                return p, line, env
+        return "", [], []
+    was = program()[0]
+    with open(os.environ["OPSBOX_AGENT_RELAY"], "w") as f:
+        json.dump({agent: {"held": True, "proven": True, "kind": "key", "port": 8099}}, f)
+    send("LAST")
+    check("an open chat goes on when the relay takes the sign-in", said(a, "Before this you said: before the relay"), answers(a))
+    now, line, env = program()
+    check("  with the program started again, on the relay's address", was and now and now != was and ("GEMINI_API_KEY=opsbox-relay" in env if G else 'openai_base_url="http://127.0.0.1:8099/v1"' in line), (was, now, line))
+    os.unlink(os.environ["OPSBOX_AGENT_RELAY"])
+    send("after the relay")
+    check("  and when it is given back", said(a, "after the relay") and program()[0] != now, answers(a))
+
+
 def one():
     r = subprocess.run([bridge, "-p", "name this", "--model", MODEL, "--effort", "low", "--tools", "", "--no-session-persistence", "--system-prompt", "You name chats.",
                         "--disable-slash-commands", "--strict-mcp-config"], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
@@ -435,7 +464,7 @@ def one():
         check("it leaves no conversation behind", len({x[:x.find(".")] for x in left.split()}) <= len(c._windows(S)) + 20 and "name this" not in left, left)
 
 
-PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, small, sandbox, hooks, one]
+PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, small, sandbox, hooks, moves, one]
 try:
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "keep", "-x", "180", "-y", "45", "tail -f /dev/null"], check=True, env=dict(os.environ))
     c._ensure(S)

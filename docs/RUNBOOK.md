@@ -51,6 +51,15 @@ the same way: the agent you go back to is told what the other one said and was a
 **Another Google or ChatGPT account:** `sudo opsbox-setup agent sign-in`, then `sudo opsbox-setup agent verify`. An open chat uses it
 from its next message.
 
+**Where a Gemini or ChatGPT sign-in is kept:** `sudo opsbox-doctor` says it. An API key or a ChatGPT plan's is held by
+`opsbox-agent-relay`, out of the agent's reach ([SECURITY.md](SECURITY.md)).
+
+    sudo opsbox-setup agent release    # put it back in the agent's home, and leave it there
+    sudo opsbox-setup agent hold       # have the relay hold it: asks one real question, and goes back by itself without an answer
+
+- **Chats stopped answering and the doctor names the relay:** `sudo systemctl restart opsbox-agent-relay`; if that is not it, `release`.
+- **Before going back by hand to a kit without this relay:** `release` first.
+
 ## Switching Claude account
 
 The same as linking one ([HUMAN-STEPS.md](HUMAN-STEPS.md) step 3): `claude setup-token` signed in as

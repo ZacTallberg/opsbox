@@ -213,7 +213,8 @@ run() {
   done
   err="$S/backup-errors"
   r unlock >/dev/null 2>&1 || true      # only a lock whose owner is gone
-  r backup --quiet --host "$DOMAIN" --tag opsbox --exclude "$KEYFILE*" --exclude-file "$STAGE/whole" \
+  # (A ChatGPT sign-in changes at each renewal: a copy would be used up, and still open the account for a while.)
+  r backup --quiet --host "$DOMAIN" --tag opsbox --exclude "$KEYFILE*" --exclude "$E/agent-signin" --exclude "$E/agent-relay.*" --exclude-file "$STAGE/whole" \
     "${from[@]}" 2> "$err" || rc=$?
   if [ "$rc" = 3 ]; then
     # A file that went away while it was being read is a live box; anything else is worth a word.

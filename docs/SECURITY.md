@@ -30,10 +30,24 @@ public issue.
 - **Other accounts and app containers** cannot read the agent's home, the console's database, the action
   log, any app's data folder, or `/etc/opsbox` and `/etc/console-keys`.
 
-- **With Gemini or ChatGPT there is no such relay.** Google's and OpenAI's programs keep their sign-in in a file of the
-  agent's own, renew it themselves, and may not be stood between. So the agent, and any command it runs outside a sandbox,
-  can read that sign-in. Other accounts cannot. If you think it has leaked, end it at the maker
-  (myaccount.google.com/connections; ChatGPT, Settings, Security, log out of all devices) and sign in again.
+- **With Gemini or ChatGPT, where the sign-in is kept depends on its kind:**
+
+  | Sign-in | Kept by | Can the agent's account read it |
+  |---|---|---|
+  | An API key, Gemini or OpenAI | a second relay, as root | no |
+  | A ChatGPT plan | the same relay, once a real question has been answered through it; until then a file in the agent's home | no; yes while it is in the home |
+  | A Google AI plan | Google's own program, in a file in the agent's home | yes |
+
+  `sudo opsbox-doctor` says which is in force on your box, and why when a sign-in stayed in the home.
+- **The second relay** passes on requests for models and for how much of the plan is left. It refuses the rest: your ChatGPT
+  conversations stay out of the agent's reach.
+- **Around a sign-in in the agent's home:** other accounts cannot read it. In automatic mode the commands Gemini runs in its
+  sandbox cannot see it; the commands Codex runs can. The action hook refuses a command or a file read that names it, which catches a
+  mistake and not a disguise. A command that runs outside a sandbox can read it.
+- **For all three agents:** a relay keeps the sign-in from being copied by something the agent runs. The agent can still use it from
+  this box, and has root through `sudo`.
+- **If you think a sign-in has leaked,** end it at the maker (myaccount.google.com/connections; ChatGPT, Settings, Security, log out
+  of all devices; or delete the API key) and sign in again.
 
 ## What the agent's maker sees
 
@@ -126,8 +140,10 @@ Found by the review of 2026-12-18 and not yet closed:
 
 - **A release is as trustworthy as the machine that signs it.** The signing key lives with the
   makers' own console, whose agent has root there.
-- **A Gemini or ChatGPT sign-in can be read by the agent** and by code it runs outside a sandbox (an install script, a
-  test suite). Claude's cannot: since K013 the relay holds it.
+- **A Google AI plan's sign-in can be read by the agent** and by code it runs outside a sandbox (an install script, a
+  test suite). Google's terms keep it in Google's program. An API key from Google AI Studio is held by the relay.
+- **The relay for a ChatGPT plan has been proven against stand-in servers,** and each box tries it with its own account
+  before relying on it ([K021](ADR/K021-gemini-and-chatgpt-sign-ins-behind-a-relay.md)).
 - **Root on the box can reach the backups**: the recovery key is there, readable by root alone, so that the
   nightly copy can run, and whoever holds it there can also delete the copies. A
   bucket that keeps deleted files for a while covers that.

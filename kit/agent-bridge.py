@@ -11,8 +11,9 @@ the console reads, and keeps the same kind of record, so everything the console 
   --session-id <id> | --resume <id>  a new chat, or one to go on with
   -p <words>                         one question, one answer, nothing kept (names, notices, "does it answer")
 
-It holds no key and no sign-in, and sends nothing anywhere itself: the maker's program does that, with the
-sign-in it keeps in the agent account's own home.
+It holds no key and no sign-in, and sends nothing anywhere itself: the maker's program does that. Where this
+box's relay holds the sign-in (kit/agent-relay.py, docs/ADR/K021) the program is given that address and a
+placeholder; where it does not, the program uses the sign-in in the agent account's own home.
 """
 import codecs
 import collections
@@ -43,6 +44,19 @@ STATE = os.path.join(HOME, ".local", "state", "opsbox-agent")
 QUIET = int(os.environ.get("OPSBOX_AGENT_QUIET") or 900)  # seconds without a word from the maker's program before a turn is given up
 RULE = "─"
 LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+RELAY = os.environ.get("OPSBOX_AGENT_RELAY") or "/etc/opsbox/agent-relay.json"  # written by root, no secret in it
+
+
+def relayed(name):
+    """How this box's relay holds this maker's sign-in ({"kind", "port"}), or {} when it does not."""
+    try:
+        with open(RELAY, encoding="utf-8") as f:
+            d = json.load(f)[name]
+        return {"kind": d["kind"], "port": int(d["port"])} if d.get("held") else {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
 
 
 # --- small things ---------------------------------------------------------------------------------
@@ -360,6 +374,7 @@ class Maker:
         self.open = {}      # steps under way: id -> (name, input)
         self.helpers = {}   # helper id -> Helper
         self.sent = 0
+        self.relay = relayed(self.name)
 
     def env(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "ANTHROPIC_"))}
@@ -487,19 +502,22 @@ class Gemini(Maker):
         # The sign-in in a file of the agent's own (there is no keyring on a server), the version the kit
         # pinned, and an error said within seconds instead of a silence of minutes.
         env.update(AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1", AGY_CLI_DISABLE_AUTO_UPDATE="1", AGY_CLI_MODEL_API_MAX_RETRIES="2")
-        try:
-            # A key in place of a sign-in (`opsbox-setup agent sign-in key`), in a file only this account reads.
-            with open(os.path.join(HOME, ".gemini", "opsbox-api-key"), encoding="utf-8") as f:
-                env["GEMINI_API_KEY"] = f.read().strip() or env.get("GEMINI_API_KEY", "")
-        except OSError:
-            pass
+        if self.relay:
+            env.update(GEMINI_API_KEY="opsbox-relay", GOOGLE_GEMINI_BASE_URL="http://127.0.0.1:%d" % self.relay["port"])
+        else:
+            try:
+                # A key in place of a sign-in (`opsbox-setup agent sign-in key`), in a file only this account reads.
+                with open(os.path.join(HOME, ".gemini", "opsbox-api-key"), encoding="utf-8") as f:
+                    env["GEMINI_API_KEY"] = f.read().strip() or env.get("GEMINI_API_KEY", "")
+            except OSError:
+                pass
         if env.get("GEMINI_API_KEY"):
             # With a key in place of a sign-in the program needs it in its environment; the shells it
             # starts do not, and bash reads this file before it runs anything in them.
             off = os.path.join(STATE, "bash-env")
             os.makedirs(STATE, exist_ok=True)
             with open(off + ".tmp%d" % os.getpid(), "w", encoding="utf-8") as f:
-                f.write("unset GEMINI_API_KEY BASH_ENV\n")
+                f.write("unset GEMINI_API_KEY GOOGLE_GEMINI_BASE_URL BASH_ENV\n")
             os.replace(f.name, off)
             env["BASH_ENV"] = off
         self.spawn(cmd, env)
@@ -801,7 +819,13 @@ class ChatGPT(Maker):
     MODES = {"bypassPermissions": ("never", "danger-full-access", "user"), "auto": ("on-request", "workspace-write", "auto_review")}
 
     def start(self, resume=""):
-        cmd = [os.environ.get("CODEX_BIN") or shutil.which("codex") or "/usr/local/bin/codex", *shlex.split(os.environ.get("OPSBOX_CODEX_ARGS") or ""), "app-server"]
+        cmd = [os.environ.get("CODEX_BIN") or shutil.which("codex") or "/usr/local/bin/codex", *shlex.split(os.environ.get("OPSBOX_CODEX_ARGS") or "")]
+        if self.relay:
+            # (Two addresses of the one relay: told that both are the same place, Codex goes to chatgpt.com itself.)
+            at, too = ("http://127.0.0.%d:%d" % (n, self.relay["port"]) for n in (1, 2))
+            for k, v in (("openai_base_url", at + "/v1"),) if self.relay["kind"] == "key" else (("openai_base_url", at + "/backend-api/codex"), ("chatgpt_base_url", too + "/backend-api/")):
+                cmd += ["-c", f'{k}="{v}"']
+        cmd.append("app-server")
         self.spawn(cmd, self.env())
         self.ask("initialize", {"clientInfo": {"name": "opsbox", "title": "opsbox", "version": "1"}, "capabilities": {"experimentalApi": True}})
         self.rpc.tell("initialized", {})
@@ -1541,7 +1565,8 @@ class Chat:
             self.rec.user(text)
         self.busy, self.began, self.tokens, self.halt, self.last, self.pressed = True, time.time(), 0, False, time.time(), 0.0
         self.text, self.text_id = "", None
-        if self.trouble or not self.maker or not self.maker.rpc or self.maker.rpc.dead:
+        # (The sign-in may have moved to the relay, or back, since this program started: it holds the earlier one.)
+        if self.trouble or not self.maker or not self.maker.rpc or self.maker.rpc.dead or self.maker.relay != relayed(self.kind.name):
             self.draw()
             if not self.begin():
                 return self.on_end("failed", self.trouble.words, self.trouble.kind)

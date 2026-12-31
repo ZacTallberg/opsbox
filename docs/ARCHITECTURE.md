@@ -20,6 +20,8 @@
     │ as root, with Claude:                                                              │
     │   opsbox-claude-relay  127.0.0.1:7790, the agent's alone: every request to Claude  │
     │                  goes through it and gets the sign-in and model in force           │
+    │ as root, with Gemini or ChatGPT, when it holds the sign-in:                        │
+    │   opsbox-agent-relay   127.0.0.1:7789, the agent's alone: puts it into each request│
     │                                                                                    │
     │ dokku: one container per app · /srv/git: bare repositories · cloudflared: the tunnel│
     └────────────────────────────────────────────────────────────────────────────────────┘
@@ -60,7 +62,8 @@ plane never parses the model's output for state: it reads the conversation's own
 |---|---|
 | Settings | `/etc/opsbox/opsbox.env` (no secrets) |
 | Claude token | `/etc/opsbox/claude.env` (root, 600) |
-| Gemini or ChatGPT sign-in | `/home/<agent>/.gemini/` or `/home/<agent>/.codex/` (the agent's own, closed to other accounts) |
+| Gemini or ChatGPT sign-in: an API key, a ChatGPT plan | `/etc/opsbox/agent-signin/` (root, 700); which is in force: `/etc/opsbox/agent-relay.json` |
+| A Google AI plan's sign-in | `/home/<agent>/.gemini/` (the agent's own, closed to other accounts) |
 | Their programs, by version | `/opt/opsbox-agents/` (root's), with a link in `/usr/local/bin` |
 | Tunnel config and credentials | `/etc/cloudflared/` |
 | Kit, installed | `/home/<agent>/claude-control/` (root-owned code; `live/` is the agent's state) |
@@ -91,7 +94,7 @@ The agent has passwordless sudo. Everything below exists to make sure only the o
 - **Nothing is exposed but the tunnel.** ufw allows SSH; the public reaches nginx only through
   Cloudflare; nginx gives no answer for names no app claimed.
 - **Secrets stay in files root owns.** The token never appears on a command line or in the settings file.
-  (Gemini and ChatGPT keep their sign-in in the agent's own home: [SECURITY.md](SECURITY.md).)
+  (A Google AI plan's sign-in is in the agent's own home: [SECURITY.md](SECURITY.md).)
   Chats reach Claude through a relay that runs as root and puts the token in, so no chat holds it; the
   relay's port is closed to every account but root and the agent.
   Repositories in `/srv/git` refuse pushes that contain key material.

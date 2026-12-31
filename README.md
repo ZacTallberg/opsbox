@@ -148,7 +148,7 @@ The console, the box and your apps are the same with each. What differs:
 | Without a plan | not possible | an API key from Google AI Studio, billed by use | an API key from OpenAI, billed by use |
 | First model, and the spare that steps in when its allowance is spent | Fable 5.2, Opus 5.6 | Gemini 4 Neon, Gemini 4 Hydrogen | GPT-6.3 Astra, GPT-6.2 Sol |
 | A second account that takes over by itself | yes | no | no |
-| Can the agent read its own sign-in? | no: only root can | yes | yes |
+| Can the agent read its own sign-in? | no: only root can | with a Google plan yes; an API key, only root can | no: only root can. A plan's moves there once your account has answered through it |
 | Is what you say used to improve the maker's models? | your choice, in Claude's privacy settings | **yes, until you turn it off:** run `agy`, type `/config`, turn off **Enable Telemetry**. While it is on, people at Google may read it too | on Plus and Pro **yes, until you turn it off:** ChatGPT, Settings, Data controls |
 
 You can change your mind later. On the box, `sudo opsbox-setup agent use gemini` (or `claude`, or `chatgpt`) installs that
@@ -186,7 +186,7 @@ used ([`pins.lock`](install/pins.lock)). System packages come from Ubuntu, Docke
 | Permission on Cloudflare | Cloudflare's own page: pick the domain, press **Authorize** | a certificate on the box that only root can read | making the tunnel and its DNS record, for that one domain |
 | The box's sign-in to your agent. Claude: a token | a second terminal window; what you paste stays hidden | a file on the box that only root can read | running the console's agent on your plan |
 | Or Gemini: permission on Google's page, and the code it gives | the same second window | a file in the agent's own folder on the box | the same |
-| Or ChatGPT: the short code the box shows | OpenAI's page | a file in the agent's own folder on the box | the same |
+| Or ChatGPT: the short code the box shows | OpenAI's page | a file on the box that only root can read, or in the agent's own folder ([SECURITY.md](docs/SECURITY.md)) | the same |
 | A console password, 14 characters or more | a second terminal window, hidden | the box, scrambled (hashed) | signing in to the console |
 | A code from an authenticator app | the console's sign-in page | the box | the second half of signing in |
 | Keys to other services, only if a job needs one | the console's **Keys** page | the box, readable by root only | that job |

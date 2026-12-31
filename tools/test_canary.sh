@@ -27,5 +27,7 @@ wait "$holder" 2>/dev/null
 C; check "a page that serves another build once no ship is under way is called wrong" "$(grep -q ' FAIL .*not the shipped build-aaa1111 (it serves: build-bbb2222)' "$t/state/shop.last" && echo ok)" "$(cat "$t/state/shop.last")"
 echo "bbb2222 http://127.0.0.1:$port/" > "$t/blessed/shop"
 C; check "and is OK again when the record names what is served" "$(grep -q ' OK build-bbb2222' "$t/state/shop.last" && echo ok)" "$(cat "$t/state/shop.last")"
+ship="$(dirname "$cmd")/../kit/ship.sh"
+check "it looks for the lock where a ship holds it" "$([ ! -f "$ship" ] || { grep -q 'LOCKS=.*/claude-control/live' "$ship" && grep -q '/claude-control/live}" /run/lock' "$cmd"; } && echo ok)"
 check "the watcher left the lock file as it found it" "$([ ! -s "$t/locks/ship-shop.lock" ] && echo ok)"
 exit $bad

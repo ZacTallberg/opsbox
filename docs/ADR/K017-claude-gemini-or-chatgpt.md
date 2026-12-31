@@ -1,6 +1,6 @@
 # K017: Claude, Gemini or ChatGPT: each maker's own program behind one console
 
-Date: 2026-12-31. Status: accepted. Narrows K013 to Claude.
+Date: 2026-12-31. Status: accepted. Narrows K013 to Claude. Where the two sign-ins are kept: K021.
 
 ## Context
 The kit was made for Claude Code from the install prompt down to how the page tells that a chat is at work. The next
@@ -14,7 +14,7 @@ three hundred checks hold that reading in place.
 - **One console, unchanged. A bridge stands where `claude` does.** `kit/agent-bridge.py` takes Claude Code's arguments, draws the
   lines the console reads, writes the same record, and drives the maker's own program: Google's Antigravity CLI over `agy
   acp`, OpenAI's Codex CLI over its app server. Both are interfaces those makers document for other programs, and Google's
-  terms allow them by name. Neither maker's sign-in is taken out of its program, and no request is made in its place.
+  terms allow them by name. Every request is made by the maker's own program.
 - **What differs is one list**, `kit/agents.sh`: program, pinned version, models, the name of its instruction file, where its hooks live.
 - **The agent is a setting, and changes in one command**, `sudo opsbox-setup agent use <agent>`. The new one must answer a real question
   before the console moves. Chats carry over: the first time an agent opens a chat it did not hold, it is given the end of the record.
@@ -25,7 +25,7 @@ three hundred checks hold that reading in place.
 - **The programs are pinned and checked by hash** like everything else the kit downloads, and do not update themselves.
 
 ## Costs
-- Google's and OpenAI's sign-ins are files in the agent's home, which the agent can read. Claude's is behind the relay (K013).
+- A Google AI plan's sign-in is a file in the agent's home, which the agent can read. The others are behind a relay (K013, K021).
   [SECURITY](../SECURITY.md) says so plainly.
 - A second account that takes over when the first is spent is Claude's only. Google's terms forbid pooling accounts. The other
   two fall back to a second model of the same account.

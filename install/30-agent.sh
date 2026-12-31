@@ -12,6 +12,8 @@
 #   sudo install/30-agent.sh use <claude|gemini|chatgpt>   move this box to another agent: installs it, signs
 #                                        in, and brings every chat back on it with what was said so far
 #   sudo install/30-agent.sh move-chats  restart idle open chats now, for a changed model
+#   sudo install/30-agent.sh release     Gemini or ChatGPT: the relay gives an API key or a ChatGPT sign-in back to
+#                                        the agent's account, and leaves it there; `hold` has it taken over again
 # Claude only:
 #   sudo install/30-agent.sh token       the same as sign-in. Hidden; never on the command line, never echoed.
 #   sudo install/30-agent.sh another <name>   HUMAN: keep a second (third...) account's token as a spare: chats
@@ -21,8 +23,8 @@
 
 # Where each sign-in is kept. Claude's is a token good for about a year, in /etc/opsbox/claude.env, which only
 # root reads: a relay puts it into each request, and the agent never holds it. Google's and OpenAI's programs
-# keep their own sign-in in the agent account's home (~/.gemini, ~/.codex) and renew it there, so the agent's
-# account can read it (docs/SECURITY.md).
+# write theirs in the agent account's home (~/.gemini, ~/.codex). From there a relay of their own takes over an API
+# key or a ChatGPT plan, once a question was answered through it; Google's own sign-in stays (docs/ADR/K021).
 . "$(dirname "$0")/lib.sh"
 need_root
 cmd="${1:-}"
@@ -42,8 +44,15 @@ agent_account() {
   chmod 750 "$AGENT_HOME"
 }
 as_agent() { (cd / && exec sudo -u "$AGENT" -H env $(agent_env) PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
+relay() { # the relay that holds an API key or a ChatGPT plan's sign-in (kit/agent-relay.py), where it is installed
+  local do=$1; shift
+  [ "$AI" != claude ] && [ -r /usr/local/lib/opsbox/agent-relay.py ] && [ -f /etc/systemd/system/opsbox-agent-relay.service ] || return 1
+  env OPSBOX_AGENT_USER="$AGENT" OPSBOX_MODEL="${model:-${OPSBOX_MODEL:-$AI_MODEL}}" OPSBOX_FALLBACK_MODEL="${spare-${OPSBOX_FALLBACK_MODEL:-}}" \
+    OPSBOX_AGENT_RELAY_PORT="${OPSBOX_AGENT_RELAY_PORT:-7789}" /usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.py "$do" "$AI" "$@"
+}
 GEMINI_KEY() { echo "$AGENT_HOME/.gemini/opsbox-api-key"; }
 signed_in() {
+  if relay held; then systemctl start opsbox-agent-relay.service; return 0; fi
   case "$AI" in
     claude) grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$TOKFILE" ;;
     gemini) [ -s "$(GEMINI_KEY)" ] || as_agent "$AI_BIN" login --status >/dev/null 2>&1 </dev/null ;;
@@ -83,13 +92,13 @@ sign_in() {
       printf '%s\n' "$key" | as_agent sh -c 'umask 077; mkdir -p ~/.gemini && cat > ~/.gemini/opsbox-api-key.new && mv ~/.gemini/opsbox-api-key.new ~/.gemini/opsbox-api-key'
       gemini_provider gemini
     else
-      printf '%s\n' "$key" | as_agent "$AI_BIN" login --with-api-key || die "$AI_PROG did not take that key (the lines above say why)"
+      printf '%s\n' "$key" | as_agent "$AI_BIN" login --with-api-key || { relay hold asked >/dev/null; die "$AI_PROG did not take that key (the lines above say why)"; }
     fi
     unset key
   elif [ "$AI" = gemini ]; then
     human "a Google link comes next. Open it in any browser, sign in with the account that has your Google AI plan, and paste back the code it gives you."
     # A key that is in use stays, and stays in force, until the plan's sign-in is there.
-    local had=""; [ ! -s "$(GEMINI_KEY)" ] || had=1
+    local had=""; if [ -s "$(GEMINI_KEY)" ] || relay held; then had=1; fi
     [ -z "$had" ] || trap 'gemini_provider gemini; exit 130' INT TERM
     gemini_provider ""
     if ! as_agent "$AI_BIN" login --no-browser; then
@@ -98,12 +107,16 @@ sign_in() {
     fi
     trap - INT TERM
     as_agent sh -c 'rm -f ~/.gemini/opsbox-api-key'
+    relay forget >/dev/null || true
   else
     human "a link and a short code come next. Open the link in any browser, sign in with the account that has your ChatGPT plan, and type the code. If ChatGPT says device codes are off, turn on 'device code' sign-in in its Security settings and run this again."
-    as_agent "$AI_BIN" login --device-auth || die "the sign-in did not finish; run this again for a new code"
+    as_agent "$AI_BIN" login --device-auth || { relay hold asked >/dev/null; die "the sign-in did not finish; run this again for a new code"; }
   fi
   signed_in || die "$AI_PROG still says nobody is signed in"
-  note "signed in. It is kept in $AGENT_HOME/$AI_DIR, by $AI_PROG, and renewed there."
+  # (On a new box the relay comes with the console: its install takes the sign-in over at its end.)
+  relay hold asked | sed 's/^/    /' || true
+  if relay held; then note "signed in. It is kept where only root reads it, and the relay puts it into each request."
+  else note "signed in. It is kept in $AGENT_HOME/$AI_DIR."; fi
 }
 
 install_program() {
@@ -299,6 +312,13 @@ case "$cmd" in
     systemctl is-active -q opsbox-tmux.service 2>/dev/null && note "a chat that was refused before carries on with this sign-in at its next message."
     exit 0
     ;;
+  hold|release)
+    [ "$AI" != claude ] || die "'$cmd' is for Gemini and ChatGPT: Claude's token is never in the agent's home"
+    [ -f /etc/systemd/system/opsbox-agent-relay.service ] || die "the console is not installed yet (install/40-console.sh): the relay comes with it"
+    agent_account
+    relay "$cmd" asked
+    exit
+    ;;
   use)
     [ -n "${2:-}" ] || die "which one: sudo opsbox-setup agent use claude, gemini or chatgpt"
     # Everything the new agent needs is in place, and has answered, before anything of the old one is changed.
@@ -405,5 +425,5 @@ case "$cmd" in
       die "the request failed (exit $rc). A model the plan does not include, an expired or mistyped token, or a usage limit: the lines above are what Claude Code said. Set OPSBOX_MODEL in $CONF (a model's full name: claude-opus-5-6, claude-sonnet-5-5) if the model is the problem"
     fi
     ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

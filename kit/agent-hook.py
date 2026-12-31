@@ -18,6 +18,9 @@ import shlex
 import subprocess
 import sys
 
+# Where the sign-ins are. A step that names one is refused: it stops a slip or a page's bad advice, not a command
+# written to get round it (docs/SECURITY.md).
+SIGN_INS = re.compile(r"antigravity-(oauth-token|unified-session)|\.gemini/opsbox-api-key|\.codex/auth\.json|/etc/opsbox/agent-signin")
 HERE = os.path.dirname(os.path.realpath(__file__))
 # Google's names for its tools, as Claude Code's: the log's reader and the guard know those.
 AGY = {"run_command": "Bash", "write_file": "Write", "edit_file": "Edit", "read_file": "Read", "list_dir": "Glob", "grep_search": "Grep",
@@ -68,11 +71,15 @@ def main():
         call = {"session_id": os.environ.get("CONSOLE_CHAT") or d.get("session_id") or root or "", "cwd": d.get("cwd") or "",
                 "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, **({"agent_id": helper} if helper else {})}
         ask("tool-log.py", call, env)
-        said = ask("operator-guard.py", call, env)
-        try:
-            said = json.loads(said)["hookSpecificOutput"] if said.strip() else {}
-        except (ValueError, KeyError, TypeError):
-            said = {}
+        if any(SIGN_INS.search(str(given.get(k) or "")) for k in ("command", "file_path", "path", "pattern")):
+            said = {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": "that names the file with this box's sign-in, which no step needs: sudo opsbox-setup agent sign-in changes it, sudo opsbox-doctor says whether it works"}
+        else:
+            said = ask("operator-guard.py", call, env)
+            try:
+                said = json.loads(said)["hookSpecificOutput"] if said.strip() else {}
+            except (ValueError, KeyError, TypeError):
+                said = {}
         if said.get("permissionDecision") == "deny":
             why = said.get("permissionDecisionReason") or "refused by the console's guard"
             print(json.dumps({"decision": "deny", "reason": why} if who == "gemini" else {"hookSpecificOutput": said}))

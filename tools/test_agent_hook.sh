@@ -19,4 +19,9 @@ is "ChatGPT: an ordinary command is let through" "$(hook chatgpt '{"tool_name":"
 is "  and is in the log under the chat's name" "$(last)" "chat-1 Bash uptime -"
 is "ChatGPT: a patch that deletes under the backups is refused" "$(hook chatgpt '{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: a.py\n@@\n-x\n+y\n*** Delete File: /mnt/backup/one\n*** End Patch"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecision"])')" deny
 is "  and each file it touches is a line of the log" "$(tail -2 "$t/log" | python3 -c 'import json,sys; print("; ".join(json.loads(x)["tool"]+" "+json.loads(x)["what"] for x in sys.stdin))')" "Edit a.py; Bash rm /mnt/backup/one"
+no() { hook "$1" "$2" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("decision") or d["hookSpecificOutput"]["permissionDecision"])'; }
+is "Gemini: a command that names the sign-in is refused" "$(no gemini '{"toolCall":{"name":"run_command","args":{"CommandLine":"cat ~/.gemini/antigravity-cli/antigravity-oauth-token"}}}')" deny
+is "  and so is reading it as a file" "$(no gemini '{"toolCall":{"name":"read_file","args":{"AbsolutePath":"/home/a/.gemini/opsbox-api-key"}}}')" deny
+is "ChatGPT: a command that names the sign-in is refused" "$(no chatgpt '{"tool_name":"Bash","tool_input":{"command":"sudo cat /etc/opsbox/agent-signin/codex/auth.json"}}')" deny
+is "  and a file that only speaks of it is written" "$(hook gemini '{"toolCall":{"name":"write_file","args":{"Path":"/w/notes.md","Content":"kept in ~/.codex/auth.json"}}}')" ""
 is "what it cannot read is let through" "$(hook gemini 'not json'; echo $?)" 0

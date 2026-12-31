@@ -58,5 +58,6 @@ Decisions of this kit's own carry a K:
 - [K018](K018-a-signed-release-is-not-checked-again.md) A signed release is not checked again on the box that installs it
 - [K019](K019-an-update-finishes-or-goes-back-whole.md) An update finishes by itself, or goes back whole
 - [K020](K020-an-encrypted-backup-that-is-restored.md) An encrypted backup, restored as practice every week
+- [K021](K021-gemini-and-chatgpt-sign-ins-behind-a-relay.md) An API key and a ChatGPT plan's sign-in are held by a relay; Google's own stays with Google's program
 - [K022](K022-the-keys-that-sign-releases-can-change.md) The keys that sign releases can change: a signed release names who signs the next
 - [K023](K023-proved-from-the-public-link.md) A release is proved the way a stranger meets it

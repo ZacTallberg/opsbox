@@ -38,6 +38,7 @@ ASK_WAIT="${OPSBOX_ASK_WAIT:-180}"
 TERM_PORT="${OPSBOX_TERM_PORT:-7795}"
 API_PORT="${OPSBOX_API_PORT:-7796}"
 RELAY_PORT="${OPSBOX_RELAY_PORT:-7790}"
+AGENT_RELAY_PORT="${OPSBOX_AGENT_RELAY_PORT:-7789}"
 FEATURES="${OPSBOX_FEATURES-usage}"
 MAX_LIVE="${OPSBOX_MAX_LIVE:-8}"
 MEMORY_MAX="${OPSBOX_MEMORY_MAX:-}"
@@ -50,6 +51,9 @@ ORIGIN_RE="^https://$(printf '%s' "$HOST" | sed 's/\./\\./g')\$"
 [ "$API_PORT" -gt "$TERM_PORT" ] || { echo "FATAL: OPSBOX_API_PORT must be above OPSBOX_TERM_PORT" >&2; exit 1; }
 if [ "$RELAY_PORT" -ge "$TERM_PORT" ] && [ "$RELAY_PORT" -le "$API_PORT" ]; then
   echo "FATAL: OPSBOX_RELAY_PORT must be outside OPSBOX_TERM_PORT to OPSBOX_API_PORT" >&2; exit 1
+fi
+if [ "$AGENT_RELAY_PORT" = "$RELAY_PORT" ] || { [ "$AGENT_RELAY_PORT" -ge "$TERM_PORT" ] && [ "$AGENT_RELAY_PORT" -le "$API_PORT" ]; }; then
+  echo "FATAL: OPSBOX_AGENT_RELAY_PORT must be a port of its own, outside OPSBOX_TERM_PORT to OPSBOX_API_PORT" >&2; exit 1
 fi
 
 # The relay writes the model into every request, so it has to be the full name Claude's API knows: the
@@ -77,7 +81,7 @@ if [ "${#need[@]}" -gt 0 ]; then apt-get update -qq && DEBIAN_FRONTEND=nonintera
 # and Google's or OpenAI's program: here whichever agent is chosen, so that changing it needs no new kit.
 install -d -o root -g root -m 755 /usr/local/lib/opsbox
 install -o root -g root -m 644 agents.sh /usr/local/lib/opsbox/agents.sh
-install -o root -g root -m 755 agent-bridge.py agent-hook.py /usr/local/lib/opsbox/
+install -o root -g root -m 755 agent-bridge.py agent-hook.py agent-relay.py /usr/local/lib/opsbox/
 for a in gemini chatgpt; do ln -sfn agent-bridge.py "/usr/local/lib/opsbox/agent-$a"; done
 if [ "$AI" = claude ]; then
   # The pinned CLI is the one install/30-agent.sh puts at /usr/bin/claude (docs/ADR/K010). Another claude
@@ -661,6 +665,26 @@ RestartSec=1
 WantedBy=multi-user.target
 UNIT
 
+# The same for Google's and OpenAI's models (docs/ADR/K021): it holds an API key or a ChatGPT plan's sign-in,
+# once `agent-relay.py hold` (the last step below) has had a question answered through it.
+cat > /etc/systemd/system/opsbox-agent-relay.service <<UNIT
+[Unit]
+Description=Operator console: relay to Google's and OpenAI's models with the sign-in it holds
+After=network-online.target opsbox-firewall.service
+Before=opsbox-tmux.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/env CONSOLE_FW_CHAIN=OPSBOXAGENT CONSOLE_FW_KEEP_OLD=1 CONSOLE_FW_WWW= CONSOLE_FW_SERVE=root /bin/bash $CTRL/console-firewall.sh $AGENT_RELAY_PORT $AGENT_RELAY_PORT $U
+ExecStart=/usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.py serve $AGENT_RELAY_PORT
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 # The sign-in to Claude is the one file /etc/opsbox/claude.env. When it changes, the backbone's
 # environment follows by itself (login-apply.sh), live/signin then names the new one, and the control
 # service moves each chat over once it is idle. Nobody has to restart anything by hand. No service is
@@ -768,6 +792,16 @@ else
   systemctl disable -q --now opsbox-claude-relay.service opsbox-login.path 2>/dev/null || true
   rm -f "$CTRL/relay-port" "$CTRL/.relay-started"
 fi
+if [ "$AI" != claude ] && /usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.py held "$AI"; then
+  systemctl enable -q opsbox-agent-relay.service
+  relay_sig="$(cat /usr/local/lib/opsbox/agent-relay.py "$CTRL/console-firewall.sh" /etc/systemd/system/opsbox-agent-relay.service | sha256sum)"
+  if [ "$(cat /etc/opsbox/agent-relay.started 2>/dev/null)" != "$relay_sig" ] || ! systemctl is-active -q opsbox-agent-relay.service; then
+    systemctl restart opsbox-agent-relay.service
+    printf '%s\n' "$relay_sig" > /etc/opsbox/agent-relay.started
+  fi
+else
+  systemctl disable -q --now opsbox-agent-relay.service 2>/dev/null || true
+fi
 systemctl enable -q opsbox-tmux.service opsbox-termd.service opsbox-api.service
 if [ "$(backbone_sig)" != "$BACKBONE_BEFORE" ] \
    || ! systemctl is-active -q opsbox-tmux.service; then
@@ -871,7 +905,7 @@ for a in $(getent passwd | awk -F: '$3 >= 1000 && $3 < 65000 {print $1}') nobody
   [ "$a" = "$U" ] && continue
   id "$a" >/dev/null 2>&1 || continue
   others=$((others + 1))
-  for port in $TERM_PORT $API_PORT $RELAY_PORT; do
+  for port in $TERM_PORT $API_PORT $RELAY_PORT $AGENT_RELAY_PORT; do
     if sudo -u "$a" curl -s -m 3 -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; then
       echo "FATAL: the $a account can reach operator console port $port" >&2; exit 1
     fi
@@ -912,4 +946,8 @@ fi
 echo "   agent SSH public key (authorize it on other hosts and on your git host as needed):"
 echo "   $(cat "$H/.ssh/id_ed25519.pub")"
 pwd > "$CTRL/kit.dir"
+# Last, when everything else is in place: an API key or a ChatGPT plan's sign-in leaves the agent's home for the
+# relay, when one question is answered that way. Whatever it says, chats have a sign-in that works.
+[ "$AI" = claude ] || env OPSBOX_AGENT_USER="$U" OPSBOX_MODEL="$MODEL" OPSBOX_FALLBACK_MODEL="$FALLBACK" OPSBOX_AGENT_RELAY_PORT="$AGENT_RELAY_PORT" \
+  /usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.py hold "$AI" 2>&1 | sed 's/^/   /' || true
 echo "==> operator console bring-up complete"
