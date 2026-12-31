@@ -305,7 +305,76 @@ def asks():
     until(lambda: c._ask(pane(a)), 25)
     c._tmux("send-keys", "-t", window(a), "Escape")
     check("no keeps it from running, and the chat goes on", until(lambda: act(a) == "idle", 15) and os.path.exists(f), pane(a))
+    send(word + "rm " + f)
+    until(lambda: c._ask(pane(a)), 25)
+    c._STOP_KEY.clear()
+    c.interrupt(S, a)
+    check("Stop with a question on screen ends the turn, and not the question alone",
+          until(lambda: act(a) == "idle", 15) and "[Request interrupted" in json.dumps(rows(a)[-1]) and os.path.exists(f), (rows(a)[-1], pane(a)))
+    send("and now?")
+    check("and the chat goes on", said(a, "You said: and now?"), pane(a))
     c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
+
+
+def small():
+    """What the stand-in servers do not say, said to the bridge itself."""
+    sp = importlib.util.spec_from_file_location("agent_bridge", os.path.join(kit, "agent-bridge.py"))
+    b = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(b)
+    t = time.time()
+    b.clip("x" * 200000, 100), b.wrap("word " * 40000, 100)
+    old = ["{", "  a,", "}", ""] * 2500
+    got = b.patch("\n".join(old), "\n".join(old[:5000] + ["new"] + old[5001:9000] + ["last"] + old[9000:]))
+    check("a very long line and a long repetitive file take no time", time.time() - t < 3, time.time() - t)
+    check("and what changed in it is there, at its place", any("+new" in g["lines"] for g in got) and any("+last" in g["lines"] for g in got) and got[0]["oldStart"] == 4998, [(g["oldStart"], len(g["lines"])) for g in got])
+    check("a small change reads as before", b.patch("a\nb\nc", "a\nB\nc") == [{"oldStart": 1, "oldLines": 3, "newStart": 1, "newLines": 3, "lines": [" a", "-b", "+B", " c"]}], b.patch("a\nb\nc", "a\nB\nc"))
+    keys = b.Keys()
+    check("a tab in what the person sends stays", keys.feed(b"a:\tb") == [("text", "a:\tb")])
+    kind = b.Gemini if G else b.ChatGPT
+    m = kind.__new__(kind)
+    check("401 in the middle of a name is not a sign-in", m.why({"message": "no rollout 0a4401bc"}).kind == "server_error")
+
+    class UI(b.Once):
+        halt, cards = False, []
+
+        def on_ask(self, name, inp, answer, **kw):
+            self.cards = self.cards + [(name, inp, answer)]
+
+    class Line:
+        def __init__(self):
+            self.box, self.sent = b.queue.Queue(), []
+
+        def take(self, o):
+            return False
+
+        def __getattr__(self, what):
+            return lambda *a: self.sent.append((what, a))
+    ui = UI()
+    m.__dict__.update(o=None, ui=ui, rpc=Line(), sid="main", open={}, helpers={}, sent=0, turn="", model="", early=[])
+    if G:
+        m.open["t1"] = ("Bash", {"command": "make it"})
+        ok = {"options": [{"kind": "allow_once", "optionId": "y"}, {"kind": "reject_once", "optionId": "n"}]}
+        m.asked(1, "session/request_permission", {**ok, "toolCall": {"toolCallId": "t1"}})
+        m.asked(2, "session/request_permission", {**ok, "toolCall": {"toolCallId": "t2", "title": "Do a thing"}})
+        check("a question that only names its step shows the step", [x[1].get("command") for x in ui.cards] == ["make it", "Do a thing"], ui.cards)
+    else:
+        class H:
+            open = {"f9-0": ("Edit", {"file_path": "/h/one"})}
+        m.helpers["helper"] = H()
+        both = {"type": "fileChange", "id": "f1", "changes": [{"path": "/a/one", "kind": {"type": "add"}, "diff": "x"}, {"path": "/a/two", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b"}]}
+        m.told("item/started", {"threadId": "main", "item": both})
+        m.asked(1, "item/fileChange/requestApproval", {"threadId": "main", "itemId": "f1"})
+        m.asked(2, "item/fileChange/requestApproval", {"threadId": "helper", "itemId": "f9"})
+        check("a question about several files names each of them, and a helper's its own", [x[1]["file_path"] for x in ui.cards] == ["/a/one\n/a/two", "/h/one"], ui.cards)
+        ui.halt = True
+        m.told("turn/started", {"threadId": "main", "turn": {"id": "T"}})
+        check("a turn stopped before it had begun is stopped as it begins", any(a[0] == "turn/interrupt" for _, a in m.rpc.sent if a), m.rpc.sent)
+        m.rpc.box.put({"method": "thread/tokenUsage/updated", "params": {"threadId": "main", "tokenUsage": {"last": {"inputTokens": None, "outputTokens": None}}}})
+    m.rpc.box.put({"method": "session/update" if G else "item/started", "params": {"sessionId": "main", "threadId": "main", "update": [1], "item": [1]}})
+    check("a message in a shape nobody foresaw does not end the chat", m.pump() is True)
+    m.rpc = None
+    ui.cards[0][2](True)
+    check("a yes after the program has ended does no harm", True)
 
 
 def sandbox():
@@ -362,7 +431,7 @@ def one():
         check("it leaves no conversation behind", len({x[:x.find(".")] for x in left.split()}) <= len(c._windows(S)) + 20 and "name this" not in left, left)
 
 
-PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, sandbox, hooks, one]
+PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, small, sandbox, hooks, one]
 try:
     subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "keep", "-x", "180", "-y", "45", "tail -f /dev/null"], check=True, env=dict(os.environ))
     c._ensure(S)

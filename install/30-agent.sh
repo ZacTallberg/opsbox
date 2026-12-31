@@ -88,9 +88,16 @@ sign_in() {
     unset key
   elif [ "$AI" = gemini ]; then
     human "a Google link comes next. Open it in any browser, sign in with the account that has your Google AI plan, and paste back the code it gives you."
+    # A key that is in use stays, and stays in force, until the plan's sign-in is there.
+    local had=""; [ ! -s "$(GEMINI_KEY)" ] || had=1
+    [ -z "$had" ] || trap 'gemini_provider gemini; exit 130' INT TERM
     gemini_provider ""
+    if ! as_agent "$AI_BIN" login --no-browser; then
+      [ -z "$had" ] || { gemini_provider gemini; note "the API key that was in use is in force again"; }
+      die "the sign-in did not finish; run this again for a new link"
+    fi
+    trap - INT TERM
     as_agent sh -c 'rm -f ~/.gemini/opsbox-api-key'
-    as_agent "$AI_BIN" login --no-browser || die "the sign-in did not finish; run this again for a new link"
   else
     human "a link and a short code come next. Open the link in any browser, sign in with the account that has your ChatGPT plan, and type the code. If ChatGPT says device codes are off, turn on 'device code' sign-in in its Security settings and run this again."
     as_agent "$AI_BIN" login --device-auth || die "the sign-in did not finish; run this again for a new code"
@@ -237,6 +244,9 @@ verify_other() {
     note "If your plan does not include $model, set OPSBOX_MODEL=$spare in $CONF, then: sudo opsbox-setup agent use $AI"
     return 0
   fi
+  if [ "$cmd" = use ]; then
+    die "the request failed: the lines above are what $AI_PROG said, and nothing was changed. If it is the sign-in, this asks for it again: sudo opsbox-setup agent use $AI sign-in (or: key)"
+  fi
   die "the request failed: the lines above are what $AI_PROG said. The sign-in: sudo opsbox-setup agent sign-in. The model: OPSBOX_MODEL in $CONF"
 }
 
@@ -292,20 +302,23 @@ case "$cmd" in
   use)
     [ -n "${2:-}" ] || die "which one: sudo opsbox-setup agent use claude, gemini or chatgpt"
     # Everything the new agent needs is in place, and has answered, before anything of the old one is changed.
+    # A third word asks for the sign-in anew, over one that is there and does not work.
+    case "${3:-}" in ""|key|sign-in) ;; *) die "after the agent's name comes nothing, key (an API key) or sign-in (sign in anew)" ;; esac
     was="${OPSBOX_AGENT:-claude}"; model="${OPSBOX_MODEL:-$AI_MODEL}"; spare="${OPSBOX_FALLBACK_MODEL:-}"
     # A model of the other maker's means nothing here. One of this maker's own is the person's choice: it stays.
     [ "$was" = "$AI" ] || { model=$AI_MODEL; spare=$AI_SPARE; }
     bash "$0" install "$AI"
     agent_account
-    if [ "$AI" = claude ]; then signed_in || claude_token
-    else signed_in || sign_in "${3:-}"; verify_other "$model" "$spare"; fi
+    if [ "$AI" = claude ]; then { [ -z "${3:-}" ] && signed_in; } || claude_token
+    else { [ -z "${3:-}" ] && signed_in; } || sign_in "${3:-}"; verify_other "$model" "$spare"; fi
     set_conf OPSBOX_AGENT "$AI"; set_conf OPSBOX_MODEL "$model"
     if grep -q '^OPSBOX_FALLBACK_MODEL=' "$CONF" || [ -n "$spare" ]; then set_conf OPSBOX_FALLBACK_MODEL "$spare"; fi
-    [ "$AI" != claude ] || bash "$0" verify || { [ "$was" = claude ] || { set_conf OPSBOX_AGENT "$was"; set_conf OPSBOX_MODEL "${OPSBOX_MODEL:-}"; set_conf OPSBOX_FALLBACK_MODEL "${OPSBOX_FALLBACK_MODEL:-}"; }; die "Claude did not answer, so nothing was changed"; }
+    [ "$AI" != claude ] || bash "$0" verify || { [ "$was" = claude ] || { set_conf OPSBOX_AGENT "$was"; set_conf OPSBOX_MODEL "${OPSBOX_MODEL:-}"; set_conf OPSBOX_FALLBACK_MODEL "${OPSBOX_FALLBACK_MODEL:-}"; }; die "Claude did not answer, so nothing was changed. If it is the token, this asks for it again: sudo opsbox-setup agent use claude sign-in"; }
     kit=$(cat "$AGENT_HOME/claude-control/kit.dir" 2>/dev/null || true)
     if [ -x "$kit/bringup.sh" ] || [ -r "$kit/bringup.sh" ]; then
       say "the console moves to $AI_LABEL: its chats stop and come back with what was said in them"
-      bash "$kit/bringup.sh" > /var/log/opsbox-agent-use.log 2>&1 || { tail -15 /var/log/opsbox-agent-use.log >&2; die "the bring-up stopped there (all of it: /var/log/opsbox-agent-use.log). To go back: sudo opsbox-setup agent use $was"; }
+      # In a unit of its own: typed in a chat, this command ends with the chats, and the bring-up must not.
+      systemd-run --quiet --wait --collect --unit="opsbox-agent-use-$$" --property=StandardOutput=truncate:/var/log/opsbox-agent-use.log --property=StandardError=append:/var/log/opsbox-agent-use.log bash "$kit/bringup.sh" || { tail -15 /var/log/opsbox-agent-use.log >&2; die "the bring-up stopped there (all of it: /var/log/opsbox-agent-use.log). To go back: sudo opsbox-setup agent use $was"; }
       note "done. sudo opsbox-doctor --live asks it one question."
     else note "$CONF now names $AI_LABEL; install/40-console.sh installs the console for it"; fi
     exit 0

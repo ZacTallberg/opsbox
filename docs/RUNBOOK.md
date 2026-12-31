@@ -39,6 +39,7 @@ You need a shell on the box (SSH).
 
     sudo opsbox-setup agent use gemini        # or claude, or chatgpt
     sudo opsbox-setup agent use gemini key    # the same, with an API key in place of a plan (gemini or chatgpt)
+    sudo opsbox-setup agent use gemini sign-in    # the same, signing in anew over a sign-in that does not work
 
 It installs that maker's program, asks for the sign-in if there is none yet ([HUMAN-STEPS.md](HUMAN-STEPS.md) step 3), asks
 it one real question, and only when it has answered moves the console over. Until then nothing is changed. The move

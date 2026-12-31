@@ -33,6 +33,7 @@ import sys
 import termios
 import threading
 import time
+import traceback
 import tty
 import unicodedata
 import uuid
@@ -76,27 +77,28 @@ def clean(s):
 def wrap(line, cols):
     """One line in pieces no wider than `cols`, broken at a space where there is one."""
     out = []
-    while width(line) > cols:
-        n = at = 0
-        for i, c in enumerate(line):
-            n += width(c)
-            if n > cols:
-                break
-            at = i + 1
+    while True:
+        at = fits(line, cols)
+        if at == len(line):
+            return out + [line]
         cut = line.rfind(" ", 1, at)
         cut = cut if cut > cols // 2 else max(at, 1)
         out.append(line[:cut])
         line = line[cut:].lstrip(" ")
-    out.append(line)
-    return out
+
+
+def fits(line, cols):
+    """How many of the line's characters go into `cols`. It looks no further than that: a line may be a megabyte."""
+    n = 0
+    for i, c in enumerate(line):
+        n += width(c)
+        if n > cols:
+            return i
+    return len(line)
 
 
 def clip(line, cols):
-    if width(line) <= cols:
-        return line
-    while line and width(line) > cols - 1:
-        line = line[:-1]
-    return line + "…"
+    return line if fits(line, cols) == len(line) else line[:fits(line, cols - 1)] + "…"
 
 
 def one_line(s, n=200):
@@ -122,14 +124,27 @@ def patch(old, new):
     """What changed between two texts, as the pieces the console's page draws."""
     out = []
     a, b = (old or "").splitlines(), (new or "").splitlines()
-    for g in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(3) if len(a) + len(b) < 20000 else []:
+    # What is the same before and after the change is left out first: comparing is slow, and a file may be long.
+    top, most = 0, min(len(a), len(b))
+    while top < most and a[top] == b[top]:
+        top += 1
+    end = 0
+    while end < most - top and a[-1 - end] == b[-1 - end]:
+        end += 1
+    if top == len(a) == len(b):
+        return out
+    top, end = max(0, top - 3), max(0, end - 3)
+    a, b = a[top:len(a) - end], b[top:len(b) - end]
+    groups = difflib.SequenceMatcher(None, a, b, autojunk=len(a) + len(b) > 1000).get_grouped_opcodes(3) if len(a) + len(b) < 3000 else \
+        [[("replace", 0, len(a), 0, len(b))]]
+    for g in groups:
         lines = []
         for op, i1, i2, j1, j2 in g:
             if op == "equal":
                 lines += [" " + x for x in a[i1:i2]]
             else:
                 lines += ["-" + x for x in a[i1:i2]] + ["+" + x for x in b[j1:j2]]
-        out.append({"oldStart": g[0][1] + 1, "oldLines": g[-1][2] - g[0][1], "newStart": g[0][3] + 1,
+        out.append({"oldStart": top + g[0][1] + 1, "oldLines": g[-1][2] - g[0][1], "newStart": top + g[0][3] + 1,
                     "newLines": g[-1][4] - g[0][3], "lines": lines})
     return out
 
@@ -376,7 +391,7 @@ class Maker:
 
     def why(self, e):
         words = one_line(str(e.get("message") or e), 400)
-        if e.get("code") == -32000 or re.search(r"authenticat|sign(?:ed)? in|unauthorized|401", words, re.I):
+        if e.get("code") == -32000 or re.search(r"authenticat|sign(?:ed)? in|unauthorized|\b401\b", words, re.I):
             return Refused(self.signed_out(), "authentication_failed")
         return self.failure(words)
 
@@ -408,7 +423,26 @@ class Maker:
                 return True
             if o is None:
                 return False
-            self.take(o)
+            try:
+                self.take(o)
+            except Exception as e:
+                # A message in a shape nobody foresaw is passed over, and written down. If somebody waits
+                # for what it said, they are told: a turn never hangs on it.
+                self.odd(o, e)
+
+    def odd(self, o, e):
+        with open(os.path.join(STATE, self.name + ".log"), "a", encoding="utf-8") as f:
+            f.write(f"opsbox could not read a message ({o.get('method') or 'an answer'}): {traceback.format_exc()}\n")
+        if "id" in o and "method" in o:
+            if self.rpc:
+                self.rpc.refuse(o["id"], "it could not be read")
+        elif "id" in o or o.get("method") == "turn/completed":
+            self.ui.on_end("failed", f"API Error: {self.prog} said something this console could not read ({type(e).__name__})", "server_error")
+
+    def reply(self, rid, result):
+        """The person's word on a card. The program that asked may have ended since."""
+        if self.rpc:
+            self.rpc.answer(rid, result)
 
     def step(self, tid, name, inp):
         if tid not in self.open:
@@ -546,8 +580,8 @@ class Gemini(Maker):
                 f = self.why(e)
                 return self.ui.on_end("failed", f.words, f.kind)
             u = r.get("usage") or {}
-            use = {"input_tokens": max(0, u.get("inputTokens", 0) - u.get("cachedReadTokens", 0)), "output_tokens": u.get("outputTokens", 0),
-                   "cache_read_input_tokens": u.get("cachedReadTokens", 0)}
+            had = u.get("cachedReadTokens") or 0
+            use = {"input_tokens": max(0, (u.get("inputTokens") or 0) - had), "output_tokens": u.get("outputTokens") or 0, "cache_read_input_tokens": had}
             held = self.ui.held()
             m = re.search(r"\n?⚠ agent executor error: (.*)$", held, re.S)
             if m:
@@ -668,8 +702,12 @@ class Gemini(Maker):
         u = p.get("toolCall") or {}
         a = u.get("args") if isinstance(u.get("args"), dict) else {}
         where = next((x.get("path") for x in u.get("locations") or [] if x.get("path")), "")
-        name, inp = self.named(u.get("name") or "", a, u, where)
-        self.ui.on_ask(name, inp, lambda ok: self.rpc.answer(rid, {"outcome": {"outcome": "selected", "optionId": yes if ok else no}}),
+        # It may name the step and leave what the step is to what was told of it before.
+        known = self.open.get(str(u.get("toolCallId") or ""))
+        name, inp = known if known and not a else self.named(u.get("name") or "", a, u, where)
+        if not any(inp.values()):
+            inp = {"command": one_line(str(u.get("title") or ""), 300) or "It did not say what this step is."}
+        self.ui.on_ask(name, inp, lambda ok: self.reply(rid, {"outcome": {"outcome": "selected", "optionId": yes if ok else no}}),
                        who="" if p.get("sessionId", self.sid) == self.sid else "a helper", why=one_line(str(u.get("reason") or ""), 300))
 
     def tick(self):
@@ -827,7 +865,11 @@ class ChatGPT(Maker):
         self.rpc.call("thread/backgroundTerminals/clean", {"threadId": self.sid})
 
     def compact(self):
-        self.rpc.call("thread/compact/start", {"threadId": self.sid})
+        def back(r, e):
+            if e:
+                f = self.why(e)
+                self.ui.on_end("failed", f.words, f.kind)
+        self.rpc.call("thread/compact/start", {"threadId": self.sid}, back)
         return True
 
     def told(self, method, p):
@@ -843,6 +885,8 @@ class ChatGPT(Maker):
         if method == "turn/started":
             self.turn = (p.get("turn") or {}).get("id") or ""
             self.ui.on_wake()
+            if getattr(self.ui, "halt", False):
+                self.stop()  # it was stopped before it had a name to be stopped by
         elif method == "item/agentMessage/delta":
             self.ui.on_words(p.get("delta") or "", p.get("itemId"))
         elif method == "item/completed" and it.get("type") == "agentMessage":
@@ -852,9 +896,9 @@ class ChatGPT(Maker):
             self.item(it, method == "item/completed", self)
         elif method == "thread/tokenUsage/updated":
             u = (p.get("tokenUsage") or {}).get("last") or {}
-            self.last_use = {"input_tokens": max(0, u.get("inputTokens", 0) - u.get("cachedInputTokens", 0)), "output_tokens": u.get("outputTokens", 0),
-                             "cache_read_input_tokens": u.get("cachedInputTokens", 0)}
-            self.ui.moved(u.get("outputTokens", 0))
+            had, wrote = u.get("cachedInputTokens") or 0, u.get("outputTokens") or 0
+            self.last_use = {"input_tokens": max(0, (u.get("inputTokens") or 0) - had), "output_tokens": wrote, "cache_read_input_tokens": had}
+            self.ui.moved(wrote)
         elif method == "turn/plan/updated":
             self.ui.plan([(s.get("step", ""), s.get("status", "pending")) for s in p.get("plan") or []])
         elif method == "model/rerouted" and p.get("toModel"):
@@ -968,13 +1012,19 @@ class ChatGPT(Maker):
         who = "" if p.get("threadId", self.sid) == self.sid else "a helper"
         why = one_line(str(p.get("reason") or ""), 300)
         if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
-            name, inp = self.open.get(p.get("itemId")) or self.open.get(f"{p.get('itemId')}-0") or ("Bash", {"command": self.shell(p.get("command") or "")})
-            if p.get("command"):
-                inp = {**inp, "command": self.shell(p["command"])}
-            return self.ui.on_ask(name, inp, lambda ok: self.rpc.answer(rid, {"decision": "accept" if ok else "decline"}), who=who, why=why)
+            # The step it asks about was told before, under the chat or the helper whose step it is.
+            steps, item = (self.helpers[p["threadId"]] if p.get("threadId") in self.helpers else self).open, str(p.get("itemId") or "")
+            if method.startswith("item/fileChange"):
+                them = [x for k, x in steps.items() if re.fullmatch(re.escape(item) + r"-\d+", k)]
+                name = "Write" if them and all(n == "Write" for n, _ in them) else "Edit"
+                inp = {"file_path": "\n".join(i.get("file_path") or "" for _, i in them) or f"Files under {p.get('grantRoot') or self.o.cwd}, which it did not name"}
+            else:
+                name, inp = steps.get(item) or ("Bash", {})
+                inp = {**inp, "command": self.shell(p.get("command") or "") or inp.get("command") or "It did not say which command."}
+            return self.ui.on_ask(name, inp, lambda ok: self.reply(rid, {"decision": "accept" if ok else "decline"}), who=who, why=why)
         if method == "item/permissions/requestApproval":
             want = p.get("permissions") or {}
-            return self.ui.on_ask("Permission", {"command": json.dumps(want)}, lambda ok: self.rpc.answer(rid, {"permissions": want if ok else {}, "scope": "turn"}), who=who, why=why)
+            return self.ui.on_ask("Permission", {"command": json.dumps(want)}, lambda ok: self.reply(rid, {"permissions": want if ok else {}, "scope": "turn"}), who=who, why=why)
         if method == "item/tool/requestUserInput":
             return self.rpc.answer(rid, {"answers": {}})
         if method == "mcpServer/elicitation/request":
@@ -1041,7 +1091,7 @@ class Helper:
     def step(self, tid, name, inp):
         if tid not in self.open:
             self.flush(False)
-            self.open[tid] = name
+            self.open[tid] = (name, inp)
             self.rec.tool(tid, name, inp, self.m.model)
 
     def done(self, tid, text, bad=False, extra=None):
@@ -1168,6 +1218,8 @@ class Screen:
                 n = os.write(1, data)
             except InterruptedError:
                 continue
+            except OSError:
+                raise SystemExit(0) from None  # the window is gone
             data = data[n:]
 
     def draw(self, new, live, at):
@@ -1205,7 +1257,7 @@ class Screen:
 class Keys:
     """What was typed, out of the bytes it comes in: ("text", words) or ("key", name)."""
     NAMES = {"\r": "enter", "\n": "newline", "\x7f": "back", "\x08": "back", "\x03": "stop", "\x15": "clear", "\x17": "word", "\x01": "home", "\x05": "end",
-             "\x04": "eof", "\t": "tab"}
+             "\x04": "eof"}
     SEQ = {"[A": "up", "[B": "down", "[C": "right", "[D": "left", "[H": "home", "[F": "end", "[1~": "home", "[4~": "end", "[3~": "del", "[Z": "backtab",
            "OA": "up", "OB": "down", "OC": "right", "OD": "left", "OH": "home", "OF": "end"}
 
@@ -1266,8 +1318,8 @@ class Keys:
                     continue
             if c == "\x18":
                 self.ctrlx = True
-            elif c == "\n":
-                text += "\n"
+            elif c in "\n\t":
+                text += c
             elif c in self.NAMES:
                 flush()
                 out.append(("key", self.NAMES[c]))
@@ -1395,17 +1447,21 @@ class Chat:
 
     def on_ask(self, name, inp, answer, who="", why=""):
         self.moved()
+        if not self.asks:
+            self.pick = 0  # (a second question waits behind the first, and leaves its choice alone)
         self.asks.append((name, inp, answer, who, why))
-        self.pick = 0
 
     def on_end(self, how, words="", kind="", usage=None):
         if not self.busy:
             return
         for t in list(self.tools):
             self.on_result(t, "Stopped." if how == "stopped" else "It did not finish.", True, None)
-        for *_, answer, _w, _y in self.asks:
-            answer(False)
-        self.asks.clear()
+        # A helper goes on after a turn that ended well, and so does its question.
+        still = [x for x in self.asks if how == "done" and x[3]]
+        for x in self.asks:
+            if x not in still:
+                x[2](False)
+        self.asks = collections.deque(still)
         spent = time.time() - self.began
         if how == "stopped" or (self.halt and how == "failed"):
             self.flush()
@@ -1427,11 +1483,9 @@ class Chat:
             self.submit(self.later.pop(0), written=True)
 
     def again(self, text):
-        """Words that were to be added to a turn, and came after its end."""
-        if self.busy and self.maker.turn == "" and not self.halt:
+        """Words that were to be added to a turn, and that it did not take: they start the next one."""
+        if self.busy:
             self.later.append(text)
-        elif self.busy:
-            self.maker.add(text) if self.maker.turn else self.later.append(text)
         else:
             self.submit(text, written=True)
 
@@ -1439,6 +1493,7 @@ class Chat:
     def begin(self):
         """Start the maker's program on this chat's conversation. False, with the reason kept, when it cannot."""
         if self.maker:
+            self.asks.clear()
             self.maker.close()
         self.maker = self.kind(self.o, self)
         seen = {}
@@ -1520,8 +1575,8 @@ class Chat:
         return True
 
     def stop(self):
-        if self.asks:
-            return self.reply(False)
+        while self.asks:
+            self.reply(False)
         if self.busy and time.time() - self.pressed > 1:
             self.halt, self.pressed = True, time.time()
             self.maker.stop()
@@ -1539,6 +1594,8 @@ class Chat:
         live = [h for h in self.maker.helpers.values() if not h.over] if self.maker else []
         if not live:
             return
+        while self.asks:
+            self.reply(False)
         if self.busy and self.kind is Gemini:
             self.on_end("stopped")
         self.maker.stop_helpers()
@@ -1547,11 +1604,11 @@ class Chat:
         self.new.append("● All background agents stopped")
 
     def key(self, kind, v):
-        if self.asks:
+        if self.asks and not (kind == "key" and v in ("stop", "stop-helpers")):
             if kind == "key":
                 if v == "enter":
                     self.reply(self.pick == 0)
-                elif v in ("esc", "stop"):
+                elif v == "esc":
                     self.reply(False)
                 elif v in ("up", "down"):
                     self.pick ^= 1
@@ -1686,7 +1743,10 @@ class Chat:
                     except OSError:
                         pass
                 if 0 in ready:
-                    data = os.read(0, 65536)
+                    try:
+                        data = os.read(0, 65536)
+                    except OSError:
+                        data = b""
                     if not data:
                         return
                     for k in self.keys.feed(data):
@@ -1708,17 +1768,24 @@ class Chat:
                         self.gone(f"API Error: no word from {self.kind.brand} for {QUIET // 60} minutes")
                 self.draw()
         finally:
-            self.scr.out("\x1b[?2004l\x1b[?25h\r\n")
-            termios.tcsetattr(0, termios.TCSADRAIN, was)
+            # The maker's program first: the window may be gone, and nothing may be left running behind it.
+            for s in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(s, signal.SIG_IGN)
             if self.maker:
                 for h in self.maker.helpers.values():
                     h.finish(halted=False)
                 self.maker.close()
+            try:
+                termios.tcsetattr(0, termios.TCSADRAIN, was)
+                self.scr.out("\x1b[?2004l\x1b[?25h\r\n")
+            except (OSError, termios.error):
+                pass
 
     def gone(self, words=""):
         """The maker's program ended, or went silent. It is started again with the next message."""
         for h in self.maker.helpers.values():
             h.finish()
+        self.asks.clear()
         self.maker.close()
         self.trouble = Refused(words or f"API Error: {self.kind.prog} ended in the middle of its work")
         if self.busy:
@@ -1786,6 +1853,8 @@ def once(o, Kind):
             words, bad = ui.text.strip(), why if how != "done" else ""
         except Refused as e:
             bad = e.words
+        except Exception as e:
+            bad = f"API Error: {Kind.prog} could not be asked: {type(e).__name__}: {one_line(str(e), 200)}"
     finally:
         m.close()
         m.forget()
