@@ -229,7 +229,7 @@ agent's chat) run:
     ~/opsbox/install/on-box 'sudo opsbox-backup setup'
 
 1. **Choose a place.** It lists the disks that are plugged in. You can also type a folder on another disk
-   or a shared folder (`/mnt/disk/opsbox`), another computer (`sftp:sam@192.168.1.20:/backups/opsbox`),
+   or a shared folder (`/mnt/disk/opsbox`), another computer (`sftp:sam@my-nas:/backups/opsbox`),
    or a storage bucket from Backblaze, Cloudflare, Amazon or another S3 provider
    (`s3:https://<provider>/<bucket>`; it asks for the bucket's two keys). For another computer it prints
    one line to add there.

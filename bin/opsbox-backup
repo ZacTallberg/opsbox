@@ -9,7 +9,7 @@
 #   sudo opsbox-backup key                      show the recovery key, in a terminal only
 #   sudo opsbox-backup restore <app> [--run ID] [--as <new name>]    put one app back, or beside itself
 #   sudo opsbox-backup restore-box --from <place> [--run ID]         bring a whole box back on a new computer
-# A place is a folder on another disk (/mnt/usb/opsbox), another computer (sftp:sam@192.168.1.20:/backups/opsbox)
+# A place is a folder on another disk (/mnt/usb/opsbox), another computer (sftp:sam@my-nas:/backups/opsbox)
 # or a storage bucket (s3:https://host/bucket). What is copied: every app's storage and settings, a
 # consistent copy of every SQLite database, a dump of every dokku postgres service, /srv/git, the
 # settings in /etc/opsbox, the tunnel's files, saved keys, and the agent's conversations and notes.
@@ -623,7 +623,7 @@ setup() {
 
   Or type a place:
      /mnt/disk/opsbox                          a folder on another disk or a shared folder
-     sftp:sam@192.168.1.20:/backups/opsbox     another computer you can reach by SSH
+     sftp:sam@my-nas:/backups/opsbox           another computer you can reach by SSH
      s3:https://<your provider>/<bucket>       a storage bucket (Backblaze B2, Cloudflare R2, Amazon S3)
 
 WORDS
