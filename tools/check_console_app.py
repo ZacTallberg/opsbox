@@ -363,6 +363,11 @@ check("it says what is wrong, what is waiting, each app with its address and sta
       and bp.content.count(b"Put this back") == 1)
 check("its first line says how things stand, and the app that needs a look comes first",
       b"1 of 2 apps need a look: blog." in bp.content and bp.content.index(b"<h2>blog</h2>") < bp.content.index(b"<h2>shop</h2>"))
+c.cookies["con_theme"] = "light"; lit = c.get("/studio/console/box/"); c.cookies["con_theme"] = "x}<b>"; odd = c.get("/studio/console/box/"); del c.cookies["con_theme"]
+front = anon.get("/?signin=1")
+check("the sign-in page and the pages with no script load the console's typefaces, and take the theme picked in the console and nothing else from its cookie",
+      all(b"studio/fonts/fonts" in x.content and "font-src 'self'" in x["Content-Security-Policy"] and "style-src 'self'" in x["Content-Security-Policy"] for x in (front, bp))
+      and b'data-theme="light"' in lit.content and b"prefers-color-scheme" not in lit.content and b"x}<b>" not in odd.content and b"prefers-color-scheme" in odd.content)
 check("a request sent from another site is refused", strict.post("/studio/console/box/", {"action": "update", "to": VER}).status_code == 403 and not os.listdir(os.path.join(BD, "in")))
 ask = c.get("/studio/console/box/?back=shop:1111111")
 check("putting a version back asks first, and says what it does and does not touch", b"Put shop back to this version?" in ask.content and b"Data is not touched" in ask.content and b'value="back"' in ask.content)

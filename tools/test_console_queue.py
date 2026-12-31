@@ -138,6 +138,18 @@ ok = c._dialog(DIALOG) == {"approve": True} and c._permission_prompt(DIALOG)["co
 bad += not ok
 print(("ok  " if ok else "FAIL"), "only a yes/no dialog with the cursor on Yes can be allowed")
 
+# The CLI's notice for running without prompts, and a chat that printed one from a scratch agent (2026-12-31, ADR 0102).
+NOTICE = "\n".join([
+    "  WARNING: Claude Code running in Bypass Permissions mode", "",
+    "  In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially dangerous commands.",
+    "  By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.", "",
+    "  https://code.claude.com/docs/en/security", "", "  ❯ No, exit", "    Yes, I accept", "", "  Enter to confirm · Esc to cancel", ""])
+quoted = PROMPT + "\n● Bash(tmux capture-pane)\n  ⎿ " + NOTICE + "\n✻ Baked for 10m 26s\n"
+got = [c._bypass_notice(p) for p in (NOTICE, NOTICE + "\n\n\n", quoted + BOX, quoted + DIALOG, None)]
+ok = got == [True, True, False, False, False]
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"the notice is one when it is asked, and not when a chat has printed it: {got}")
+
 W = {"wid": "@1", "conv": "aaaa-1111", "active": True}
 OTHER = {"wid": "@2", "conv": "bbbb-2222", "active": False}
 c._windows = lambda s: [W, OTHER]
@@ -547,6 +559,29 @@ ok = done_d["open"] is False and done_d["first"] == "fix the chats" and done_d["
     and named is True and again is False and asked_for == ["fix the chats"] and c._title("cccc-3333") == "Chat fixes"
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a record's digest tells finished from unfinished, and a chat is named once")
+# While the console's own model is spent, a name and a notification's words come from the one the
+# chats are on; a name that could not be had is asked for again later, not given up (ADR 0103).
+import subprocess as _sp
+keep_ask, asked_models = c._claude_p, []
+c._claude_p = lambda model, words, system="", timeout=90, **k: (asked_models.append(model),
+    _sp.CompletedProcess([], 0, "Boat repairs\n", "") if model == "claude-opus-5-6" else _sp.CompletedProcess([], 1, "You've reached your Fable limit", ""))[1]
+keep_fb, c.FALLBACK = c.FALLBACK, "claude-opus-5-6"
+spent_name = real_asks["name"]({"first": "mend the boat", "ask": "", "answer": "Done."})
+with open(c.TITLES, "w") as f:
+    json.dump({"cccc-3333": {"tried": int(time.time()) - 5 * 3600, "failed": 3}}, f)
+c._TITLES.clear()
+retried = c.namer_step()
+c._TITLES.clear()
+c._claude_p, c.FALLBACK = keep_ask, keep_fb
+ok = spent_name == "Boat repairs" and asked_models[-1] == "claude-opus-5-6" and retried is True and c._title("cccc-3333") == "Chat fixes"
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a chat is named while the first model is spent, and one that failed three times is tried again: {spent_name} {asked_models} {retried}")
+code = "here it is: 9f8e7d6c5b4a39281706f5e4d3c2b1a0ffee, use it in /srv/git/some-long-repository-name-2026/x"
+record([dict(rows[0], message={"content": code})] + rows[1:3])
+under = c._title_and_preview(os.path.join(c._PROJ, "cccc-3333.jsonl"))[1]
+ok = "9f8e" not in under and "(a code)" in under and "/srv/git/some" in under
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a long code pasted into a chat is not read out in the list of chats: {under}")
 # A file attached to a message travels as a last line of its own (ADR 0036). The agent reads the
 # path there; a chat's name, the line under it and the words it is named from say the file's name.
 with_file = "make this the hero\n\n[attached: /var/lib/x/media/uploads/20261218-101500-IMG_2041.jpg]"
@@ -1891,4 +1926,27 @@ c._tmux = real_tmux
 ok = closed == ["@l"]
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"at the window limit the chat finished longest ago is closed, and one finished seconds ago waits for its Done: {closed}")
+
+# A search through the chats finds what was said, not what a tool printed, and never another
+# admin's chat (ADR 0104).
+find_dir = tempfile.mkdtemp()
+def record_of(sid, *rows):
+    with open(os.path.join(find_dir, sid + ".jsonl"), "w") as fh:
+        for row in rows:
+            fh.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
+c._PROJ = find_dir
+c._live_elsewhere = lambda s: {"open-elsewhere"}
+c._owner = lambda sid: "u-other" if sid == "theirs" else ""
+c._title = lambda sid: sid
+said_row = lambda kind, content: {"type": kind, "message": {"role": kind, "content": content}, "timestamp": "2026-12-30T10:00:00Z"}
+record_of("asked", said_row("user", "Move the Puck \"quota\" to Tuesday"), said_row("assistant", [{"type": "text", "text": "Done."}]))
+record_of("answered", said_row("user", "hello"), said_row("assistant", [{"type": "text", "text": "The puck \"quota\" is on Tuesday."}]))
+record_of("printed", said_row("user", [{"type": "tool_result", "tool_use_id": "t", "content": "puck \"quota\""}]))
+for sid in ("theirs", "open-elsewhere"):
+    record_of(sid, said_row("user", "puck \"quota\""))
+found = {f["id"]: (f["yours"], f["line"]) for f in c.find_chats("u-test", "puck  \"QUOTA\"")["found"]}
+ok = set(found) == {"asked", "answered"} and found["asked"][0] and not found["answered"][0] and "Puck" in found["asked"][1] \
+    and c.find_chats("u-test", "nobody said this")["found"] == []
+bad += not ok
+print(("ok  " if ok else "FAIL"), f"a search finds the chats where words were said, by the admin or in an answer, and no other: {found}")
 sys.exit(1 if bad else 0)

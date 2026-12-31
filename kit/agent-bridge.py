@@ -192,7 +192,8 @@ class Record:
         self.last = o["uuid"]
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, (json.dumps(o, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
+            # No space after a colon, as Claude Code writes its own: search picks rows by `"type":"user"`.
+            os.write(fd, (json.dumps(o, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8", "replace"))
         finally:
             os.close(fd)
 

@@ -1244,6 +1244,11 @@ def _agents(la):
 _META = {}
 
 
+# A run of 28 characters or more with a digit in it, and no space, slash or dot: a code, a key or a
+# token, which has no place in a list that is open on a phone.
+_LONG_RUN = re.compile(r"(?<![\w/.-])(?=[\w+=#~-]*\d)[\w+=#~-]{28,}(?![\w+=#~/.-])")
+
+
 def _title_and_preview(path):
     """Best-effort AI title + last prompt, cheaply — read only the head and tail."""
     ai_title = first = last_prompt = ""
@@ -1279,7 +1284,7 @@ def _title_and_preview(path):
                             first = part.get("text", ""); break
 
     def clean(s):
-        s = " ".join(_said(s, 80).split())
+        s = " ".join(_LONG_RUN.sub("(a code)", _said(s, 80)).split())
         if not s or s.startswith(("<", "/", "Caveat:")):
             return ""
         return s[:80]
@@ -1375,7 +1380,7 @@ def _name_it(d):
         words += "\n\nLatest request:\n" + _said(d["ask"])[:500]
     if d["answer"]:
         words += "\n\nLatest answer begins:\n" + d["answer"][:500]
-    r = _claude_p(os.environ.get("CC_MODEL") or "claude-fable-5-2", words, system=_TITLE_ASK)
+    r = _small_ask(words, _TITLE_ASK)
     if r is None:
         return None
     name = " ".join((r.stdout or "").strip().splitlines()[-1:]).strip(" \"'`*.#").strip()
@@ -1401,7 +1406,7 @@ def namer_step():
             continue
         if have.get("title") and size < 8 * (have.get("size") or 1):
             continue
-        if have.get("failed", 0) >= 3 or time.time() - have.get("tried", 0) < 3600:
+        if time.time() - have.get("tried", 0) < min(86400, 3600 * 2 ** max(0, min(have.get("failed", 0), 9) - 1)):
             continue
         todo.append((mtime, conv, path, size))
     for mtime, conv, path, size in sorted(todo, reverse=True):
@@ -1434,19 +1439,10 @@ def namer_loop():
         time.sleep(5 if busy else 45)
 
 
-def conversations(s):
-    """This admin's conversations: the ones their session started, plus older ones from before
-    sessions were per admin. Another admin's conversations, and anything open in another
-    admin's window, are left out. `live` marks the chat on screen; `running` every chat that has
-    a window, with what it is doing now."""
-    wins = _windows(s)
-    cur = _current(s, wins)
-    live = (cur["conv"] if cur else "") or _sidecar(s)
-    running = {w["conv"]: _live_activity(w["wid"]) for w in wins if w["conv"]}
-    elsewhere = _live_elsewhere(s)
-    with _QLOCK:
-        held = [i.get("conv") for i in _q_load(s)]
-    out = []
+def _records_of(s):
+    """(id, record, when it last changed) of every chat this admin may see: not another admin's, and
+    not one open in another admin's window."""
+    elsewhere, out = _live_elsewhere(s), []
     try:
         names = os.listdir(_PROJ)
     except OSError:
@@ -1460,9 +1456,88 @@ def conversations(s):
             continue
         path = os.path.join(_PROJ, name)
         try:
-            mtime = os.path.getmtime(path)
+            out.append((sid, path, os.path.getmtime(path)))
         except OSError:
             continue
+    return out
+
+
+_FINDING = threading.Lock()
+
+
+def find_chats(s, q):
+    """The chats in which these words were said, by the admin or in an answer, newest chat first,
+    each with the newest line that says them (ADR 0104). The records are gigabytes, nearly all of it
+    what tools printed, so grep picks the lines and only those are read. One search at a time."""
+    q = " ".join((q or "").split())[:80]
+    if len(q) < 3:
+        return {"ok": True, "q": q, "found": []}
+    if not _FINDING.acquire(timeout=6):
+        return {"ok": False, "error": "busy", "q": q}
+    try:
+        paths = {path: (sid, mtime) for sid, path, mtime in _records_of(s)}
+        if not paths:
+            return {"ok": True, "q": q, "found": []}
+        r = subprocess.run(["grep", "-a", "-i", "-F", "-Z", "-l", "--", json.dumps(q, ensure_ascii=False)[1:-1], *paths],
+                           capture_output=True, timeout=10, env=dict(os.environ, LC_ALL="C.UTF-8"), stdin=subprocess.DEVNULL)
+        found, until = [], time.monotonic() + 8
+        for path in sorted((p for p in r.stdout.decode("utf-8", "replace").split("\0") if p in paths), key=lambda p: -paths[p][1]):
+            if len(found) >= 40 or time.monotonic() > until:
+                break
+            hit = _last_said(path, q)
+            if hit:
+                sid = paths[path][0]
+                found.append(dict(hit, id=sid, title=_title(sid) or _title_and_preview(path)[0]))
+        return {"ok": True, "q": q, "found": found}
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False, "error": "failed", "q": q}
+    finally:
+        _FINDING.release()
+
+
+def _last_said(path, q):
+    """The newest thing said in this record that holds these words, as the line around them; None
+    when only a tool's output or the agent's own notes do."""
+    want, hit = q.lower(), None
+    pick = subprocess.Popen(["grep", "-a", "-i", "-F", "--", json.dumps(q, ensure_ascii=False)[1:-1], path],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL="C.UTF-8"))
+    with pick:
+        for line in pick.stdout:
+            # What a tool printed is a `user` row too, and the long one: it is passed over unread.
+            if len(line) > 400000 or b'"tool_result"' in line[:2000] or not (b'"type":"user"' in line or b'"type":"assistant"' in line):
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            m = o.get("message") if isinstance(o, dict) and isinstance(o.get("message"), dict) else {}
+            c = m.get("content")
+            text = c if isinstance(c, str) else "\n".join(b.get("text") or "" for b in c or () if isinstance(b, dict) and b.get("type") == "text")
+            if o.get("type") == "user" and (not _typed(o) or text.startswith("<")):
+                continue
+            text = " ".join(_said(text).split())
+            at = text.lower().find(want)
+            if at >= 0:
+                a = max(0, at - 40)
+                a = text.rfind(" ", 0, a) + 1 if a else 0
+                hit = {"line": _LONG_RUN.sub("(a code)", ("\u2026" if a else "") + text[a:at + len(q) + 110]),
+                       "yours": o.get("type") == "user", "at": _at(o)}
+    return hit
+
+
+def conversations(s):
+    """This admin's conversations: the ones their session started, plus older ones from before
+    sessions were per admin. Another admin's conversations, and anything open in another
+    admin's window, are left out. `live` marks the chat on screen; `running` every chat that has
+    a window, with what it is doing now."""
+    wins = _windows(s)
+    cur = _current(s, wins)
+    live = (cur["conv"] if cur else "") or _sidecar(s)
+    running = {w["conv"]: _live_activity(w["wid"]) for w in wins if w["conv"]}
+    with _QLOCK:
+        held = [i.get("conv") for i in _q_load(s)]
+    out = []
+    for sid, path, mtime in _records_of(s):
         cached = _META.get(path)
         if cached and cached[0] == mtime:
             title, preview = cached[1]
@@ -1750,6 +1825,58 @@ def _subs_save(s, subs):
     os.replace(_subs_file(s) + ".tmp", _subs_file(s))
 
 
+PHONES = os.path.join(LIVE_DIR, "push-devices.json")
+_UNHEARD = {}
+
+
+def push_state(device, said):
+    """What one browser says of its own notifications, kept by its name: whether it may show them,
+    whether they were switched off or put off there, whether it holds a subscription. The box can
+    see that nothing is subscribed, and only the browser knows why (ADR 0103)."""
+    row = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "allowed": re.sub(r"[^a-z]", "", str(said.get("allowed", "")))[:12],
+           **{k: bool(said.get(k)) for k in ("off", "later", "subscribed", "installed")}}
+    with _PUSH_LOCK:
+        try:
+            with open(PHONES, encoding="utf-8") as f:
+                rows = json.load(f)
+        except (OSError, ValueError):
+            rows = {}
+        rows[re.sub(r"[^\w ./;:()-]", "", device or "")[:160] or "a browser"] = row
+        rows = dict(sorted(rows.items(), key=lambda kv: kv[1].get("at", ""))[-12:])
+        with open(PHONES + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(rows, f, indent=1)
+        os.replace(PHONES + ".tmp", PHONES)
+    return {"ok": True}
+
+
+def push_unheard(s):
+    """How many of this admin's finished and waiting chats were announced since a browser last
+    showed one, and the day of the first: what "nothing is subscribed" has cost."""
+    try:
+        mtime = os.path.getmtime(NOTIFIED)
+    except OSError:
+        return {}
+    if _UNHEARD.get(s, (0,))[0] != mtime:
+        n, since = 0, ""
+        try:
+            with open(NOTIFIED, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        o = json.loads(line)
+                    except ValueError:
+                        continue
+                    if o.get("to") != s:
+                        continue
+                    if o.get("browsers"):
+                        n, since = 0, ""
+                    elif o.get("kind") in ("done", "ask") and not o.get("again"):
+                        n, since = n + 1, since or str(o.get("at", ""))[:10]
+        except OSError:
+            return {}
+        _UNHEARD[s] = (mtime, {"n": n, "since": since} if n else {})
+    return _UNHEARD[s][1]
+
+
 def push_key():
     return {"key": _push_keys()["public"] if webpush else ""}
 
@@ -1849,7 +1976,7 @@ def _note_words(asked, said):
     """Ask the model what a finished chat's notification should say: (outcome, needs) or None."""
     words = "They asked:\n" + (asked or "")[:700] + "\n\nThe answer they were given:\n" + (said if len(said) <= 3600 else said[:2600] + "\n[...]\n" + said[-900:])
     with _NOTE_LOCK:
-        r = _claude_p(os.environ.get("CC_MODEL") or "claude-fable-5-2", words, system=_NOTE_ASK, timeout=40)
+        r = _small_ask(words, _NOTE_ASK, timeout=40)
     return _note_parse(r.stdout) if r and r.returncode == 0 else None
 
 
@@ -2586,25 +2713,24 @@ def _helper_tail(path):
                 _HELPER_TAIL.pop(next(iter(_HELPER_TAIL)))
             st = _HELPER_TAIL[path] = {"ino": info.st_ino, "pos": 0, "final": False, "tasks": set()}
         f.seek(st["pos"])
-        data = f.read()
-    cut = data.rfind(b"\n") + 1
-    for line in data[:cut].split(b"\n"):
-        if not line:
-            continue
-        try:
-            o = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(o, dict) or o.get("type") not in ("user", "assistant"):
-            continue
-        m = o.get("message") if isinstance(o.get("message"), dict) else {}
-        st["final"] = o["type"] == "assistant" and m.get("stop_reason") == "end_turn"
-        r = o.get("toolUseResult")
-        if isinstance(r, dict):
-            for k in ("backgroundTaskId", "taskId"):
-                if isinstance(r.get(k), str) and re.fullmatch(r"[0-9A-Za-z_-]{4,64}", r[k]):
-                    st["tasks"].add(r[k])
-    st["pos"] += cut
+        # A line at a time: read whole, a record of hundreds of megabytes stood in memory three times over.
+        for line in f:
+            if not line.endswith(b"\n"):
+                break
+            st["pos"] += len(line)
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(o, dict) or o.get("type") not in ("user", "assistant"):
+                continue
+            m = o.get("message") if isinstance(o.get("message"), dict) else {}
+            st["final"] = o["type"] == "assistant" and m.get("stop_reason") == "end_turn"
+            r = o.get("toolUseResult")
+            if isinstance(r, dict):
+                for k in ("backgroundTaskId", "taskId"):
+                    if isinstance(r.get(k), str) and re.fullmatch(r"[0-9A-Za-z_-]{4,64}", r[k]):
+                        st["tasks"].add(r[k])
     return st["final"], st["tasks"]
 
 
@@ -3621,7 +3747,41 @@ def _send_typed(s, text):
     # Written to again: it is no longer a chat the admin stopped (see stopped_step).
     _tmux("set-option", "-w", "-u", "-t", s, "@stopped")
     _site("sent", s, text)
+    threading.Thread(target=_see_off, args=(s, text), daemon=True).start()
     return {"ok": True}
+
+
+SEE_OFF = 20.0  # seconds a message just typed is watched for, when nothing yet shows that it went
+
+
+def _see_off(s, text, every=0.5):
+    """Press Enter again for a message that is still in the box after `_send_typed` has let go of it.
+    On a busy machine an agent that has just started draws what was typed only seconds later: the box
+    looks empty, so the message looks gone, and its Enter was dropped (ADR 0105). Nobody waits for this.
+    It ends at the first sign that the message went or is not to go: the agent at work, a question on
+    screen, a stopped chat, or the words seen in the box and then gone from it (words that come back
+    after that were put there by a stop)."""
+    want, seen = "".join(text.split()), False
+    try:
+        wid = s if str(s).startswith("@") else _tmux("display-message", "-p", "-t", s, "#{window_id}", timeout=6).stdout.strip()
+        until = time.time() + SEE_OFF
+        while wid and time.time() < until:
+            time.sleep(every)
+            with _TYPING:
+                pane = _pane(wid) or ""
+                if _dialog(pane) or _classify(pane) == "working":
+                    return
+                box = "".join(_in_box(pane).split())
+                there = bool(box) and (box == want or bool(re.fullmatch(r"\[Pastedtext#\d+(\+\d+lines)?\]", box)))
+                if there:
+                    if _tmux("display-message", "-p", "-t", wid, "#{@stopped}", timeout=6).stdout.strip():
+                        return
+                    seen = True
+                    _tmux("send-keys", "-t", wid, "Enter")
+                elif seen:
+                    return
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _starting(target, pane):
@@ -4176,9 +4336,19 @@ def _quiet_seconds(s, conv=""):
         return 0
 
 
+_ACCEPT_ROW = re.compile(r"^\s*(?:❯\s*)?(?:\d\.\s*)?Yes, I accept\s*$")
+
+
 def _bypass_notice(pane):
-    """True while the CLI's one-time notice for running without permission prompts is on screen."""
-    return bool(pane and "Bypass Permissions mode" in pane and "Yes, I accept" in pane and "Enter to confirm" in pane)
+    """True while the CLI's one-time notice for running without permission prompts is being asked.
+
+    Asked, not quoted: the notice ends the screen, its key hints last and "Yes, I accept" straight
+    above them. On 2026-12-31 a chat that had printed a scratch agent's notice was taken for one
+    being asked: the page covered itself with it again after every tap, and his messages were held."""
+    foot = _foot(pane, 16)
+    return bool(len(foot) > 2 and foot[-1].strip().startswith("Enter to confirm")
+                and any(_ACCEPT_ROW.match(l) for l in foot[-4:-1])
+                and any("Bypass Permissions mode" in l for l in foot))
 
 
 def accept_notice(s):
@@ -4746,6 +4916,18 @@ def _claude_p(model, words, system="", timeout=90, more=(), env=None):
             cwd=where, env=env or _model_env(model), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _small_ask(words, system, timeout=90):
+    """A few words from the model the chats are on now, or from the other one when that refuses. Both
+    asks this serves (a chat's name, a notification's words) used to go to the console's own model
+    alone, and stood unanswered for as long as it was spent (ADR 0103)."""
+    r = None
+    for model in dict.fromkeys(m for m in (model_now(), FALLBACK or MODEL) if m):
+        r = _claude_p(model, words, system=system, timeout=timeout)
+        if r is None or r.returncode == 0:
+            break
+    return r
 
 
 def _one_word(model, *more):
@@ -5715,10 +5897,13 @@ def signout_step():
 
 
 def keeper_loop():
-    noted, born = {}, {}
+    noted, born, looks = {}, {}, 0
     while True:
         time.sleep(10)
         _BEAT["keeper"] = time.monotonic()
+        looks += 1
+        if looks % 12 == 0:
+            _give_back()
         try:
             n = signout_step()
             if n:
@@ -6502,6 +6687,7 @@ def status(s, conv=""):
         "keeper": {"state": _KEEPER.get(conv, {}).get("state", ""), "tries": _KEEPER.get(conv, {}).get("tries", 0),
                    "in": max(0, int(_KEEPER.get(conv, {}).get("due", 0) - time.time()))},
         "push": bool(webpush) and bool(_subs(s)),
+        **({"unheard": push_unheard(s)} if webpush and not _subs(s) else {}),
         "activity": la["activity"], "doing": la["doing"],
         "phrase": phrase, "elapsed": elapsed, "step": step,
         "session_up": bool(wins),
@@ -6672,6 +6858,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, push_key())
             if path == "/conversations":
                 return self._send(200, {"conversations": conversations(s)})
+            if path == "/find":
+                return self._send(200, find_chats(s, q.get("q", [""])[0]))
             if path == "/snapshot":
                 return self._send(200, {"text": _pane(s, lines=int(q.get("n", ["40"])[0])) or ""})
             if path == "/deploys" and "versions" in FEATURES:
@@ -6806,6 +6994,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/push/subscribe":
                 body = self._body()
                 return self._send(200, push_subscribe(s, body.get("subscription"), bool(body.get("quiet"))))
+            if path == "/push/state":
+                return self._send(200, push_state(self.headers.get("User-Agent", ""), self._body()))
             if path == "/push/unsubscribe":
                 return self._send(200, push_unsubscribe(s, self._body().get("endpoint", "")))
         except Exception as exc:  # noqa: BLE001
@@ -6813,7 +7003,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
 
+def _give_back():
+    """What was freed and is still held goes back to the box. A long record read once left the
+    service at gigabytes until its next restart."""
+    try:
+        import ctypes
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _few_arenas():
+    """One heap for the service's threads and not one each. A thread a request, and glibc gives
+    up to eight heaps a core, each kept at the size of the largest record it once read: 900 MB on
+    2026-12-31, for records that hold 120 (ADR 0103)."""
+    try:
+        import ctypes
+        ctypes.CDLL(None).mallopt(-8, 2)  # M_ARENA_MAX
+    except (OSError, AttributeError):
+        pass
+
+
 if __name__ == "__main__":
+    _few_arenas()
     try:
         purge_deleted()
     except OSError:

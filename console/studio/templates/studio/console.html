@@ -90,9 +90,11 @@
   .crew-row.done .t { color:var(--muted); }
   .pushask { flex:0 0 auto; display:flex; align-items:stretch; border-bottom:1px solid var(--line); background:var(--panel); }
   .pushask[hidden] { display:none; }
-  .pushask button { border:0; background:transparent; color:var(--ink2); font:inherit; font-size:.82rem; line-height:1.35; min-height:44px; cursor:pointer; }
-  .pushask #pushyes { flex:1 1 auto; min-width:0; text-align:left; padding:8px 0 8px 14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pushask button { border:0; background:transparent; color:var(--ink2); font:inherit; font-size:.84rem; line-height:1.35; min-height:48px; cursor:pointer; }
+  .pushask #pushyes { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:12px; text-align:left; padding:8px 0 8px 14px; }
+  .pushask #pushsay { flex:1 1 auto; min-width:0; }
   .pushask #pushyes b { font-weight:640; color:var(--ink); }
+  .pushask #pushdo { flex:0 0 auto; padding:6px 13px; border-radius:99px; background:var(--accent); color:var(--accent-ink); font-weight:640; font-size:.8rem; }
   .pushask #pushno { flex:0 0 44px; font-size:1.2rem; color:var(--muted); }
   .mbadge:empty { display:none; } .mbadge.needs { background:var(--accent); }
   .menu:active { background:var(--panel2); }
@@ -664,36 +666,43 @@
   .scrim { position:fixed; inset:0; background:rgba(10,6,8,.45); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
     opacity:0; visibility:hidden; transition:opacity .25s,visibility 0s linear .25s; z-index:40; }
   .scrim.open { opacity:1; visibility:visible; transition:opacity .25s; }
-  .drawer { position:fixed; top:0; bottom:0; left:0; width:min(92vw,360px); background:var(--bg);
-    border-right:1px solid var(--line); transform:translateX(-102%); transition:transform .3s cubic-bezier(.3,.8,.25,1),visibility 0s linear .3s;
-    visibility:hidden; z-index:50; display:flex; flex-direction:column; padding-top:var(--safe-t); box-shadow:var(--shadow-lg); }
+  .drawer { position:fixed; top:0; bottom:0; left:0; width:100%; background:var(--bg);
+    transform:translateX(-102%); transition:transform .3s cubic-bezier(.3,.8,.25,1),visibility 0s linear .3s;
+    visibility:hidden; z-index:50; display:flex; flex-direction:column; padding-top:var(--safe-t); }
   .drawer.open { transform:none; visibility:visible; transition:transform .3s cubic-bezier(.3,.8,.25,1); }
-  html.embed .drawer { width:100%; border-right:0; }
-  .dhead { display:flex; align-items:center; gap:10px; padding:12px 10px 10px 16px; }
-  .dhead b { font-family:var(--display); font-style:italic; font-weight:400; font-size:1.25rem; margin-right:auto; }
-  .dbtn { display:inline-flex; align-items:center; gap:6px; background:transparent; border:1px solid var(--line2); border-radius:10px;
-    height:34px; padding:0 12px; color:var(--ink); font-size:.8rem; font-weight:600; transition:background .15s,border-color .15s; }
-  .dbtn:hover { background:var(--chip); border-color:color-mix(in srgb,var(--accent) 45%,var(--line2)); }
-  .dbtn svg { width:14px; height:14px; stroke:var(--accent); fill:none; stroke-width:2.4; }
-  .dclose { width:34px; height:34px; border:0; border-radius:10px; background:transparent; color:var(--ink2); display:grid; place-items:center; }
+  .dhead { display:flex; align-items:center; gap:6px; padding:12px 10px 4px 20px; }
+  .dhead b { font-family:var(--display); font-style:italic; font-weight:400; font-size:2.3rem; line-height:1.1; letter-spacing:-.015em; margin-right:auto; }
+  .dbtn { background:var(--accent); border:0; border-radius:99px; height:40px; padding:0 18px; color:var(--accent-ink); font-size:.88rem; font-weight:640; }
+  .dbtn:active { transform:scale(.97); }
+  .dclose { width:44px; height:44px; border:0; border-radius:12px; background:transparent; color:var(--ink2); display:grid; place-items:center; }
   .dclose:hover { background:var(--chip); }
-  .dclose svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:2; }
+  .dclose svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:2; }
+  .find { display:block; margin:0 20px 6px; }
+  .find input { width:100%; height:46px; padding:0; border:0; border-bottom:1px solid var(--line2); border-radius:0; background:transparent; color:var(--ink);
+    font:inherit; font-size:1.05rem; outline:0; -webkit-appearance:none; appearance:none; transition:border-color .2s; }
+  .find input::placeholder { color:var(--muted); opacity:1; }
+  .find input:focus { border-bottom-color:var(--accent); box-shadow:0 1px 0 var(--accent); }
   .tabs { display:flex; gap:4px; margin:0 16px 6px; padding:3px; background:var(--chip); border-radius:11px; }
   .tabs button { flex:1; height:30px; border:0; border-radius:8px; background:transparent; color:var(--muted); font-size:.8rem; font-weight:600;
     transition:background .15s,color .15s,box-shadow .15s; }
   .tabs button[aria-selected="true"] { background:var(--panel); color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.18),inset 0 0 0 1px var(--line); }
-  .dscroll { flex:1 1 auto; overflow-y:auto; padding:6px 8px 12px; }
+  .dscroll { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 8px 16px; }
+  .dgroup { position:sticky; top:0; z-index:2; margin:0; padding:12px 12px 4px; background:var(--bg); font-family:var(--display); font-style:italic; font-weight:400;
+    font-size:1.16rem; line-height:1.25; color:var(--muted); }
+  .dgroup.needs { color:var(--accent); } .dgroup.working { color:var(--work); }
   .pane[hidden] { display:none; }
   .conv { display:block; width:100%; text-align:left; background:transparent; border:0; border-radius:12px; padding:10px 12px 10px 14px;
-    margin-bottom:1px; position:relative; transition:background .12s;
+    margin-bottom:1px; position:relative; transition:background .12s; min-height:56px;
     -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
   .conv:hover { background:var(--chip); }
   .conv.live { background:var(--accent-soft); }
   .conv.live::before { content:''; position:absolute; left:4px; top:12px; bottom:12px; width:3px; border-radius:3px; background:var(--accent); }
   .conv .row1 { display:flex; align-items:center; gap:8px; }
-  .conv .t { font-weight:600; font-size:.88rem; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-  .conv .when { margin-left:auto; flex:0 0 auto; font-size:.7rem; color:var(--muted); }
-  .conv .p { color:var(--muted); font-size:.78rem; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .conv .t { font-weight:600; font-size:.98rem; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .conv .when { margin-left:auto; flex:0 0 auto; font-size:.76rem; font-variant-numeric:tabular-nums; color:var(--muted); }
+  .conv .p mark { background:var(--accent-soft); color:var(--ink); font-weight:600; border-radius:3px; }
+  .conv.hit .p { white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-height:1.4; }
+  .conv .p { color:var(--muted); font-size:.82rem; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .conv .p .qd { font-weight:600; color:var(--ink2); }
   .badge { flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; font-size:.68rem; font-weight:650; margin-left:auto; }
   .badge::before { content:''; width:6px; height:6px; border-radius:99px; background:currentColor; animation:ring 1.5s ease-out infinite; }
@@ -722,12 +731,19 @@
   .ver:hover .restore, .ver:focus-within .restore { opacity:1; }
   @media (hover:none) { .ver .restore { opacity:1; } }
   .ver .restore:hover { background:var(--chip); color:var(--ink); }
-  .dfoot { border-top:1px solid var(--line); padding:6px 8px calc(8px + var(--safe-b)); display:flex; flex-direction:column; }
-  .drow { display:flex; align-items:center; gap:11px; width:100%; min-height:40px; padding:0 10px; border:0; border-radius:10px;
-    background:transparent; color:var(--ink2); font-size:.84rem; text-align:left; }
-  .drow:hover { background:var(--chip); color:var(--ink); }
-  .drow svg { width:17px; height:17px; stroke:var(--muted); fill:none; stroke-width:1.9; flex:0 0 auto; }
-  .drow .tail { margin-left:auto; display:flex; align-items:center; gap:4px; color:var(--muted); font-size:.74rem; }
+  .dfoot { flex:0 0 auto; border-top:1px solid var(--line); padding:0 12px var(--safe-b); display:flex; flex-direction:column; }
+  .dfoot .vhint { padding:9px 8px 0; }
+  .drow { display:flex; align-items:center; gap:11px; width:100%; min-height:44px; padding:0 8px; border:0; border-radius:10px;
+    background:transparent; color:var(--ink2); font-size:.94rem; text-align:left; }
+  .drow:hover { color:var(--ink); }
+  .drow svg { display:none; }
+  .drow .tail { margin-left:auto; display:flex; align-items:center; gap:4px; color:var(--muted); font-size:.78rem; }
+  .dlinks { display:flex; flex-wrap:wrap; column-gap:6px; }
+  .dlinks .drow { width:auto; min-height:52px; gap:6px; font-weight:560; white-space:nowrap; }
+  .dlinks .tail { font-size:0; } .dlinks .tail > * { font-size:.78rem; }
+  .dlinks .todo { color:var(--accent); font-weight:640; }
+  .dlinks #morerow { margin-left:auto; color:var(--muted); }
+  .dmore { padding:6px 0; border-bottom:1px solid var(--line); max-height:52vh; overflow-y:auto; }
   .switch { width:30px; height:18px; border-radius:99px; background:var(--line2); position:relative; transition:background .2s; flex:0 0 auto; }
   .switch::after { content:''; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:99px; background:#fff; transition:transform .2s; }
   .drow[aria-checked="true"] .switch { background:var(--accent); }
@@ -736,6 +752,14 @@
   body.termon .fsz { display:flex; }
   body:not(.termon) .fszrow { display:none; }
   .fsz button { width:28px; height:26px; border:1px solid var(--line2); border-radius:7px; background:transparent; color:var(--ink2); font-size:.8rem; }
+
+  @media (min-width:600px) { .drawer { width:400px; border-right:1px solid var(--line); box-shadow:var(--shadow-lg); } html.embed .drawer { width:100%; border-right:0; } }
+  /* On a wide screen the chats stay beside the conversation (ADR 0104). */
+  body.sidelist { padding-left:348px; }
+  body.sidelist .drawer { width:348px; transform:none; visibility:visible; transition:none; box-shadow:none; z-index:20; background:color-mix(in srgb,var(--bg2) 55%,var(--bg)); }
+  body.sidelist .dgroup { background:color-mix(in srgb,var(--bg2) 55%,var(--bg)); }
+  body.sidelist .dclose, body.sidelist #newbtn { display:none; }
+  body.sidelist .toast { left:calc(50% + 174px); }
 
   /* ============ misc ============ */
   #drop { position:fixed; inset:0; background:var(--accent-soft); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
@@ -920,7 +944,7 @@
   <div class="crew-list" id="crewlist"></div>
 </div>
 <div class="pushask" id="pushask" hidden>
-  <button type="button" id="pushyes"><b>Get told</b> when a chat finishes or needs you · Turn on</button>
+  <button type="button" id="pushyes"><span id="pushsay"></span><span id="pushdo">Turn on</span></button>
   <button type="button" id="pushno" aria-label="Not now">&times;</button>
 </div>
 
@@ -979,16 +1003,17 @@
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Chats">
   <div class="dhead">
-    <b>{{ console_name|default:"Console" }}</b>
-    <button class="dbtn" id="newconv"><svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <b>Chats</b>
+    <button class="dbtn" id="newconv">New chat</button>
     <button class="dclose" id="dclose" aria-label="Close menu"><svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
+  <label class="find" id="findbox"><input id="find" type="search" placeholder="Find a chat" aria-label="Find a chat" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></label>
   <div class="tabs" role="tablist" id="tabs" hidden>
     <button role="tab" id="tabchats" aria-selected="true" aria-controls="panechats">Chats</button>
     <button role="tab" id="tabvers" aria-selected="false" aria-controls="panevers">Versions</button>
   </div>
   <div class="dscroll">
-    <div class="pane" id="panechats" role="tabpanel"><div class="vhint" id="loginnote" hidden></div><div id="convlist"></div></div>
+    <div class="pane" id="panechats" role="tabpanel"><div id="convlist"></div></div>
     <div class="pane" id="panevers" role="tabpanel" hidden>
       <div class="vhint">Every publish is saved. Restore any version to put it back live.</div>
       <div class="undobar" id="undobar"></div>
@@ -997,14 +1022,20 @@
     </div>
   </div>
   <div class="dfoot">
-    <button class="drow" id="whatcan"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>What can I ask?</button>
-    {% block menu %}{% endblock %}
-    <button class="drow" id="viewsite" hidden><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>Open the live site<span class="tail">&#8599;</span></button>
-    <button class="drow" id="pushrow" role="switch" aria-checked="false" hidden><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2 7 2 7H4s2-1 2-7"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Notify me<span class="tail"><span class="switch"></span></span></button>
-    <button class="drow" id="raw" role="switch" aria-checked="false"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 10l3 3-3 3M13 16h4"/></svg>Terminal view<span class="tail"><span class="switch"></span></span></button>
-    <div class="drow fszrow"><svg viewBox="0 0 24 24" stroke-linecap="round"><path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h6v1M17 11v8M15.5 19h3"/></svg>Terminal text size<span class="fsz"><button id="smaller" aria-label="Smaller">&minus;</button><button id="bigger" aria-label="Bigger">+</button></span></div>
-    <button class="drow" id="reconnect"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>Reconnect</button>
-    {% block menu_end %}{% endblock %}
+    <div class="vhint" id="loginnote" hidden></div>
+    <div class="dmore" id="dmore" hidden>
+      <button class="drow" id="whatcan">What can I ask?</button>
+      <button class="drow" id="pushrow" role="switch" aria-checked="false" hidden>Notify me<span class="tail"><span class="switch"></span></span></button>
+      <button class="drow" id="raw" role="switch" aria-checked="false">Terminal view<span class="tail"><span class="switch"></span></span></button>
+      <div class="drow fszrow">Terminal text size<span class="fsz"><button id="smaller" aria-label="Smaller">&minus;</button><button id="bigger" aria-label="Bigger">+</button></span></div>
+      <button class="drow" id="reconnect">Reconnect</button>
+      {% block menu_end %}{% endblock %}
+    </div>
+    <div class="dlinks">
+      {% block menu %}{% endblock %}
+      <button class="drow" id="viewsite" hidden>Open the live site</button>
+      <button class="drow" id="morerow" aria-expanded="false" aria-controls="dmore">More</button>
+    </div>
   </div>
 </aside>
 
@@ -1155,7 +1186,9 @@
 
   // ---- theme ----
   var theme = localStorage.getItem('con.theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  // The cookie carries the choice to the pages that run no script (Your box, Keys, Second step).
   function applyTheme() { document.documentElement.setAttribute('data-theme', theme);
+    if (localStorage.getItem('con.theme')) document.cookie = 'con_theme=' + theme + ';path=/studio/console;max-age=31536000;samesite=lax;secure';
     document.querySelector('meta[name=theme-color]:not([media])') || null; }
   applyTheme();
   $('themebtn').onclick = function () { theme = theme === 'light' ? 'dark' : 'light';
@@ -3052,7 +3085,7 @@
       var kp = s.keeper || { state: '', tries: 0 };
       if (kp.state !== keeper.state || kp.tries !== keeper.tries) { keeper = kp; if (tail && tail.open) pollMessages(); }
       if (idleStreak === 2 && tail && tail.open) pollMessages();
-      syncPush(!!s.push);
+      unheard = s.unheard || {}; heard = !!s.push; syncPush(heard);
       showNotice(s.notice === 'bypass');
       if (outbox.length) flushOutbox(); else if ($('owed') && !$('owed').hidden) saveOutbox();
       $('dot').className = 'dot ' + (s.activity || '');
@@ -3076,10 +3109,10 @@
         relayout();
       }
       // With the menu shut the list is fetched every fourth look, so the menu opens in an order seconds old (ADR 0077).
-      if (drawer.classList.contains('open') || (!document.hidden && listLooks++ % 4 === 0)) refreshChats();
+      if (drawer.classList.contains('open') || (!document.hidden && listLooks++ % (listBeside() ? 2 : 4) === 0)) refreshChats();
       // On a sign-in other than the first choice: said in the menu, where the chats are.
-      var lg = s.login || {}, lw = lg.place > 1 ? 'Running on sign-in ' + lg.place + ' of ' + lg.of + ' (' + lg.name + ')' +
-        (lg.why === 'fallback' || lg.why === 'back' ? ': the one before it ran out or stopped working. It goes back by itself.' : ', chosen by hand. It stays until another is chosen.') : '';
+      var lg = s.login || {}, lw = lg.place > 1 ? 'On sign-in ' + lg.place + ' of ' + lg.of + ' (' + lg.name + ')' +
+        (lg.why === 'fallback' || lg.why === 'back' ? '. The one before it ran out; it goes back by itself.' : ', put there by hand.') : '';
       if ($('loginnote').textContent !== lw) { $('loginnote').textContent = lw; $('loginnote').hidden = !lw; }
       boxUp = s.box !== false; chatStopped = !!s.stopped;
       if (Array.isArray(s.queue)) { if (!hasQueue) { hasQueue = true; updateComposer(); } renderQueue(s.queue); }
@@ -3338,10 +3371,30 @@
 
   // ---- drawer ----
   var drawer = $('drawer'), scrim = $('scrim'), listLooks = 0;
-  function openDrawer(o) { drawer.classList.toggle('open', o); scrim.classList.toggle('open', o); if (o) refreshDrawer(); }
-  $('menu').onclick = function () { openDrawer(!drawer.classList.contains('open')); };
+  function openDrawer(o) {
+    if (o && listBeside()) { refreshDrawer(); return; }
+    drawer.classList.toggle('open', o); scrim.classList.toggle('open', o);
+    if (o) refreshDrawer(); else { clearFind(); setMore(false); }
+  }
+  // On a wide screen the chats stay beside the conversation, and the menu button hides or shows them
+  // there, kept on this device (ADR 0104). Inside another app's page the menu is always the sheet.
+  var wide = window.matchMedia && !EMBED ? matchMedia('(min-width:1100px)') : { matches: false };
+  function sideOff(v) { try { if (v !== undefined) localStorage.setItem('con.side', v); return localStorage.getItem('con.side') === 'off'; } catch (e) { return false; } }
+  function listBeside() { return document.body.classList.contains('sidelist'); }
+  function laySide() {
+    document.body.classList.toggle('sidelist', wide.matches && !sideOff());
+    if (listBeside()) { drawer.classList.remove('open'); scrim.classList.remove('open'); if (lastLiveId || $('convlist').firstChild) refreshChats(); }
+    relayout();
+  }
+  if (wide.addEventListener) wide.addEventListener('change', laySide);
+  $('menu').onclick = function () {
+    if (wide.matches) { sideOff(listBeside() ? 'off' : ''); laySide(); return; }
+    openDrawer(!drawer.classList.contains('open'));
+  };
+  function setMore(o) { $('dmore').hidden = !o; $('morerow').setAttribute('aria-expanded', String(o)); $('morerow').textContent = o ? 'Less' : 'More'; }
+  $('morerow').onclick = function () { setMore($('dmore').hidden); };
   $('dclose').onclick = function () { openDrawer(false); };
-  function setTab(v) { $('tabchats').setAttribute('aria-selected', String(!v)); $('tabvers').setAttribute('aria-selected', String(v));
+  function setTab(v) { $('findbox').hidden = v; $('tabchats').setAttribute('aria-selected', String(!v)); $('tabvers').setAttribute('aria-selected', String(v));
     $('panechats').hidden = v; $('panevers').hidden = !v; }
   $('tabchats').onclick = function () { setTab(false); };
   $('tabvers').onclick = function () { setTab(true); renderVersions(); };
@@ -3517,27 +3570,52 @@
   var pushOK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window, pushOn = false, pushBusy = false;
   function keyBytes(k) { var b = atob(k.replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
   function paintPush() { $('pushrow').hidden = !pushOK; $('pushrow').setAttribute('aria-checked', String(pushOn)); askPush(); }
-  // Notifications are off until they are turned on, on each device, and the switch is in the menu:
-  // a chat that finished or stopped to ask then reaches nobody. So it is offered once, on the page,
-  // where one tap turns it on. "Not now" is kept for good; the menu's switch stays.
-  var pushKnown = false;
-  function askPush() {
-    var ok = pushOK && pushKnown && !pushOn && !EMBED && Notification.permission !== 'denied', said = '';
-    try { said = localStorage.getItem('con.pushask') || ''; } catch (e) {}
-    var was = $('pushask').hidden; $('pushask').hidden = !(ok && !said);
-    if (was !== $('pushask').hidden) relayout();
+  // Notifications are off until they are turned on, on each device: a chat that finished or stopped to
+  // ask then reaches nobody. So it is offered on the page, where one tap turns it on, and while nothing
+  // of his is listening the offer says what went unheard and "not now" lasts a week. Where the browser
+  // blocks them no page can undo it, so the page says where he can (ADR 0103).
+  var pushKnown = false, unheard = {}, heard = false, pushHow = false;
+  function later() {
+    var v = ''; try { v = localStorage.getItem('con.pushask') || ''; } catch (e) {}
+    return heard ? !!v : Date.now() - (+v || 0) < 7 * 86400000;
   }
-  $('pushyes').onclick = function () { $('pushrow').onclick && $('pushrow').onclick(); };
-  $('pushno').onclick = function () { try { localStorage.setItem('con.pushask', 'no'); } catch (e) {} askPush(); };
+  function askPush() {
+    var blocked = pushOK && Notification.permission === 'denied', n = unheard.n || 0;
+    var ok = pushOK && pushKnown && !pushOn && !EMBED && (!blocked || n > 0), box = $('pushask');
+    var day = (unheard.since || '').split('-'), since = day.length === 3 ? ' since ' + (+day[2]) + ' ' + MONTHS[day[1] - 1] : '';
+    var said = n ? '<b>' + plural(n, 'notification') + '</b> reached nobody' + since + '.' : '<b>Get told</b> when a chat finishes or needs you.';
+    if (blocked) said += pushHow ? ' ' + howToAllow() : ' This browser blocks them.';
+    if ($('pushsay').innerHTML !== said) $('pushsay').innerHTML = said;
+    $('pushdo').textContent = blocked ? (pushHow ? 'Done' : 'Fix it') : 'Turn on';
+    var was = box.hidden; box.hidden = !ok || later();
+    if (was !== box.hidden) relayout();
+  }
+  function howToAllow() {
+    var ua = navigator.userAgent, app = window.matchMedia && matchMedia('(display-mode: standalone)').matches;
+    return /iPhone|iPad/.test(ua) ? 'Open Settings, Notifications, this console, and allow them.'
+      : /Android/.test(ua) && app ? 'Press and hold the console’s icon, then App info, Notifications, Allow.'
+      : 'Tap the mark left of the address, then Permissions, Notifications, Allow.';
+  }
+  $('pushyes').onclick = function () {
+    if (pushOK && Notification.permission === 'denied') { haptic(); pushHow = !pushHow; askPush(); relayout(); return; }
+    $('pushrow').onclick && $('pushrow').onclick();
+  };
+  $('pushno').onclick = function () { try { localStorage.setItem('con.pushask', String(Date.now())); } catch (e) {} askPush(); tellPush(); };
+  // What only this browser knows of its notifications, told to the box (ADR 0103).
+  function tellPush() {
+    api('/push/state', { allowed: pushOK ? Notification.permission : 'none', off: pushOff(), later: later(), subscribed: pushOn,
+      installed: !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) }).catch(function () {});
+  }
   function mySub() { return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription().then(function (sub) { return { reg: reg, sub: sub }; }); }); }
   // This browser is subscribed but the server has no record of it (its state was reset): hand it over again.
   var pushSynced = false;
   function syncPush(serverHas) {
-    if (!pushOK || pushSynced) return; pushSynced = true;
+    if (pushSynced) { if (pushKnown) askPush(); return; } pushSynced = true;
+    if (!pushOK) { tellPush(); return; }
     mySub().then(function (m) { pushOn = !!m.sub; pushKnown = true; paintPush();
       if (m.sub && !serverHas) return api('/push/subscribe', { subscription: m.sub.toJSON(), quiet: true });
       if (!m.sub && !serverHas && !EMBED && Notification.permission === 'granted' && !pushOff()) return subscribe(m.reg).then(paintPush);
-    }).catch(function () {});
+    }).catch(function () {}).then(tellPush);
   }
   // A browser can lose its subscription while it still allows notifications (its site data was cleared,
   // or it was signed out everywhere): from 2026-12-26 nothing reached the operator for two days, and only the
@@ -3550,50 +3628,120 @@
   }
   if (pushOK) $('pushrow').onclick = function () {
     if (pushBusy) return; pushBusy = true; haptic();
-    function done(m) { pushBusy = false; paintPush(); if (m) toast(m); }
+    function done(m) { pushBusy = false; paintPush(); tellPush(); if (m) toast(m); }
     mySub().then(function (m) {
       if (m.sub) return m.sub.unsubscribe().then(function () { pushOn = false; pushOff('1'); return api('/push/unsubscribe', { endpoint: m.sub.endpoint }); }).then(function () { done('Notifications off on this device'); });
       return Notification.requestPermission().then(function (p) {
-        if (p !== 'granted') { done('Notifications are blocked for this site in the browser’s settings'); return; }
+        if (p !== 'granted') { done(p === 'denied' ? 'This browser blocks them. ' + howToAllow() : 'Notifications stay off until you allow them'); return; }
         pushOff('');
         return subscribe(m.reg).then(function () { done(pushOn ? 'On. A test notification is on its way' : 'Could not turn notifications on'); });
       });
     }).catch(function () { done('Could not turn notifications on'); });
   };
   if (pushOK) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.console === 'open' && e.data.chat) openChat(e.data.chat, '', true); });
-  function refreshChats() {
-    api('/conversations').then(function (r) {
-      var cs = r.conversations || [];
-      // While the menu is open its rows stay where he saw them. The service's order changes each time
-      // a chat writes, starts or stops, and a row that moves as his finger comes down opens the chat
-      // next to it. A chat new to the list comes in at the top (ADR 0077).
-      if (drawer.classList.contains('open')) {
-        var at = {};
-        Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el, i) { at[el.dataset.id] = i + 1; });
-        cs = cs.slice().sort(function (a, b) { return (at[a.id] || 0) - (at[b.id] || 0); });
-      }
-      var html = cs.map(function (c) {
-        var badge = (c.activity === 'working' || c.activity === 'needs-you')
-          ? '<span class="badge ' + c.activity + '">' + (c.activity === 'working' ? (c.stuck ? 'not responding' : 'working') : 'needs you') + '</span>' : '';
-        if (!badge && c.helpers) badge = '<span class="badge working">helpers working</span>';
-        if (!badge && c.unfinished) badge = '<span class="badge cut">unfinished</span>';
-        if (!badge && c.updated) badge = '<span class="when">' + ago(c.updated) + '</span>';
-        var mine = lastLiveId ? c.id === lastLiveId : c.live;
-        return '<button class="conv' + (mine ? ' live' : '') + '" data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '"' + (c.running ? ' data-running="1"' : '') + ' data-act="' + esc(c.activity) + '">'
-          + '<div class="row1"><span class="t">' + esc(c.title) + '</span>' + badge + '</div>'
-          + '<div class="p">' + (c.queued ? '<b class="qd">' + c.queued + ' queued</b> · ' : '') + esc(c.preview || (mine ? 'current chat' : '')) + '</div></button>';
-      }).join('') || '<div class="deploy">No chats yet.</div>';
-      if (html === lastConvHtml || pointerDown) return;
-      lastConvHtml = html; $('convlist').innerHTML = html;
-      Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el) {
-        el.onclick = function () {
-          if (pressGuard || $('chatSheet').classList.contains('open')) return;
-          if (el.dataset.id === lastLiveId) { openDrawer(false); return; }
-          haptic(); openChat(el.dataset.id, el.dataset.title, !!el.dataset.running);
-        };
-      });
-    }).catch(function () { if (!$('convlist').firstChild) $('convlist').innerHTML = '<div class="deploy">Could not load the chats. Trying again…</div>'; });
+  // The menu's list (ADR 0104): the chats that need him, those at work, then by day.
+  var chatsNow = [], drawnAt = {}, listOver = false, MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  drawer.addEventListener('pointerenter', function (e) { listOver = e.pointerType === 'mouse'; });
+  drawer.addEventListener('pointerleave', function () { listOver = false; });
+  function groupOf(c) {
+    if (c.activity === 'needs-you') return [0, 'Needs you', 'needs'];
+    if (c.activity === 'working' || c.helpers) return [1, 'Working', 'working'];
+    var now = new Date(), d = new Date((c.updated || 0) * 1000), midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var days = Math.ceil((midnight - d.getTime()) / 86400000);
+    if (days <= 0) return [2, 'Today', ''];
+    if (days === 1) return [3, 'Yesterday', ''];
+    if (days < 7) return [4, 'This week', ''];
+    var back = (now.getFullYear() - d.getFullYear()) * 12 + now.getMonth() - d.getMonth();
+    return back ? [5 + back, MONTHS[d.getMonth()] + (d.getFullYear() === now.getFullYear() || back < 11 ? '' : ' ' + d.getFullYear()), ''] : [5, 'Earlier this month', ''];
   }
+  function rowOf(c, line) {
+    var badge = (c.activity === 'working' || c.activity === 'needs-you')
+      ? '<span class="badge ' + c.activity + '">' + (c.activity === 'working' ? (c.stuck ? 'not responding' : 'working') : 'needs you') + '</span>' : '';
+    if (!badge && c.helpers) badge = '<span class="badge working">helpers working</span>';
+    if (!badge && c.unfinished) badge = '<span class="badge cut">unfinished</span>';
+    if (!badge && c.updated) badge = '<span class="when">' + ago(c.updated) + '</span>';
+    var mine = lastLiveId ? c.id === lastLiveId : c.live;
+    return '<button class="conv' + (mine ? ' live' : '') + (line ? ' hit' : '') + '" data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '"' + (c.running ? ' data-running="1"' : '') + ' data-act="' + esc(c.activity) + '">'
+      + '<div class="row1"><span class="t">' + esc(c.title) + '</span>' + badge + '</div>'
+      + '<div class="p">' + (line || (c.queued ? '<b class="qd">' + c.queued + ' queued</b> · ' : '') + esc((c.preview || '').slice(0, 40) === c.title.slice(0, 40) ? 'No name yet' : c.preview || (mine ? 'current chat' : ''))) + '</div></button>';
+  }
+  function paintChats() {
+    // While the menu is open (or the pointer is over the list beside the chat) its rows stay where he
+    // saw them. The service's order changes each time a chat writes, starts or stops, and a row that
+    // moves as his finger comes down opens the chat next to it. A chat new to the list comes in at the
+    // top (ADR 0077). Chats at work keep their order among themselves whenever the list is drawn again.
+    var hold = (drawer.classList.contains('open') || listOver) && Object.keys(drawnAt).length, html, said = '';
+    if (find.q) html = foundHtml();
+    else {
+      var rows = chatsNow.map(function (c) {
+        var was = drawnAt[c.id], g = hold && was ? was.g : groupOf(c);
+        return { c: c, g: g, at: was && (hold || (g[0] < 2 && was.g[0] === g[0])) ? was.at : 0 };
+      }).sort(function (a, b) { return hold && !a.at !== !b.at ? (a.at ? 1 : -1) : a.g[0] - b.g[0] || a.at - b.at || b.c.updated - a.c.updated; });
+      drawnAt = {};
+      html = rows.map(function (r, i) {
+        drawnAt[r.c.id] = { at: i + 1, g: r.g };
+        var head = r.g[1] !== said ? '<h3 class="dgroup' + (r.g[2] ? ' ' + r.g[2] : '') + '">' + r.g[1] + '</h3>' : ''; said = r.g[1];
+        return head + rowOf(r.c);
+      }).join('') || '<div class="deploy">No chats yet.</div>';
+    }
+    if (html === lastConvHtml || pointerDown) return;
+    lastConvHtml = html; $('convlist').innerHTML = html;
+    Array.prototype.forEach.call($('convlist').querySelectorAll('.conv'), function (el) {
+      el.onclick = function () {
+        if (pressGuard || $('chatSheet').classList.contains('open')) return;
+        if (el.dataset.id === lastLiveId) { openDrawer(false); return; }
+        haptic(); openChat(el.dataset.id, el.dataset.title, !!el.dataset.running);
+      };
+    });
+  }
+  function refreshChats() {
+    api('/conversations').then(function (r) { chatsNow = r.conversations || []; paintChats(); })
+      .catch(function () { if (!$('convlist').firstChild) $('convlist').innerHTML = '<div class="deploy">Could not load the chats. Trying again…</div>'; });
+  }
+  // Finding a chat (ADR 0104): names and previews at once, then what was said inside every chat.
+  var find = { q: '', timer: 0, state: '', hits: [] };
+  function lit(line, q) {
+    var i = line.toLowerCase().indexOf(q.toLowerCase());
+    return i < 0 ? esc(line) : esc(line.slice(0, i)) + '<mark>' + esc(line.slice(i, i + q.length)) + '</mark>' + esc(line.slice(i + q.length));
+  }
+  function foundHtml() {
+    var words = find.q.toLowerCase().split(' '), here = {}, known = {};
+    var named = chatsNow.filter(function (c) {
+      known[c.id] = c; var hay = (c.title + ' ' + (c.preview || '')).toLowerCase();
+      return here[c.id] = words.every(function (w) { return hay.indexOf(w) >= 0; });
+    }).sort(function (a, b) { return b.updated - a.updated; });
+    var said = find.hits.filter(function (h) { return !here[h.id]; });
+    return (named.length ? '<h3 class="dgroup">By name</h3>' + named.map(function (c) { return rowOf(c); }).join('') : '')
+      + (said.length ? '<h3 class="dgroup">Said inside</h3>' + said.map(function (h) {
+          return rowOf(known[h.id] || { id: h.id, title: h.title, activity: '', updated: h.at }, (h.yours ? 'You: ' : '') + lit(h.line, find.q)); }).join('') : '')
+      + (find.state === 'looking' ? '<div class="deploy">Looking inside every chat…</div>'
+        : find.state === 'failed' ? '<div class="deploy">Could not look inside the chats just now.</div>'
+        : !named.length && !said.length ? '<div class="deploy">' + (find.q.length < 3 ? 'Keep typing.' : 'Nothing found for “' + esc(find.q) + '”.') + '</div>' : '');
+  }
+  function clearFind() { if (!$('find').value && !find.q) return; $('find').value = ''; lookFor(); }
+  function lookFor() {
+    var q = $('find').value.replace(/\s+/g, ' ').trim();
+    if (q === find.q) return;
+    clearTimeout(find.timer); find.q = q; find.hits = []; find.state = q.length < 3 ? '' : 'looking';
+    paintChats(); document.querySelector('.dscroll').scrollTop = 0;
+    if (find.state) find.timer = setTimeout(function () {
+      api('/find?q=' + encodeURIComponent(q), null, 25000).then(function (r) {
+        if (find.q !== q) return;
+        find.state = r && r.ok ? '' : 'failed'; find.hits = (r && r.found) || []; paintChats();
+      }).catch(function () { if (find.q === q) { find.state = 'failed'; paintChats(); } });
+    }, 350);
+  }
+  $('find').addEventListener('input', lookFor);
+  $('find').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { var first = $('convlist').querySelector('.conv'); if (find.q && first) { this.blur(); first.click(); clearFind(); } }
+    else if (e.key === 'Escape' && this.value) { e.stopPropagation(); clearFind(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault(); if (wide.matches && !listBeside()) { sideOff(''); laySide(); }
+      openDrawer(true); setTab(false); $('find').focus(); $('find').select();
+    }
+  });
 
   // A long press on a chat (a right click with a mouse) offers to delete it (ADR 0013). The finger
   // that opened the sheet is still down when it appears, so nothing on the sheet or under it takes
@@ -3791,7 +3939,7 @@
   var want = /[#&]chat=([0-9a-fA-F-]{6,40})/.exec(location.hash || '');
   if (want) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
   if (!lastLiveId && keptChat()) lastLiveId = keptChat().id;
-  connect(); autosize(); paintPush();
+  connect(); autosize(); paintPush(); laySide();
   if (lastLiveId) show(lastLiveId, '', true); else { poll(); pollMessages(); waitLoop(); }
   if (msg.value) keepDraft();
   if (want) openChat(want[1], '', true);

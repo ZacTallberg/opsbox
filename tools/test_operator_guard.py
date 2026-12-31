@@ -49,6 +49,17 @@ want("allow", "Write", file_path=os.path.join(home, "notes.md"), content="tmux k
 r = subprocess.run([sys.executable, "-I", guard], input="not json", capture_output=True, text=True, env=env)
 if r.returncode or r.stdout.strip():
     fails.append("a request it cannot read is not let through untouched")
+def asked(**data):
+    return subprocess.run([sys.executable, "-I", guard], capture_output=True, text=True, env=env, timeout=10,
+                          input=json.dumps(dict({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                                                 "tool_input": {"command": 'rm -rf "$D"/*'}}, **data))).stdout
+
+
+said = asked(permission_mode="bypassPermissions")
+if '"behavior": "deny"' not in said or "written" not in said:
+    fails.append("a delete nobody can check is not refused at once with how to write it: " + said)
+if asked(permission_mode="auto").strip():
+    fails.append("a console whose person is asked has the question answered for them")
 if fails:
     print("FAIL: operator guard\n  " + "\n  ".join(fails))
     sys.exit(1)

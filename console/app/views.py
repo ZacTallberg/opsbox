@@ -40,10 +40,10 @@ def home(request):
     resp = render(request, "app/home.html", {"app_name": "ops", "csp_nonce": nonce, "console_name": settings.CONSOLE_NAME,
                                              "back": "signin" in request.GET and landing_page() is not None,
                                              "csrf_cookie": settings.CSRF_COOKIE_NAME})
-    # The sign-in form runs one script and talks to this site only; the one picture it may load is
-    # this site's own (the console's icon, ADR 0030).
+    # The sign-in form runs one script and talks to this site only; its picture and its
+    # typefaces are this site's own (ADR 0030, 0105).
     resp["Content-Security-Policy"] = (
-        "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; img-src 'self'; "
+        "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; "
         "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
     resp["Cache-Control"] = "no-store"
     return resp

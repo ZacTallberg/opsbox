@@ -402,23 +402,40 @@ def sign_out(request):
     return resp
 
 
-SECOND_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+SECOND_PAGE = """<!doctype html><html lang="en"[THEME]><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
-<title>Sign-in</title><style>
+<title>Sign-in</title><link rel="stylesheet" href="[FONTS]"><style>
 :root{--bg:#141013;--panel:#1c1619;--line:#3a2e34;--line2:#4a3b42;--ink:#f6eef0;--ink2:#d8c9ce;--muted:#a3929a;--accent:#f0a9a9;--accent-ink:#2a0e10;--link:#f0b8b8;--good:#6fd39a;--bad:#f0817a;color-scheme:dark}
-@media (prefers-color-scheme: light){:root{--bg:#faf4ee;--panel:#ffffff;--line:#ead9d2;--line2:#dcc6bd;--ink:#2a1d20;--ink2:#4b3a3f;--muted:#7d6a70;--accent:#b05656;--accent-ink:#ffffff;--link:#964444;--good:#1f9d63;--bad:#cf4f47;color-scheme:light}}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:26rem;margin:0 auto;padding:28px 20px 48px}
-h1{font-family:"playfair",Georgia,"Times New Roman",serif;font-style:italic;font-weight:400;font-size:2rem;line-height:1.1;letter-spacing:-.01em;margin:0 0 10px}
+[LIGHT]
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%%}
+main{max-width:30rem;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 20px 56px}
+.home{display:inline-block;padding:10px 0;margin:-10px 0 6px;color:var(--muted);text-decoration:none;font-size:.94rem;font-weight:560}.home:hover{color:var(--ink)}
+h1{font-family:"playfair",Georgia,"Times New Roman",serif;font-style:italic;font-weight:400;font-size:clamp(2.7rem,12vw,3.6rem);line-height:1.02;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance}
+h2{font-family:"playfair",Georgia,serif;font-style:italic;font-weight:400;font-size:1.6rem;line-height:1.2;letter-spacing:-.01em;margin:0 0 6px;overflow-wrap:anywhere}
 p{margin:0 0 14px;color:var(--ink2)}
 .note{color:var(--muted);font-size:.9rem}.err{color:var(--bad)}.ok{color:var(--good)}
-input{font:inherit;width:100%%;padding:12px;border-radius:12px;border:1px solid var(--line2);background:var(--panel);color:inherit;margin:0 0 10px;box-sizing:border-box}
-button,a.btn{font:inherit;font-weight:650;display:block;width:100%%;padding:13px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);
-text-align:center;text-decoration:none;cursor:pointer;margin:0 0 10px;box-sizing:border-box}
+input,select{font:inherit;width:100%%;min-height:50px;padding:0;border:0;border-bottom:1px solid var(--line2);border-radius:0;background:transparent;color:inherit;margin:0 0 16px;box-sizing:border-box;outline:0}
+input:focus,select:focus{border-bottom-color:var(--accent);box-shadow:0 1px 0 var(--accent)}input::placeholder{color:var(--muted);opacity:1}select option{background:var(--panel)}
+button,a.btn{font:inherit;font-weight:640;display:block;width:100%%;min-height:50px;padding:12px 20px;border:0;border-radius:99px;background:var(--accent);color:var(--accent-ink);
+text-align:center;text-decoration:none;cursor:pointer;margin:0 0 10px;box-sizing:border-box}button:active,a.btn:active{transform:scale(.985)}
 button.quiet,a.btn.quiet{background:transparent;color:var(--ink2);border:1px solid var(--line2)}
+:is(button,a,summary):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 a{color:var(--link)}code{display:block;font:1.05rem/1.7 ui-monospace,Menlo,Consolas,monospace;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 14px;word-spacing:.35em;overflow-wrap:anywhere}
-ol{padding-left:1.2rem;margin:0 0 14px;color:var(--ink2)}li{margin:6px 0}form{margin:0}hr{border:0;border-top:1px solid var(--line);margin:20px 0}
-</style></head><body><main>%s</main></body></html>"""
+ol{padding-left:1.2rem;margin:0 0 14px;color:var(--ink2)}li{margin:6px 0}form{margin:0}hr{border:0;border-top:1px solid var(--line);margin:34px 0 22px}
+</style></head><body><main><a class="home" href="/studio/console/">Console</a>%s</main></body></html>"""
+LIGHT_INK = "--bg:#faf4ee;--panel:#ffffff;--line:#ead9d2;--line2:#dcc6bd;--ink:#2a1d20;--ink2:#4b3a3f;--muted:#7d6a70;--accent:#b05656;--accent-ink:#ffffff;--link:#964444;--good:#16794b;--bad:#b23f38;color-scheme:light"
+
+
+def _plain_page(request, page):
+    """A page that runs no script, in the console's own typefaces and in the theme chosen in the
+    console: the console leaves that choice in a cookie, and with none the device's own decides."""
+    from django.templatetags.static import static
+    theme = request.COOKIES.get("con_theme", "")
+    light = ":root{%s}" % LIGHT_INK if theme == "light" else "" if theme == "dark" else "@media (prefers-color-scheme: light){:root{%s}}" % LIGHT_INK
+    page = page.replace("[THEME]", ' data-theme="%s"' % theme if theme in ("light", "dark") else "", 1)
+    resp = _secure(HttpResponse(page.replace("[FONTS]", static("studio/fonts/fonts.css"), 1).replace("[LIGHT]", light, 1)))
+    resp["Content-Security-Policy"] = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    return resp
 
 
 @require_http_methods(["GET", "POST"])
@@ -472,7 +489,7 @@ def console_second_step(request):
                 '<button name="action" value="recovery" class="quiet">Make new recovery codes</button>'
                 '<button name="action" value="off" class="quiet">Turn the second step off</button></form>'
                 '<p class="note">Lost the phone and the recovery codes? From a shell on the box: <br>sudo dokku run ops python manage.py secondstep off</p>'
-                '<a class="btn" href="/studio/console/">Back to the console</a>' % (len(row.recovery), note, csrf))
+                % (len(row.recovery), note, csrf))
     elif row:
         key = " ".join(row.secret[i:i + 4] for i in range(0, len(row.secret), 4))
         body = ('<h1>Add this console to your authenticator</h1><ol>'
@@ -487,14 +504,11 @@ def console_second_step(request):
         body = ('<h1>Second step: off</h1>%s<p>The password is the only thing in front of this console, and the console has the run of the server. '
                 'A second step asks for a six-digit code from your phone as well.</p>'
                 '<form method="post">%s<button name="action" value="start">Set it up</button></form>'
-                '<p class="note">It takes a minute. You need an authenticator: the phone\'s own Passwords app works.</p>'
-                '<a class="btn quiet" href="/studio/console/">Back to the console</a>' % (note, csrf))
+                '<p class="note">It takes a minute. You need an authenticator: the phone\'s own Passwords app works.</p>' % (note, csrf))
     body += ('<hr><form method="post" action="/studio/logout">%s<input type="hidden" name="everywhere" value="1">'
              '<button class="quiet">Sign out every device</button></form>'
              '<p class="note">Ends every sign-in to this console, on every phone and computer, this one included. For a lost device.</p>' % csrf)
-    resp = _secure(HttpResponse(SECOND_PAGE % body))
-    resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-    return resp
+    return _plain_page(request, SECOND_PAGE % body)
 
 
 KEY_KINDS = [("cloudflare", "Cloudflare"), ("digitalocean", "DigitalOcean"), ("github", "GitHub"), ("other", "Something else")]
@@ -595,7 +609,7 @@ def console_keys(request):
                      '<form method="post">%s<input type="hidden" name="name" value="%s"><button name="action" value="remove">Yes, remove it</button></form>'
                      '<a class="btn quiet" href="/studio/console/keys/">Keep it</a></div>' % (escape(n), csrf, escape(n)))
             continue
-        rows += ('<div class="key"><h2>%s</h2><p class="%s">%s</p><p class="note">Saved %s. The agent uses it as %s.</p>'
+        rows += ('<div class="key"><h2>%s</h2><p class="%s">%s</p><p class="note">Saved %s, read from %s.</p>'
                  '<form method="post" class="two">%s<input type="hidden" name="name" value="%s">'
                  '<button class="quiet" name="action" value="check">Check it</button>'
                  '<a class="btn quiet" href="/studio/console/keys/?remove=%s">Remove</a></form></div>'
@@ -613,16 +627,13 @@ def console_keys(request):
             '<button name="action" value="save">Save the key</button></form>'
             '<p class="note">It is kept on this box where only root can read it. The agent can use a key but is never shown it, and it is '
             'struck out of anything a command prints. Saving one with the same name replaces it. Make each key at the service with only the '
-            'permissions the job needs, and revoke it there when the job is done.</p>'
-            '<a class="btn quiet" href="/studio/console/">Back to the console</a>' % (note, rows, csrf, kinds))
+            'permissions the job needs, and revoke it there when the job is done.</p>' % (note, rows, csrf, kinds))
     page = (SECOND_PAGE % body).replace("<title>Sign-in</title>", "<title>Keys</title>" + waiting).replace(
-        "</style>", ".key{border:1px solid var(--line);border-radius:14px;padding:14px 14px 4px;margin:0 0 14px}h2{font-size:1.05rem;margin:0 0 4px}"
-        "h2.add{margin:22px 0 10px}label{display:block;color:var(--ink2);font-size:.92rem;margin:0 0 2px}select{font:inherit;width:100%;padding:12px;border-radius:12px;"
-        "border:1px solid var(--line2);background:var(--panel);color:inherit;margin:4px 0 10px;box-sizing:border-box}label input{margin-top:4px}"
-        "details{margin:0 0 12px;color:var(--muted)}summary{cursor:pointer;margin:0 0 8px}.two{display:flex;gap:10px}.two>*{flex:1}</style>")
-    resp = _secure(HttpResponse(page))
-    resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-    return resp
+        "</style>", ".key{border-top:1px solid var(--line);padding:16px 0 10px}.key p{margin:0 0 6px}h2.add{border-top:1px solid var(--line);margin:0 0 14px;padding-top:26px;font-size:2rem}"
+        "label{display:block;color:var(--muted);font-size:.88rem}label input,label select{font-size:1.05rem;color:var(--ink)}"
+        "details{margin:0 0 16px;color:var(--muted)}summary{cursor:pointer;padding:10px 0}.two{display:flex;gap:22px}"
+        ".two .quiet{flex:0 0 auto;width:auto;min-height:44px;margin:0;padding:0;border:0!important;text-align:left;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line2);line-height:44px}</style>")
+    return _plain_page(request, page)
 
 
 def box_dir():
@@ -651,16 +662,20 @@ def _ago(at, now):
     return "%d days ago" % round(n / 86400)
 
 
-BOX_CSS = (".app{border-top:1px solid var(--line);padding:9px 0 3px}.app .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}"
-           ".app h2{font-family:\"playfair\",Georgia,serif;font-style:italic;font-weight:400;font-size:1.28rem;line-height:1.2;margin:0;overflow-wrap:anywhere}"
-           ".app .at{font-size:.84rem;margin:0 0 6px;overflow-wrap:anywhere}.app .at a{color:var(--muted)}"
-           ".st{font-size:.66rem;letter-spacing:.11em;text-transform:uppercase;font-weight:650;margin:0;text-align:right;flex:0 1 auto}"
-           ".st.live{color:var(--good)}.st.down,.st.other{color:var(--bad)}.st.answers{color:var(--muted)}.sum{font-size:1.05rem;margin:0 0 4px}"
-           "h3{font-size:.68rem;letter-spacing:.11em;text-transform:uppercase;font-weight:650;color:var(--muted);margin:24px 0 8px}"
-           "details{margin:0 0 8px;color:var(--muted)}summary{cursor:pointer;font-size:.84rem}.ver{border-left:2px solid var(--line2);padding:2px 0 2px 12px;margin:10px 0}"
-           ".ver p{margin:0 0 4px}.ver a.btn{width:auto;display:inline-block;padding:8px 14px;font-size:.9rem;margin:2px 0 6px}ul.plain{list-style:none;padding:0;margin:0 0 6px}"
-           "ul.plain li{border-left:2px solid var(--line2);padding:2px 0 2px 12px;margin:0 0 10px;color:var(--ink2)}ul.plain li.wrong{border-color:var(--bad)}"
-           ".card{border:1px solid var(--line2);border-radius:14px;padding:14px 14px 6px;margin:0 0 14px}.card h2{font-size:1.05rem;margin:0 0 6px}</style>")
+BOX_CSS = ("main{max-width:60rem}hr+form{max-width:20rem}.app{border-top:1px solid var(--line);padding:12px 0 6px}.app .top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}"
+           ".app h2{margin:0}.app .at{margin:0;overflow-wrap:anywhere}.app .at a{display:inline-block;padding:9px 0 11px}"
+           ".st{font-size:.86rem;font-weight:600;margin:0;text-align:right;flex:0 1 auto}"
+           ".st.live{color:var(--good)}.st.down,.st.other{color:var(--bad)}.st.answers{color:var(--muted)}"
+           ".sum{font-family:\"playfair\",Georgia,serif;font-size:clamp(1.7rem,7.4vw,2.6rem);line-height:1.14;letter-spacing:-.015em;margin:0 0 22px;color:var(--ink);text-wrap:balance}.sum.err{color:var(--bad)}"
+           "h3{font-family:\"playfair\",Georgia,serif;font-style:italic;font-weight:400;font-size:1.3rem;color:var(--muted);margin:30px 0 8px}h3.err{color:var(--bad)}"
+           ".well{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.4rem,1fr));column-gap:22px}.well .app{padding:0}.well .app[open]{grid-column:1/-1;padding-bottom:14px}"
+           ".well summary{display:flex;align-items:center;min-height:52px;list-style:none;cursor:pointer}.well summary::-webkit-details-marker{display:none}"
+           ".well summary h2{font-size:1.32rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.well summary:hover h2{color:var(--link)}.well .app[open] summary h2{font-size:1.9rem}"
+           ".ver{border-left:2px solid var(--line2);padding:2px 0 2px 14px;margin:12px 0;max-width:38rem}"
+           ".ver p{margin:0 0 4px}.ver a.btn{width:auto;display:inline-block;min-height:44px;padding:9px 18px;font-size:.92rem;margin:4px 0 6px}ul.plain{list-style:none;padding:0;margin:0 0 6px;max-width:38rem}"
+           "ul.plain li{border-left:2px solid var(--line2);padding:2px 0 2px 14px;margin:0 0 12px;color:var(--ink2)}ul.plain li.wrong{border-color:var(--bad)}"
+           ".app>details>summary{cursor:pointer;padding:10px 0;color:var(--muted)}.card{border:1px solid var(--line2);border-radius:18px;padding:18px 18px 8px;margin:18px 0;max-width:34rem}.again{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}"
+           ".again p{margin:0}.again button{width:auto;min-height:44px;padding:0;border:0;color:var(--link);background:none;margin:0}</style>")
 
 
 def console_box(request):
@@ -731,13 +746,21 @@ def console_box(request):
     refused = state.get("refused") if isinstance(state.get("refused"), dict) else None
     if refused and now - int(refused.get("at") or 0) < 120:
         note += '<p class="err">%s</p>' % escape(str(refused.get("text", "")))
+    apps = [a for a in (state.get("apps") or []) if isinstance(a, dict) and KEY_NAME.match(str(a.get("name", "")))]
+    # What needs a look comes first, and the first line says how things stand.
+    order = {"down": 0, "other": 1, "answers": 2, "live": 3}
+    apps.sort(key=lambda a: (order.get(a.get("state"), 2), a["name"]))
+    off = [a for a in apps if a.get("state") in ("down", "other")]
     body = '<h1>Your box</h1>%s' % note
+    if apps:
+        body += '<p class="sum%s">%s</p>' % (" err" if off else "", ("%d of %d apps need a look: %s." % (len(off), len(apps), ", ".join(escape(a["name"]) for a in off[:6]))) if off
+                                             else ("All %d apps are up, each serving what was shipped." % len(apps) if len(apps) > 1 else "Your app is up and serving what was shipped."))
     doctor = state.get("doctor")
     if isinstance(doctor, list):
         wrong = [x for x in doctor if isinstance(x, dict) and x.get("kind") == "wrong"]
         waiting = [x for x in doctor if isinstance(x, dict) and x.get("kind") == "waiting"]
         if wrong:
-            body += '<h3>Wrong</h3><ul class="plain">%s</ul>' % "".join('<li class="wrong">%s</li>' % escape(str(x.get("text", ""))) for x in wrong)
+            body += '<h3 class="err">Wrong</h3><ul class="plain">%s</ul>' % "".join('<li class="wrong">%s</li>' % escape(str(x.get("text", ""))) for x in wrong)
         if waiting:
             body += '<h3>Waiting on you</h3><ul class="plain">%s</ul>' % "".join("<li>%s</li>" % escape(str(x.get("text", ""))) for x in waiting)
         if not wrong and not waiting:
@@ -756,23 +779,25 @@ def console_box(request):
         body += '<p class="note">Could not look for an update: %s</p>' % escape(str(up["note"]))
     elif up:
         body += '<p class="note">This kit is up to date.</p>'
-    apps = [a for a in (state.get("apps") or []) if isinstance(a, dict) and KEY_NAME.match(str(a.get("name", "")))]
-    # What needs a look comes first, and the first line says how things stand.
-    order = {"down": 0, "other": 1, "answers": 2, "live": 3}
-    apps.sort(key=lambda a: (order.get(a.get("state"), 2), a["name"]))
-    off = [a for a in apps if a.get("state") in ("down", "other")]
-    if apps:
-        body += '<p class="sum %s">%s</p>' % ("err" if off else "ok", ("%d of %d apps need a look: %s." % (len(off), len(apps), ", ".join(escape(a["name"]) for a in off[:6]))) if off
-                                              else ("All %d apps are up and serving what was shipped." % len(apps) if len(apps) > 1 else "Your app is up and serving what was shipped."))
-    body += "<h3>What runs here</h3>" if apps else '<p class="note">Nothing has been shipped on this box yet. Ask for an app in a chat.</p>'
+    if not apps:
+        body += '<p class="note">Nothing has been shipped on this box yet. Ask for an app in a chat.</p>'
     confirm = request.GET.get("back", "")
-    for a in apps:
+    # An app that needs a look is a line of its own with what is wrong; the rest are their names, and a
+    # tap opens one: its address and its earlier versions.
+    for i, a in enumerate(apps):
+        if i == len(off):
+            body += '%s<div class="well">' % ('<h3>Up</h3>' if off else "")
         name, url = a["name"], str(a.get("url", ""))
         shown = re.sub(r"^https://", "", url).rstrip("/")
         st = a.get("state") if a.get("state") in ("live", "down", "other", "answers") else "answers"
         link = ('<p class="at"><a href="%s" rel="noopener noreferrer" target="_blank">%s</a></p>' % (escape(url), escape(shown))
                 if re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?/[^\s\"'<>]*", url) else "")
-        body += '<div class="app"><div class="top"><h2>%s</h2><p class="st %s">%s</p></div>%s' % (escape(name), st, escape(str(a.get("words", ""))[:120]), link)
+        up_now, words = i >= len(off), escape(str(a.get("words", ""))[:120])
+        if up_now:
+            body += '<details class="app" id="app-%s"%s><summary><h2>%s</h2></summary>%s%s' % (
+                escape(name), " open" if confirm.startswith(name + ":") else "", escape(name), link, "" if st == "live" else '<p class="note">%s</p>' % words)
+        else:
+            body += '<div class="app" id="app-%s"><div class="top"><h2>%s</h2><p class="st %s">%s</p></div>%s' % (escape(name), escape(name), st, words, link)
         vers = [v for v in (a.get("versions") or []) if isinstance(v, dict) and re.fullmatch(r"[0-9a-f]{7,40}", str(v.get("sha", "")))]
         if confirm.startswith(name + ":") and a.get("can_back"):
             v = next((v for v in vers if v["sha"] == confirm.split(":", 1)[1] and not v.get("live")), None)
@@ -787,9 +812,11 @@ def console_box(request):
             for v in vers:
                 when = escape(str(v.get("at", ""))[:10])
                 act = ('<span class="note">live now</span>' if v.get("live") else
-                       ('<a class="btn quiet" href="/studio/console/box/?back=%s:%s">Put this back</a>' % (escape(name), escape(v["sha"])) if a.get("can_back") and not working else ""))
+                       ('<a class="btn quiet" href="/studio/console/box/?back=%s:%s#app-%s">Put this back</a>' % (escape(name), escape(v["sha"]), escape(name)) if a.get("can_back") and not working else ""))
                 rows += '<div class="ver"><p>%s</p><p class="note">%s</p>%s</div>' % (escape(str(v.get("what") or "(no description)")), when, act)
-            body += "<details%s><summary>Versions</summary>%s</details>" % (" open" if confirm.startswith(name + ":") else "", rows)
+            body += rows if up_now else "<details%s><summary>Versions</summary>%s</details>" % (" open" if confirm.startswith(name + ":") else "", rows)
+        body += "</details>" if up_now else "</div>"
+    if len(apps) > len(off):
         body += "</div>"
     notices = [n for n in (state.get("notices") or []) if isinstance(n, dict)]
     if notices:
@@ -797,12 +824,10 @@ def console_box(request):
             '<li><b>%s</b>: %s<br><span class="note">%s · %s</span></li>' % (escape(str(n.get("app", ""))[:40]), escape(str(n.get("title", ""))[:120]),
                                                                            escape(str(n.get("message", ""))[:300]), _ago(int(n.get("at") or 0), now)) for n in notices[:10])
     body += ('<hr><form method="post">%s<button class="quiet" name="action" value="refresh">Look again now</button></form>'
-             '<p class="note">%s</p><a class="btn quiet" href="/studio/console/">Back to the console</a>'
+             '<p class="note">%s</p>'
              % (csrf, ("Looked %s." % _ago(at, now)) if at else "This box has not been looked at yet; it will be in a moment."))
     page = (SECOND_PAGE % body).replace("<title>Sign-in</title>", "<title>Your box</title>" + head).replace("</style>", BOX_CSS)
-    resp = _secure(HttpResponse(page))
-    resp["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-    return resp
+    return _plain_page(request, page)
 
 
 def upload_dir():

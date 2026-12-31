@@ -269,6 +269,8 @@ def handle(route):
                 state.setdefault("held_convs", []).append(route)  # answered later by the check: the list is slow to come
                 return
             out = convs()
+        elif p == "/find":
+            out = state.get("found") or {"ok": True, "found": []}
         elif p == "/messages":
             out = chat(conv, q)
         elif p == "/step":
@@ -847,6 +849,10 @@ with sync_playwright() as pw:
     page.click("#menu")
     page.wait_for_selector(".conv")
     rows = page.eval_on_selector_all(".conv", "els => els.map(e => [e.dataset.id, e.className, e.innerText, e.dataset.running || ''])")
+    drawn = [r[0] for r in rows]
+    heads = page.eval_on_selector_all("#convlist .dgroup", "els => els.map(e => e.textContent)")
+    check("the chats at work come first, under their own heading, and the rest by day", drawn == [B, A, C] and heads[0] == "Working" and len(heads) >= 2, (drawn, heads))
+    rows.sort(key=lambda r: [A, B, C].index(r[0]))
     check("the chat list shows the chats by name, the other one working, a cut off one as unfinished",
           len(rows) == 3 and "live" in rows[0][1] and "working" in rows[1][2] and rows[1][3] == "1"
           and "Homelab failover" in rows[2][2] and "unfinished" in rows[2][2], rows)
@@ -1373,8 +1379,9 @@ with sync_playwright() as pw:
     state["live"] = B
     page.wait_for_timeout(300)
     page.click("#menu")
-    page.wait_for_selector("#raw")
     page.wait_for_timeout(400)
+    page.click("#morerow")
+    page.wait_for_selector("#raw")
     page.click("#raw")
     page.wait_for_function("window.__socks.length === 1 && window.__socks[0].readyState === 1", timeout=8000)
     page.evaluate("window.__socks[window.__socks.length - 1].close(); document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online'));")
@@ -2059,8 +2066,62 @@ with sync_playwright() as pw:
         r.fulfill(status=200, content_type="application/json", body=json.dumps(convs()))
     up.wait_for_timeout(500)
     check("the rows of an open menu stay where they were drawn when the list comes back in another order",
-          drawn == [A, B, C] and up.evaluate(rows) == drawn, (drawn, up.evaluate(rows)))
+          sorted(drawn) == [A, B, C] and up.evaluate(rows) == drawn, (drawn, up.evaluate(rows)))
     state["reorder"] = False
+    # Finding a chat (ADR 0104): by name at once, then by what was said inside, each chat once; a
+    # search that failed says so.
+    state["found"] = {"ok": True, "found": [{"id": A, "title": NAMES[A], "yours": True, "at": LEFT, "line": "the list & the open mic"},
+                                            {"id": C, "title": NAMES[C], "yours": False, "at": LEFT, "line": "it moved <b>Open</b> mic night"}]}
+    up.fill("#find", "open mic")
+    up.wait_for_function("document.querySelectorAll('#convlist .conv.hit').length === 1", timeout=5000)
+    got = up.evaluate("() => [Array.from(document.querySelectorAll('#convlist .conv')).map(e => e.dataset.id), document.querySelector('.conv.hit .p').innerText, document.querySelectorAll('.conv.hit b, .conv.hit mark').length]")
+    state["found"] = {"ok": False, "error": "busy"}
+    up.fill("#find", "sold out")
+    up.wait_for_function("document.getElementById('convlist').innerText.indexOf('Could not look inside') >= 0", timeout=5000)
+    up.fill("#find", "")
+    check("a search lists chats by name, then chats where it was said, each once, with the line as written; a failed one says so and the list comes back when it is cleared",
+          got == [[A, C], "it moved <b>Open</b> mic night", 0] and up.evaluate(rows) == drawn, (got, up.evaluate(rows)))
+    # On a wide screen the chats stay beside the conversation when one is opened, and the menu button
+    # puts them away and brings them back.
+    up.set_viewport_size({"width": 1280, "height": 860})
+    beside = "() => { var r = document.getElementById('drawer').getBoundingClientRect(), c = document.getElementById('chatwrap').getBoundingClientRect(); return r.right > 100 && getComputedStyle(document.getElementById('drawer')).visibility === 'visible' && c.left >= r.right - 1; }"
+    up.wait_for_function(beside, timeout=5000)
+    up.click('.conv[data-id="%s"]' % A)
+    brand_is(A)
+    kept_there = up.evaluate(beside)
+    up.click("#menu")
+    up.wait_for_timeout(400)
+    away = up.evaluate(beside)
+    up.click("#menu")
+    up.wait_for_timeout(200)
+    check("on a wide screen the chats stay beside the conversation, and the menu button hides and shows them",
+          kept_there and not away and up.evaluate(beside) and up.evaluate("document.documentElement.scrollWidth") <= 1280, (kept_there, away))
+    # Notifications a browser blocks (ADR 0103): what went unheard is said, with where to allow them,
+    # "not now" puts it away, and the box is told which it is.
+    state["work"] = {"unheard": {"n": 163, "since": "2026-12-26"}}
+    nctx = browser.new_context(viewport={"width": 390, "height": 844})
+    np = nctx.new_page()
+    np.route("**/*", handle)
+    np.add_init_script("""Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { addEventListener: function () {}, register: function () { return new Promise(function () {}); },
+        ready: Promise.resolve({ pushManager: { getSubscription: function () { return Promise.resolve(null); } } }) } });
+      window.PushManager = window.PushManager || function () {}; window.Notification = { permission: 'denied' };
+      window.WebSocket = function () { this.readyState = 0; }; window.WebSocket.prototype.send = window.WebSocket.prototype.close = function () {};""")
+    np.goto("http://console.test/studio/console/")
+    np.wait_for_function("!document.getElementById('pushask').hidden", timeout=15000)
+    offer = [np.inner_text("#pushsay")]
+    np.click("#pushyes")
+    offer.append(np.inner_text("#pushsay"))
+    np.wait_for_timeout(300)
+    told = posted("/push/state")
+    np.click("#pushno")
+    gone = np.is_hidden("#pushask")
+    np.evaluate("localStorage.setItem('con.pushask', String(Date.now() - 8 * 86400000))")
+    np.reload()
+    np.wait_for_function("!document.getElementById('pushask').hidden", timeout=15000)
+    check("blocked notifications say how many reached nobody and where to allow them, the box is told, and not now lasts a week",
+          "163 notifications reached nobody since 26 December" in offer[0] and "allow" in offer[1] and gone and told and told[-1]["allowed"] == "denied" and told[-1]["subscribed"] is False, (offer, told, gone))
+    state["work"] = None
+    nctx.close()
     check("and the page raised no errors on the way", not uerr, uerr)
     uctx.close()
     dctx.close()

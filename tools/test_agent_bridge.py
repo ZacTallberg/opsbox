@@ -135,6 +135,10 @@ def talk():
     check("a long message arrives whole", said(a, long[-600:]) and answers(a)[-1] == "You said: " + long, [len(x) for x in answers(a)])
     msgs = c.messages(S) if hasattr(c, "messages") else None
     check("the page's own reading of the chat has both sides", msgs is None or "hello there" in json.dumps(msgs), msgs)
+    for words, yours in (("hello there", True), ("You said: hello there", False)):
+        f = c.find_chats(S, words)
+        check("search finds the chat by what the %s said" % ("owner" if yours else "agent"),
+              f["ok"] and any(x["id"] == a and x["line"] for x in f["found"]), f)
     return a
 
 

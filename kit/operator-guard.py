@@ -9,6 +9,9 @@ changes an ordinary step. Anything it cannot read is let through: it is a guard 
     or the log deleted (ADR 0010);
   - deleting under the backup mount (/mnt/nas);
   - formatting, wiping or repartitioning a disk.
+It answers one thing more (ADR 0103): a command Claude Code will not run without a person's yes, which
+is a delete it cannot check. The operator does not want to be asked (ADR 0021), so the answer was
+always no, three minutes later. Here it is no at once, with how to write it. It never says yes.
 """
 import json, os, re, sys
 
@@ -29,6 +32,18 @@ def deny(why):
                                              "permissionDecisionReason": why + " (refused by the console's guard, ADR 0040; "
                                              "if the operator asked for exactly this, tell him it needs his own hand)"}}))
     sys.exit(0)
+
+
+ASKED = ("Not run: this deletes something the check before it cannot read, and nobody is asked on this console. "
+         "Write it so that it can be read: every path out in full, with no variable, $(...), * or bash -c, as a "
+         "command of its own (print a mktemp path first, then use it written out). If it cannot be "
+         "written that way, leave it and say what you wanted removed.")
+
+
+def answer_question(data):
+    if data.get("tool_name") == "Bash" and data.get("permission_mode") == "bypassPermissions":
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                                 "decision": {"behavior": "deny", "message": ASKED}}}))
 
 
 def live_socket(args):
@@ -102,6 +117,8 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         return
+    if data.get("hook_event_name") == "PermissionRequest":
+        return answer_question(data)
     tool = data.get("tool_name", "")
     ti = data.get("tool_input") or {}
     if tool == "Bash":

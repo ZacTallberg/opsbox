@@ -318,6 +318,28 @@ check("a message is held while a chat's helpers are being stopped, and one that 
       held == {"ok": False, "error": "stopping"} and went == {"ok": True} and typed3 == [("@5", "after they have been")]
       and ("set-option", "-w", "-u", "-t", "@5", "@stopped") in keys3, (held, went, typed3, keys3))
 
+# ADR 0105: on a busy machine a chat that has just started draws what was typed only later, and drops the
+# Enter that came before it. The message looks gone, and sits in the box. Enter is pressed again, once it
+# shows, and never for words a stop put back, a stopped chat, or somebody else's half a sentence.
+def seen_off(screens, stopped=""):
+    """The keys pressed for "say hello" while the box shows each of `screens` in turn."""
+    left, keys = list(screens), []
+    at = "\n❯ \n"
+    def pane(t, lines=0):
+        now = left.pop(0) if len(left) > 1 else left[0]
+        return now if now.count("\n") > 2 else IDLE.replace(f"{RULE}{at}", f"{RULE}\n❯ {now}\n")
+    class Got:
+        returncode, stdout = 0, stopped
+    c3._pane, c3._tmux = pane, lambda *a, **kw: (keys.append(a[-1]) if a[0] == "send-keys" else None) or Got()
+    c3.SEE_OFF = 0.12
+    c3._see_off("@5", "say hello", every=0.01)
+    return keys
+busy = "\n❯ say hello\n\n* Working… (1s · ↓ 1 tokens)\n\n" + f"{RULE}\n❯ \n{RULE}\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt\n"
+got = [seen_off(["", "", "say hello", ""]), seen_off([busy, "say hello"]), seen_off(["say hello", "", "say hello"]),
+       seen_off(["say hello"], stopped="1"), seen_off(["half a sentence of his"]), seen_off(["", "[Pasted text #1 +12 lines]", ""])]
+check("a message a slow chat drew late, its Enter lost, is sent; one that went, was stopped or is not ours is left alone",
+      got == [["Enter"], [], ["Enter"], [], [], ["Enter"]], got)
+
 # tmux not answering which windows there are is not "there are none".
 listing = c._windows
 real_tmux_fake = c._tmux
