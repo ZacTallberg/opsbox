@@ -3296,7 +3296,8 @@ def _feed(st, o):
         a = o.get("attachment") or {}
         # Messages sent while a turn is running are absorbed mid-turn and recorded as a
         # queued_command attachment, not a user entry; without this they vanish from the chat.
-        if a.get("type") == "queued_command" and a.get("commandMode", "prompt") == "prompt":
+        # One from another chat's agent is recorded the same way, marked as a peer's: never his words.
+        if a.get("type") == "queued_command" and a.get("commandMode", "prompt") == "prompt" and _typed(a):
             txt = _clean_user(a.get("prompt") if isinstance(a.get("prompt"), str) else _text_of(a.get("prompt")))
             if txt:
                 out.append({"role": "user", "text": txt, "midturn": True, "at": _at(o)})
@@ -6861,7 +6862,7 @@ def watchdog_loop():
 # running. On 2026-12-31 that was 127 looks at once at the same records, and none ever finished.
 # So one look of a kind runs at a time, and all who ask during it share the next one, which begins
 # after they asked: nobody is shown something older than their question.
-_LOOKS = {}
+_SHARED = {}
 _LOOKS_LOCK = threading.Lock()
 LOOK_WAIT = 25  # seconds one who shares a look waits for it (nginx gives up at 30)
 
@@ -6874,7 +6875,7 @@ def together(key, make, wait=None):
     wait = LOOK_WAIT if wait is None else wait
     mine = {"done": threading.Event(), "out": None, "fault": None}
     with _LOOKS_LOCK:
-        at = _LOOKS.setdefault(key, {"run": None, "next": None})
+        at = _SHARED.setdefault(key, {"run": None, "next": None})
         before = at["run"]
         if before is None:
             at["run"] = share = mine
@@ -6907,7 +6908,7 @@ def together(key, make, wait=None):
     finally:
         with _LOOKS_LOCK:
             if at["next"] is None:
-                _LOOKS.pop(key, None)
+                _SHARED.pop(key, None)
         mine["done"].set()
 
 

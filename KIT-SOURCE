@@ -1,8 +1,8 @@
 # These files are made from the console this kit came out of, at the commit below, by its
 # tools/export-opsbox.sh. Do not edit them here: tools/check-console.sh refuses a copy that
 # does not match. A change belongs upstream, and the next export brings it.
-commit 8c9f5aa
-eb397dfc3c32b7a5ac03fd117417194c258fa8660deeec71ff7ff19bcd9c2b65  kit/console_api.py
+commit 6a2e6dd
+b305964ce52787ded45b2836ce7ed9c1f87f2f05150aa843421b3c18269eeccc  kit/console_api.py
 96e20ff54fff8b8bd2e0a1171c92b8fde63b6583dabd4f7b1f547cd5df2524e6  kit/term_server.py
 b8be06f6051020baa8481e14efe24b45ac1d9d62008956d74adc317aca0504f3  kit/claude-launch.sh
 316eebe6bcc7aba0b8918e400e4f146dc8259225c09b2ed40f68f163b68f7d68  kit/claude-relay.py
@@ -43,7 +43,7 @@ cb5ae497452f554627a6b41284e7abf509b6a3dd8c5dd3468dd1f7f82fcfe4ab  console/studio
 f55bfb3e30f41b307548bc792edee5f32c089f1bab8df2de4a019ea5361562dc  console/studio/static/studio/console-sw.js
 15fabce5b65898b32b03f5ed25e9f891a729ad4c0d6d877110a7744aa847a894  console/studio/static/studio/vendor/marked.min.js
 aaf5b285046aa3a9ac0c70611ed7f01fd0177b9b57fcadfc2a677518b6aa4e42  console/studio/static/studio/vendor/purify.min.js
-e8d8bcea2d3afe24335271e170b92b506f10404e0182522a7ed2737a4affaf39  tools/test_console_queue.py
+aa16b2b723addce6b4bdf4f41817fd4b3dbceca4661b9bb3afd85b979f5b5e4e  tools/test_console_queue.py
 0870f655ab20ba27555a3caa3636a9787fb4dd31d2c8a67185a0b85b59e2d4a8  tools/test_console_chats.py
 1ab50930afe75c26cf8c30ad637fada8ea4088214cf0d35e586feea4d5b491fc  tools/test_console_windows.py
 fe1937de50c1c22702fb71fa06ae0522cb08d4879208df23ab465f8e74137ac4  tools/test_console_hooks.py

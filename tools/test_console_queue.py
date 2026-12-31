@@ -481,6 +481,13 @@ bad += not ok
 print(("ok  " if ok else "FAIL"), f"a turn's changes are sent up to their limit, lines that did not change counted too, and it says how many are left off: {sent_lines} lines sent")
 steps_record(turn_rows)
 c.chat("u-test")
+# 2026-12-31: a message from another chat's agent, taken in mid-turn, was drawn as the operator's own (77 of them).
+heard = {"out": [], "asked": True, "steps": {}, "off": 0, "tail": {"open": False, "stopped": False, "at": 0}}
+for words, whose in (("please leave that file to me", {"origin": {"kind": "peer"}, "isMeta": True}), ("make it blue", {"origin": {"kind": "human"}})):
+    c._feed(heard, {"type": "attachment", "timestamp": "2026-12-31T05:06:54Z", "attachment": dict(whose, type="queued_command", commandMode="prompt", prompt=words)})
+ok = [m["text"] for m in heard["out"]] == ["make it blue"]
+bad += not ok
+print(("ok  " if ok else "FAIL"), "a message taken in mid-turn is shown as the operator's only when it is his, not one from another chat's agent", "" if ok else heard["out"])
 # A message sent to a helper while it works is a row of its record with no steps in it.
 sent_to = side({"type": "attachment", "timestamp": "2026-12-18T12:00:03.500Z", "attachment": {"type": "queued_command", "prompt": "also look at the gigs"}})
 with open(os.path.join(sub, "agent-ab12cd34.jsonl"), "w", encoding="utf-8") as f:
