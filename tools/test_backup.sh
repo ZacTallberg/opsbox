@@ -201,9 +201,10 @@ check "  repositories, saved keys, conversations and notes" "$([ -d "$box/srv/gi
 check "  the app's data and settings, without the old database address" "$([ "$(q "$D/shop/db.sqlite3" 'select x from t')" = "PLAINWORD first" ] && grep -q '"COLOR": "red"' "$box/fake/shop/settings" && ! grep -q DATABASE_URL "$box/fake/shop/settings" && echo ok)" "$(cat "$box/fake/shop/settings")"
 check "  the app shipped at the commit that was live, its postgres filled" "$(grep -q 'work/shop --app shop --port 5000 --postgres --public --commit abc1234' "$box/shipped" && [ "$(cat "$box/pg-shop-db")" = "table rows one" ] && echo ok)" "$(cat "$box/shipped") $(cat "$box/pg-shop-db")"
 check "  the console has its owner back" "$([ "$(q "$D/ops/db.sqlite3" 'select x from u')" = owner ] && grep -q console-secret "$box/fake/ops/settings" && echo ok)"
-echo TOKEN=newer > "$box/etc/opsbox/claude.env"; echo newer > "$box/etc/console-keys/k"; echo '{"said":"newer"}' > "$box/home/no-such-agent/.claude/projects/p/c.jsonl"
+echo TOKEN=newer > "$box/etc/opsbox/claude.env"; echo newer > "$box/etc/console-keys/k"; echo '{"id":2}' > "$box/etc/cloudflared/x.json"; echo '{"said":"newer"}' > "$box/home/no-such-agent/.claude/projects/p/c.jsonl"
 out=$(B restore-box --from "$place" --run "$first" --key-file "$t/key"); had=$(grep -rl newer "$box/var/lib/dokku/data/before-restore" | sed 's#.*/box-[^/]*/##' | sort | tr '\n' ' ')
 check "  run again, what it replaces is kept: settings, keys and conversations" "$([ "$had" = "console-keys/k home/.claude/projects/p/c.jsonl settings/claude.env " ] && echo ok)" "$had $out"
+check "  and the tunnel this computer has stays" "$(grep -q 2 "$box/etc/cloudflared/x.json" && has "$out" "tunnel of its own")" "$out"
 out=$(B); rc=$?; check "and it goes on with the same copies" "$([ $rc = 0 ] && [ "$(B list | wc -l)" -ge 1 ] && echo ok)" "$rc $out"
 
 # --- the owner at a terminal: a place typed in, and the key of the copies already there ---

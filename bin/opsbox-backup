@@ -463,11 +463,12 @@ restore_box() {
     [ ! -d "$P/etc/console-keys" ] || cp -a "$P/etc/console-keys" "$keep/"
     mkdir -p "$P/etc/console-keys"; cp -a "$t$P/etc/console-keys/." "$P/etc/console-keys/"
   fi
-  if [ -d "$t$P/etc/cloudflared" ] && ! ls "$P"/etc/cloudflared/*.json "$P"/etc/cloudflared/tunnel-token.env >/dev/null 2>&1; then
+  if has_tunnel "$P/etc/cloudflared"; then todo+=("This box has a tunnel of its own and keeps it: sudo opsbox-setup tunnel verify")
+  elif has_tunnel "$t$P/etc/cloudflared"; then
     mkdir -p "$P/etc/cloudflared"; chmod 755 "$P/etc/cloudflared"; cp -a "$t$P/etc/cloudflared/." "$P/etc/cloudflared/"
     if [ -e "$P/etc/cloudflared/tunnel-token.env" ]; then todo+=("With the old computer switched off, start its tunnel here: sudo opsbox-setup tunnel token")
     else todo+=("With the old computer switched off, start its tunnel here: sudo opsbox-setup tunnel login, then sudo opsbox-setup tunnel create"); fi
-  else todo+=("This box has a tunnel of its own, so the old one was left out: sudo opsbox-setup tunnel verify"); fi
+  else todo+=("The copy holds no tunnel. To give this box one: docs/HUMAN-STEPS.md, step 2"); fi
 
   echo "==> conversations and notes"
   x="$t$P/home/$was"
@@ -517,6 +518,7 @@ restore_box() {
   echo "What this computer had in their place is kept. When you are sure, remove it: sudo rm -r $keep"
   echo "Still to do:"; printf '  - %s\n' "${todo[@]}"
 }
+has_tunnel() { [ -e "$1/tunnel-token.env" ] || compgen -G "$1/*.json" >/dev/null; }
 as_agent() { if [ -n "$P" ]; then HOME="$AHOME" bash -c "$1"; else sudo -u "$AGENT" -H bash -lc "$1"; fi; }
 
 # --- setting it up ---
