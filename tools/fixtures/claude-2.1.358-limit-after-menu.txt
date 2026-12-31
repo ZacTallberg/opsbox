@@ -1,0 +1,13 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Fable 5.2 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Say ok.
+  ⎿  You've hit your Fable limit · resets Jan 4, 2027, 10pm (UTC)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents                tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking

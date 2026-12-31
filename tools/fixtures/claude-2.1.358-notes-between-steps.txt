@@ -1,0 +1,29 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.5 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Before each step write one sentence saying what you will do. Steps: bash: sleep 3; then bash: echo two; then bash: sleep 12; then reply DONE.
+
+● I'll run a 3-second sleep first.
+
+● Bash(sleep 3)
+  ⎿  (No output)
+
+● I'll echo "two" next.
+
+● Bash(echo two)
+  ⎿  two
+
+● I'll sleep for 12 seconds now.
+
+● Bash(sleep 12)
+  ⎿  Running…
+
+✶ Forming… (8s · ↓ 276 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt            tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking

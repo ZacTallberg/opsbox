@@ -1,0 +1,20 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.5 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Use the Read tool on /tmp/probe/outside.txt and tell me its one word.
+
+  Read 1 file (ctrl+o to expand)
+
+∷ Auto mode allowed a read outside the working directories · set permissions.blockReadsOutsideWorkingDirectories to true in settings to block such reads
+
+● The file's one word is hello.
+
+✻ Cooked for 3s · done 7:25 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                                                                                              ○ low · /effort

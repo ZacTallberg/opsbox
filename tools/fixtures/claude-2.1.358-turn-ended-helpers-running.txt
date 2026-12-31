@@ -1,0 +1,30 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.5 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Start 3 background subagents (Agent tool, run_in_background) in one message; each must run the bash command: sleep 40; then answer ok. After starting them, run bash: sleep 6.
+  Then end your turn with the word STARTED.
+
+● 3 background agents launched (↓ to manage)
+   ├ Sleep then ok
+   ├ Sleep then ok
+   └ Sleep then ok
+
+● Bash(sleep 6)
+  ⎿  (No output)
+
+● STARTED
+
+✻ Waiting for 3 background agents to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage                 tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+
+  ● main
+  ◯ general-purpose  Sleep then ok                                                                                                                            11s · ↓ 29.4k tokens
+  ◯ general-purpose  Sleep then ok                                                                                                                            10s · ↓ 29.4k tokens
+  ◯ general-purpose  Sleep then ok                                                                                                                            10s · ↓ 29.4k tokens
