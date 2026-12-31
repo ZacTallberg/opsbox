@@ -554,9 +554,12 @@ asked_for = []
 c._name_it = lambda d: (asked_for.append(d["first"]), "Chat fixes")[1]
 c.TITLES = os.path.join(os.environ["HOME"], "titles.json")
 record(rows[:3])
-named, again = c.namer_step(), c.namer_step()
+named = c.namer_step()
+while c.namer_step():
+    pass
+again = asked_for.count("fix the chats") > 1
 ok = done_d["open"] is False and done_d["first"] == "fix the chats" and done_d["answer"] == "Fixed and live." and cut_d["open"] is True \
-    and named is True and again is False and asked_for == ["fix the chats"] and c._title("cccc-3333") == "Chat fixes"
+    and named is True and again is False and c._title("cccc-3333") == "Chat fixes"
 bad += not ok
 print(("ok  " if ok else "FAIL"), "a record's digest tells finished from unfinished, and a chat is named once")
 # While the console's own model is spent, a name and a notification's words come from the one the
@@ -570,12 +573,13 @@ spent_name = real_asks["name"]({"first": "mend the boat", "ask": "", "answer": "
 with open(c.TITLES, "w") as f:
     json.dump({"cccc-3333": {"tried": int(time.time()) - 5 * 3600, "failed": 3}}, f)
 c._TITLES.clear()
+record(rows[:2])  # its first turn has answered nothing yet: a chat is named from its first message (ADR 0104)
 retried = c.namer_step()
 c._TITLES.clear()
 c._claude_p, c.FALLBACK = keep_ask, keep_fb
 ok = spent_name == "Boat repairs" and asked_models[-1] == "claude-opus-5-6" and retried is True and c._title("cccc-3333") == "Chat fixes"
 bad += not ok
-print(("ok  " if ok else "FAIL"), f"a chat is named while the first model is spent, and one that failed three times is tried again: {spent_name} {asked_models} {retried}")
+print(("ok  " if ok else "FAIL"), f"a chat is named while the first model is spent, and one that failed three times is tried again while its first turn still runs: {spent_name} {asked_models} {retried}")
 code = "here it is: 9f8e7d6c5b4a39281706f5e4d3c2b1a0ffee, use it in /srv/git/some-long-repository-name-2026/x"
 record([dict(rows[0], message={"content": code})] + rows[1:3])
 under = c._title_and_preview(os.path.join(c._PROJ, "cccc-3333.jsonl"))[1]
@@ -1940,12 +1944,12 @@ c._owner = lambda sid: "u-other" if sid == "theirs" else ""
 c._title = lambda sid: sid
 said_row = lambda kind, content: {"type": kind, "message": {"role": kind, "content": content}, "timestamp": "2026-12-30T10:00:00Z"}
 record_of("asked", said_row("user", "Move the Puck \"quota\" to Tuesday"), said_row("assistant", [{"type": "text", "text": "Done."}]))
-record_of("answered", said_row("user", "hello"), said_row("assistant", [{"type": "text", "text": "The puck \"quota\" is on Tuesday."}]))
+record_of("answered", said_row("user", "hello"), said_row("assistant", [{"type": "text", "text": "- **Fixed:**\n- the puck \"quota\" is on `Tuesday`."}]))
 record_of("printed", said_row("user", [{"type": "tool_result", "tool_use_id": "t", "content": "puck \"quota\""}]))
 for sid in ("theirs", "open-elsewhere"):
     record_of(sid, said_row("user", "puck \"quota\""))
 found = {f["id"]: (f["yours"], f["line"]) for f in c.find_chats("u-test", "puck  \"QUOTA\"")["found"]}
-ok = set(found) == {"asked", "answered"} and found["asked"][0] and not found["answered"][0] and "Puck" in found["asked"][1] \
+ok = set(found) == {"asked", "answered"} and found["asked"][0] and not found["answered"][0] and "Puck" in found["asked"][1] and found["answered"][1] == "Fixed: the puck \"quota\" is on Tuesday." \
     and c.find_chats("u-test", "nobody said this")["found"] == []
 bad += not ok
 print(("ok  " if ok else "FAIL"), f"a search finds the chats where words were said, by the admin or in an answer, and no other: {found}")

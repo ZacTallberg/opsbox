@@ -6,7 +6,7 @@
 #   sudo install/40-console.sh              all of it; safe to run again
 #   sudo install/40-console.sh password     HUMAN: set the operator's console password (asked at the terminal, hidden)
 #
-# SKIP_BROWSER=1 skips the real-browser page check during the first ship (it pulls a 2 GB image).
+# SKIP_BROWSER=1 skips the real-browser page check during the first ship (it pulls a 2 GB image); a signed release runs none of the kit's own checks.
 . "$(dirname "$0")/lib.sh"
 need_root
 load_conf
@@ -36,12 +36,15 @@ upstream=$(git -C "$OPSBOX_REPO" remote get-url origin 2>/dev/null || true)
 [ -z "$(git -C "$OPSBOX_REPO" status --porcelain)" ] || warn "this checkout has uncommitted changes: only what is committed is installed"
 git -C "$OPSBOX_REPO" push -q /srv/git/opsbox.git HEAD:refs/heads/main 2>/dev/null \
   || note "the mirror already has commits this checkout does not: leaving the mirror as it is"
+# The releases' signatures go along: with one, the ship knows this version has passed its checks (docs/ADR/K018).
+git -C "$OPSBOX_REPO" push -q /srv/git/opsbox.git 'refs/tags/r*:refs/tags/r*' 2>/dev/null || true
 git --git-dir=/srv/git/opsbox.git symbolic-ref HEAD refs/heads/main
 chgrp -R gitops /srv/git/opsbox.git && chmod -R g+rwX /srv/git/opsbox.git
 W=/home/$AGENT/work/opsbox
 if [ ! -d "$W/.git" ]; then
   sudo -u "$AGENT" -H git clone -q /srv/git/opsbox.git "$W"
 else
+  sudo -u "$AGENT" -H git -C "$W" fetch -q origin 'refs/tags/r*:refs/tags/r*' 2>/dev/null || true
   sudo -u "$AGENT" -H git -C "$W" pull -q --ff-only || warn "$W could not fast-forward (the agent has local work there): left as it is"
 fi
 case "$upstream" in
@@ -69,7 +72,7 @@ cfg TIME_ZONE "${OPSBOX_TIME_ZONE:-UTC}"
 # The agent's own folders exist before the app's container first writes beside them.
 bash "$kit/kit/bringup.sh" >/dev/null 2>&1 || true
 
-say "build, check and ship the console app (the agent's own script; the first run builds images and takes a few minutes)"
+say "build, check and ship the console app (the agent's own script; the first run takes a few minutes)"
 sudo -u "$AGENT" -H env SKIP_BROWSER="${SKIP_BROWSER:-0}" "$W/tools/ship-console.sh" app 2>&1 | sed 's/^/    /'
 [ "${PIPESTATUS[0]}" = 0 ] || die "the console app did not ship: the lines above say which check failed"
 

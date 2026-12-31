@@ -267,7 +267,8 @@ def _noted(folder, name):
         return {}
     chat = str(d.get("chat") or "")
     return {"chat": chat if CHAT.match(chat) else "", "title": _squash(str(d.get("title") or ""), 200).replace("\n", " "),
-            "note": _squash(str(d.get("note") or ""), 400)}
+            "note": _squash(str(d.get("note") or ""), 400),
+            "opens": str(d.get("opens") or "") if re.match(r"^https://[^\s\"<>\\]+$", str(d.get("opens") or "")) else ""}
 
 
 def _when(at, now):
@@ -451,7 +452,14 @@ def console_file(request, name):
 
     A page shown is paper, not a program: the policy gives it no scripts, no forms, no requests of
     its own and an origin that is not this site's, so nothing in a file the agent wrote can act
-    with the operator's session."""
+    with the operator's session.
+
+    A note left for someone else (`outbox --opens <address>`, ADR 0107) sends anyone who is not signed
+    in here on to that address: the operator texts them this file's own link, and it works for them."""
+    if not request.user.is_authenticated and request.method == "GET" and _one(name) is not None:
+        opens = _noted(outbox_dir() / ".meta", name).get("opens")
+        if opens:
+            return _secure(redirect(opens))
     denied = _admin_only(request)
     if denied:
         return denied

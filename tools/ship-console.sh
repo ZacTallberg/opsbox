@@ -23,7 +23,32 @@ flock -n 9 || { echo "==> another chat is shipping the console: waiting for it t
 git fetch -q origin
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "push first: HEAD is not origin/main (pull if someone else shipped)" >&2; exit 1; }
 sha=$(git rev-parse --short=7 HEAD)
-"$repo/tools/check-console.sh"
+# What passed is not asked again (docs/ADR/K018). A release its makers signed passed every check before
+# it was signed; a version that passed here (the `app` half of this very ship) has too. The kit's checks
+# are about its code, not this box, and a slow box can fail one that waits on a clock. A version changed
+# here is neither, and runs them all. The ship and the bring-up still prove what is live, on this box.
+signers="${OPSBOX_SIGNERS:-/etc/opsbox/release-signers}"
+signed_release() {  # the signed release HEAD is, exactly; nothing when it is not one
+  local tag
+  [ -s "$signers" ] || return 1
+  while read -r tag; do
+    [ -n "$tag" ] || continue
+    git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$(git rev-parse "$tag")" >/dev/null 2>&1 \
+      && { echo "${tag##*/}"; return 0; }
+  done < <(git for-each-ref --points-at HEAD --format='%(refname)' refs/tags/ refs/upstream-tags/)
+  return 1
+}
+passed="$HOME/.local/state/opsbox-passed"
+if release=$(signed_release); then
+  echo "==> $release, signed by the kit's makers, who ran its checks: building it"
+  "$repo/tools/check-console.sh" --image
+elif [ "$(cat "$passed" 2>/dev/null)" = "$(git rev-parse HEAD)" ]; then
+  echo "==> $sha passed the kit's checks here already"
+  "$repo/tools/check-console.sh" --image
+else
+  "$repo/tools/check-console.sh"
+  mkdir -p "$(dirname "$passed")"; git rev-parse HEAD > "$passed"
+fi
 
 if [ "$what" = app ]; then
   # check-console.sh built $app:$sha from a clean export. The pipeline puts it live, confirms the

@@ -668,14 +668,32 @@ BOX_CSS = ("main{max-width:60rem}hr+form{max-width:20rem}.app{border-top:1px sol
            ".st.live{color:var(--good)}.st.down,.st.other{color:var(--bad)}.st.answers{color:var(--muted)}"
            ".sum{font-family:\"playfair\",Georgia,serif;font-size:clamp(1.7rem,7.4vw,2.6rem);line-height:1.14;letter-spacing:-.015em;margin:0 0 22px;color:var(--ink);text-wrap:balance}.sum.err{color:var(--bad)}"
            "h3{font-family:\"playfair\",Georgia,serif;font-style:italic;font-weight:400;font-size:1.3rem;color:var(--muted);margin:30px 0 8px}h3.err{color:var(--bad)}"
-           ".well{display:grid;grid-template-columns:repeat(auto-fill,minmax(9.4rem,1fr));column-gap:22px}.well .app{padding:0}.well .app[open]{grid-column:1/-1;padding-bottom:14px}"
+           "ul.plain+details>summary{cursor:pointer;color:var(--muted);padding:6px 0 10px}.well{margin-top:22px;display:grid;grid-template-columns:repeat(auto-fill,minmax(9.4rem,1fr));column-gap:22px}.well .app{padding:0}.well .app[open]{grid-column:1/-1;padding-bottom:14px}"
            ".well summary{display:flex;align-items:center;min-height:52px;list-style:none;cursor:pointer}.well summary::-webkit-details-marker{display:none}"
            ".well summary h2{font-size:1.32rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.well summary:hover h2{color:var(--link)}.well .app[open] summary h2{font-size:1.9rem}"
            ".ver{border-left:2px solid var(--line2);padding:2px 0 2px 14px;margin:12px 0;max-width:38rem}"
            ".ver p{margin:0 0 4px}.ver a.btn{width:auto;display:inline-block;min-height:44px;padding:9px 18px;font-size:.92rem;margin:4px 0 6px}ul.plain{list-style:none;padding:0;margin:0 0 6px;max-width:38rem}"
            "ul.plain li{border-left:2px solid var(--line2);padding:2px 0 2px 14px;margin:0 0 12px;color:var(--ink2)}ul.plain li.wrong{border-color:var(--bad)}"
+           "details.fine{margin:0 0 30px}details.fine>summary{cursor:pointer;padding:8px 0;color:var(--muted)}details.fine>ul.plain{margin-top:10px}"
            ".app>details>summary{cursor:pointer;padding:10px 0;color:var(--muted)}.card{border:1px solid var(--line2);border-radius:18px;padding:18px 18px 8px;margin:18px 0;max-width:34rem}.again{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}"
            ".again p{margin:0}.again button{width:auto;min-height:44px;padding:0;border:0;color:var(--link);background:none;margin:0}</style>")
+
+
+# What each check of the machines is called on the page; the first that begins the check's own name counts.
+MACHINE_NAMES = (("disk-space", "Disk space"), ("writes-", "How much is written to the disk"), ("disk-", "The disk's health"),
+                 ("backup-reads", "The copy reads back"), ("backup", "The nightly copy"), ("work-copy", "Work in progress"),
+                 ("droplet-copy", "The droplet's copy"), ("droplet", "The droplet's pages"), ("nas", "The NAS"),
+                 ("core", "Tunnels, nginx and docker"))
+
+
+def _stamp_words(m):
+    """A copy's folder name (20261230T0440Z) as a date somebody can read."""
+    from datetime import datetime
+    try:
+        t = datetime.strptime(m.group(1), "%Y%m%dT%H%M")
+    except ValueError:
+        return m.group(0)
+    return "%d %s, %s UTC" % (t.day, t.strftime("%B"), t.strftime("%H:%M"))
 
 
 def console_box(request):
@@ -769,8 +787,12 @@ def console_box(request):
     found = [x for x in (health.get("found") or []) if isinstance(x, dict) and x.get("level") in ("ok", "warn", "bad")]
     if found:
         def line(x):
-            return '<li%s><b>%s</b><br>%s</li>' % (' class="wrong"' if x["level"] == "bad" else "",
-                                                   escape(str(x.get("key", "")).replace("-", " ").capitalize()), escape(str(x.get("text", ""))))
+            key, words = str(x.get("key", "")), str(x.get("text", ""))
+            name = next((n for start, n in MACHINE_NAMES if key.startswith(start)), key.replace("-", " ").capitalize())
+            words = re.sub(r"\b(\d{8}T\d{4})Z\b", _stamp_words, words)
+            words = re.sub(r"\b0 hours ago\b", "within the hour", words)
+            words = words[:1].upper() + words[1:]
+            return '<li%s><b>%s</b><br>%s</li>' % (' class="wrong"' if x["level"] == "bad" else "", escape(name), escape(words))
         look = sorted((x for x in found if x["level"] != "ok"), key=lambda x: x["level"] != "bad")
         fine = [x for x in found if x["level"] == "ok"]
         body += "<h3>The machines</h3>"
@@ -778,7 +800,7 @@ def console_box(request):
             body += '<p class="err">The look at the machines has stopped: this is from %s.</p>' % _ago(int(health.get("at") or 0), now)
         body += ('<ul class="plain">%s</ul>' % "".join(line(x) for x in look)) if look else '<p class="ok">All %d checks are fine.</p>' % len(fine)
         if fine:
-            body += '<details><summary>%d fine</summary><ul class="plain">%s</ul></details>' % (len(fine), "".join(line(x) for x in fine))
+            body += '<details class="fine"><summary>%d fine</summary><ul class="plain">%s</ul></details>' % (len(fine), "".join(line(x) for x in fine))
     up = state.get("update") if isinstance(state.get("update"), dict) else None
     if up and up.get("behind") and re.fullmatch(r"[0-9a-f]{40}", str(up.get("version", ""))) and not working:
         n = int(up["behind"])

@@ -4,6 +4,7 @@
 # server, the app's sign-in, console, upload, outbox and single sign-on paths in a freshly built image,
 # and the page in a real browser at phone size. Needs git, tmux, python3 and docker; no settings file.
 #   tools/check-console.sh            all of it
+#   tools/check-console.sh --image    no checks: only the image, for a version that has passed them (docs/ADR/K018)
 #   SKIP_BROWSER=1 tools/check-console.sh   without the browser check (no Playwright image to pull)
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +13,13 @@ D() { if [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1; then docker "$@"; el
 tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:?}"' EXIT
 at=$(git -C "$repo" rev-parse HEAD)   # what is checked, whatever is committed while this runs
 git -C "$repo" archive "$at" | tar -x -C "$tmp"
+sha=$(git -C "$repo" rev-parse --short=7 "$at")
+build_image() {
+  echo "$sha" > "$tmp/console/app/build_sha.txt"
+  mkdir -p "$tmp/console/notices" && cp "$tmp/THIRD-PARTY.md" "$tmp/console/notices/" && cp -R "$tmp/licenses" "$tmp/console/notices/"
+  D build -q -t "$app:$sha" "$tmp/console" >/dev/null
+}
+if [ "${1:-}" = --image ]; then build_image; echo "image $app:$sha is built"; exit 0; fi
 echo "==> the files made from the upstream console are as they were made (KIT-SOURCE)"
 n=0
 while read -r sum f; do
@@ -161,13 +169,12 @@ python3 "$tmp/tools/test_console_queue.py" "$tmp/kit/console_api.py"
 python3 "$tmp/tools/test_console_chats.py" "$tmp/kit/console_api.py"
 echo "==> one window per chat, on a scratch tmux server (docs/ADR/0006)"
 python3 "$tmp/tools/test_console_windows.py" "$tmp/kit/console_api.py" "$tmp/kit/claude-launch.sh"
+echo "==> only a release its makers signed is shipped without these checks (docs/ADR/K018)"
+bash "$tmp/tools/test_signed_ship.sh" "$tmp/tools/ship-console.sh"
 echo "==> ship pipeline and per-chat working copies"
 bash "$tmp/tools/test_ship.sh" "$tmp/kit"
 echo "==> app image: sign-in, console, upload, outbox, single sign-on"
-sha=$(git -C "$repo" rev-parse --short=7 "$at")
-echo "$sha" > "$tmp/console/app/build_sha.txt"
-mkdir -p "$tmp/console/notices" && cp "$tmp/THIRD-PARTY.md" "$tmp/console/notices/" && cp -R "$tmp/licenses" "$tmp/console/notices/"
-D build -q -t "$app:$sha" "$tmp/console" >/dev/null
+build_image
 # With COOKIE_PREFIX=__Host-, as a box whose console takes cookies no neighbour can set (docs/ADR/K012).
 D run --rm -e SECRET_KEY=check -e DEBUG=0 -e APP_HOST=ops.check.test -e ALLOWED_HOSTS='*' -e REQUIRE_SECOND_STEP=0 -e COOKIE_PREFIX=__Host- \
   -e SSO_TARGETS=shop=https://shop.check.test/sso/ -w /app -v "$repo/tools/check_console_app.py:/check.py:ro" \

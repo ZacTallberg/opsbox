@@ -26,14 +26,23 @@ FLEET="${BOX_HEALTH_FLEET:-}"
 # Megabytes of memory still available under which it is worth a word. A small box sets its own.
 MEM_WARN_MB="${MEM_WARN_MB:-3072}"
 if [ "${1:-}" = writers ]; then
-  # A process's count includes its finished children, so a service that forks to write (Redis) shows whole.
-  for p in /proc/[0-9]*; do
-    w=$(awk '/^write_bytes/ {print $2}' "$p/io" 2>/dev/null) || continue
-    [ -n "$w" ] && [ "$w" -ge 1073741824 ] || continue
-    printf '%6d GB  %-7s %s\n' $((w / 1073741824)) "${p#/proc/}" "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | cut -c1-90)"
-  done | sort -rn | head -15
-  awk '{printf "since the box started %.1f days ago: %.0f GB written in all\n", up / 86400, $7 * 512 / 1e9}' up="$(cut -d. -f1 /proc/uptime)" \
-    "/sys/block/$(lsblk -dn -o NAME,TYPE | awk '$2 == "disk" {print $1; exit}')/stat" 2>/dev/null
+  # The kernel's own count for each service, on the disk the system is on. What a service that has since
+  # gone wrote (a container that was removed) stays in its parent's count and is said as one line.
+  root_disk=$(lsblk -nlso NAME,TYPE "$(findmnt -no SOURCE /)" 2>/dev/null | awk '$2 == "disk" {print $1; exit}')
+  dev=$(cat "/sys/block/$root_disk/dev" 2>/dev/null); cg=/sys/fs/cgroup
+  wrote() { awk -v d="$dev" '$1 == d {for (i = 2; i <= NF; i++) if (sub(/^wbytes=/, "", $i)) print $i}' "$1/io.stat" 2>/dev/null; }
+  sum=0; rows=""
+  for c in "$cg"/system.slice/*/ "$cg"/user.slice/; do
+    w=$(wrote "${c%/}"); w=${w:-0}; sum=$((sum + w)); [ "$w" -ge 1000000000 ] || continue
+    n=$(basename "$c"); id=${n#docker-}
+    [ "$id" = "$n" ] || n=$(docker inspect -f '{{.Name}}' "${id%.scope}" 2>/dev/null || echo "$n")
+    rows+=$(printf '%6d GB  %s' $((w / 1000000000)) "${n#/}")$'\n'
+  done
+  all=$(( $(wrote "$cg/system.slice" || echo 0) + $(wrote "$cg/user.slice" || echo 0) + 0 ))
+  [ $((all - sum)) -lt 1000000000 ] || rows+=$(printf '%6d GB  services and containers that are gone now' $(((all - sum) / 1000000000)))$'\n'
+  printf '%s' "$rows" | sort -rn | head -15
+  awk '{printf "since the box started %.1f days ago: %.0f GB written to %s in all\n", up / 86400, $7 * 512 / 1e9, d}' \
+    d="$root_disk" up="$(cut -d. -f1 /proc/uptime)" "/sys/block/$root_disk/stat" 2>/dev/null
   exit 0
 fi
 quiet=0; [ "${1:-}" = status ] && quiet=1
@@ -164,7 +173,7 @@ if command -v "$SMARTCTL" >/dev/null 2>&1; then
       if [ "$quiet" = 0 ]; then echo "$now $units" >> "$sf"; tail -n 400 "$sf" > "$sf.new" && mv "$sf.new" "$sf"; fi
       life=""; [ "${years:--}" != - ] && life=" At that rate its rated life lasts about $years more years."
       if [ "${gbd:--}" = - ]; then report "writes-$dev" ok "/dev/$dev: measuring how much is written to it in a day."
-      elif [ "$gbd" -ge "$WRITES_WARN" ]; then report "writes-$dev" warn "/dev/$dev: $gbd GB written in the last day, over the $WRITES_WARN that is worth a word here.$life 'sudo bash $0 writers' names who."
+      elif [ "$gbd" -ge "$WRITES_WARN" ]; then report "writes-$dev" warn "/dev/$dev: $gbd GB written in the last day, over the $WRITES_WARN that is worth a word here.$life Ask in a chat what is writing it."
       else report "writes-$dev" ok "/dev/$dev: $gbd GB written in the last day.$life"; fi
     fi
   done

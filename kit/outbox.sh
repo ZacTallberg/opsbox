@@ -2,7 +2,7 @@
 # Leave a file for the operator. It appears on the console's Files page (ADR 0037), named for what
 # it is and for the chat that made it, and this prints the link to give him.
 #
-#   outbox <file>... [--title "<what it is>"] [--note "<one line about it>"] [--as <name>]
+#   outbox <file>... [--title "<what it is>"] [--note "<one line about it>"] [--as <name>] [--opens <address>]
 #   outbox --list                 what is there now
 #
 # Files given together are forms of one thing and are kept under one name (a page and its PDF:
@@ -10,6 +10,8 @@
 # its first heading and anything else's from its name read as words; --title says it outright, and
 # --note is the line shown under it. --as gives the name to keep it under (the ending stays the
 # file's own). A file left under a name that is already there replaces it.
+# --opens is for a note about a link meant for someone else (a sign-in link he will send on): anyone
+# who is not signed in to the console and opens the file's link is sent to that address (ADR 0107).
 set -euo pipefail
 OUTBOX_DIR_SET="${OUTBOX_DIR:-}"; OUTBOX_URL_SET="${OUTBOX_URL:-}"
 conf="${OUTBOX_CONF:-/etc/console-outbox.conf}"
@@ -27,18 +29,20 @@ if [ "${1:-}" = --list ]; then
   find "$dir" -maxdepth 1 -type f ! -name '.*' -printf '%TY-%Tm-%Td %TH:%TM  %s  %f\n' 2>/dev/null | sort -r
   exit 0
 fi
-files=(); title=""; note=""; as=""
+files=(); title=""; note=""; as=""; opens=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --title) title="${2:?--title needs the words}"; shift 2 ;;
     --note) note="${2:?--note needs the words}"; shift 2 ;;
     --as) as="${2:?--as needs a name}"; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --opens) opens="${2:?--opens needs the address}"; shift 2
+      case "$opens" in https://?*) ;; *) echo "outbox: --opens takes an https:// address" >&2; exit 2 ;; esac ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "outbox: no such option: $1" >&2; exit 2 ;;
     *) files+=("$1"); shift ;;
   esac
 done
-[ "${#files[@]}" -gt 0 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ "${#files[@]}" -gt 0 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 names=()
 for f in "${files[@]}"; do
   [ -f "$f" ] || { echo "outbox: $f is not a file" >&2; exit 1; }
@@ -62,8 +66,8 @@ for i in "${!files[@]}"; do
   f="${files[$i]}"; name="${names[$i]}"
   was=""; [ -e "$dir/$name" ] && was=" (replaced the one that was there)"
   as_root install -m 644 "$f" "$dir/$name"
-  python3 -c 'import json, sys, time; print(json.dumps({"chat": sys.argv[1], "title": sys.argv[2], "note": sys.argv[3], "at": int(time.time())}))' \
-    "$chat" "$title" "$note" > "$tmp"
+  python3 -c 'import json, sys, time; print(json.dumps({"chat": sys.argv[1], "title": sys.argv[2], "note": sys.argv[3], "at": int(time.time()), **({"opens": sys.argv[4]} if sys.argv[4] else {})}))' \
+    "$chat" "$title" "$note" "$opens" > "$tmp"
   as_root install -m 644 "$tmp" "$dir/.meta/$name.json"
   case "$(printf '%s' "${name##*.}" | tr 'A-Z' 'a-z')" in
     html|htm|pdf|txt|md|csv|json|log|png|jpg|jpeg|webp|gif) how="opens in his browser"; link="$url$(quote "$name")?open=1" ;;

@@ -55,3 +55,4 @@ Decisions of this kit's own carry a K:
 - [K015](K015-the-box-goes-where-the-person-can-have-it.md) The box goes where the person can have it: a sealed machine in a laptop, or another machine
 - [K016](K016-the-kit-is-public-and-says-what-it-does.md) The kit is public, and says what it does before it does it
 - [K017](K017-claude-gemini-or-chatgpt.md) Claude, Gemini or ChatGPT: each maker's own program behind one console
+- [K018](K018-a-signed-release-is-not-checked-again.md) A signed release is not checked again on the box that installs it

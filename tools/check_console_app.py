@@ -109,6 +109,16 @@ open(os.path.join(settings.MEDIA_ROOT, "outbox", "packet.pdf"), "wb").write(b"%P
 open(os.path.join(settings.MEDIA_ROOT, "secret.txt"), "w").write("outside the outbox")
 check("outbox refuses a stranger", anon.get("/studio/console/files/").status_code in (302, 403)
       and anon.get("/studio/console/files/packet.pdf").status_code in (302, 403))
+os.makedirs(os.path.join(settings.MEDIA_ROOT, "outbox", ".meta"), exist_ok=True)
+for n, to in (("invite.md", "https://site.example/welcome/1/"), ("odd.md", "javascript:alert(1)")):
+    open(os.path.join(settings.MEDIA_ROOT, "outbox", n), "w").write("# A sign-in link")
+    open(os.path.join(settings.MEDIA_ROOT, "outbox", ".meta", n + ".json"), "w").write(json.dumps({"opens": to}))
+sent_on = anon.get("/studio/console/files/invite.md?open=1")
+check("a note left with --opens sends someone signed out on to that address, and no other file does",
+      sent_on.status_code == 302 and sent_on["Location"] == "https://site.example/welcome/1/"
+      and "site.example" not in anon.get("/studio/console/files/packet.pdf").get("Location", "")
+      and "javascript" not in anon.get("/studio/console/files/odd.md?open=1").get("Location", "")
+      and c.get("/studio/console/files/invite.md?open=1").status_code == 200)
 ob = c.get("/studio/console/files/")
 check("outbox lists for the operator", ob.status_code == 200 and b"packet.pdf" in ob.content)
 dl = c.get("/studio/console/files/packet.pdf")
@@ -364,7 +374,7 @@ check("it says what is wrong, what is waiting, each app with its address and sta
       all(x in bp.content for x in (b"the tunnel is down", b"Waiting on you", b"shop.check.test", b"An update is ready", b"1 of the changed files run as root", b"New enquiry", b"Put this back"))
       and bp.content.count(b"Put this back") == 1)
 check("the machines that need a look are shown, the worst first, and what is fine is folded away",
-      bp.content.index(b"a disk is out") < bp.content.index(b"a restart &lt;i&gt;waits") < bp.content.index(b"1 fine") < bp.content.index(b"plenty of room") and b"not a level" not in bp.content)
+      bp.content.index(b"A disk is out") < bp.content.index(b"A restart &lt;i&gt;waits") < bp.content.index(b"1 fine") < bp.content.index(b"Plenty of room") and b"not a level" not in bp.content)
 check("its first line says how things stand, and the app that needs a look comes first",
       b"1 of 2 apps need a look: blog." in bp.content and bp.content.index(b"<h2>blog</h2>") < bp.content.index(b"<h2>shop</h2>"))
 c.cookies["con_theme"] = "light"; lit = c.get("/studio/console/box/"); c.cookies["con_theme"] = "x}<b>"; odd = c.get("/studio/console/box/"); del c.cookies["con_theme"]

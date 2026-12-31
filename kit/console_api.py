@@ -1411,12 +1411,14 @@ def namer_step():
         todo.append((mtime, conv, path, size))
     for mtime, conv, path, size in sorted(todo, reverse=True):
         d = _digest(path, mtime)
-        if not d["first"] or not d["answer"]:
+        # From its first message on: a chat whose first turn runs for hours is the one he looks for (ADR 0104).
+        if not d["first"]:
             continue
         name = _name_it(d)
         entry = dict(titles.get(conv) or {})
         if name:
-            entry = {"title": name, "size": size}
+            # Named early, a chat is named again once there is much more of it, not at every doubling of nothing.
+            entry = {"title": name, "size": max(size, 250000)}
         else:
             entry.update(tried=int(time.time()), failed=entry.get("failed", 0) + 1)
         titles = dict(_titles())
@@ -1515,7 +1517,7 @@ def _last_said(path, q):
             text = c if isinstance(c, str) else "\n".join(b.get("text") or "" for b in c or () if isinstance(b, dict) and b.get("type") == "text")
             if o.get("type") == "user" and (not _typed(o) or text.startswith("<")):
                 continue
-            text = " ".join(_said(text).split())
+            text = " ".join(re.sub(r"\*\*|`|^\s*(?:[-*]|#+)\s+", "", _said(text), flags=re.M).split())
             at = text.lower().find(want)
             if at >= 0:
                 a = max(0, at - 40)
@@ -2696,16 +2698,21 @@ HELPER_FRESH = 120
 HELPER_HELD = 12 * 3600  # how long a helper's own background command keeps it counted at work
 _HELPER_TAIL = {}
 _HELD = [0.0, None]
+# One reader at a time (ADR 0108): two that shared a bookmark each moved it, it ran past the end of the
+# file, and the record, hundreds of megabytes of it, was read again from the top without end.
+_TAIL_LOCK = threading.Lock()
+_HELD_LOCK = threading.Lock()
+_TAILS_KEPT = {}
 
 
 def _helper_tail(path):
     """(whether a helper's record ends on a finished answer, the ids of the background work it
     started), read on from where the last call stopped."""
     try:
-        f = open(path, "rb")
+        f = open(path, "rb", buffering=1 << 20)
     except OSError:
         return True, set()
-    with f:
+    with f, _TAIL_LOCK:
         info = os.fstat(f.fileno())
         st = _HELPER_TAIL.get(path)
         if not st or st["ino"] != info.st_ino or info.st_size < st["pos"]:
@@ -2731,14 +2738,45 @@ def _helper_tail(path):
                 for k in ("backgroundTaskId", "taskId"):
                     if isinstance(r.get(k), str) and re.fullmatch(r"[0-9A-Za-z_-]{4,64}", r[k]):
                         st["tasks"].add(r[k])
-    return st["final"], st["tasks"]
+        return st["final"], set(st["tasks"])
+
+
+def _tail_file():
+    return os.path.join(LIVE_DIR, "helper-tails.json")
+
+
+def tails_keep():
+    """Write the bookmarks down, so a restart reads on from them and not 1.9 GB from the top (ADR 0109)."""
+    with _TAIL_LOCK:
+        kept = {p: [st["ino"], st["pos"], st["final"], sorted(st["tasks"])] for p, st in _HELPER_TAIL.items()}
+    if kept == _TAILS_KEPT.get("was"):
+        return
+    with open(_tail_file() + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(kept, f)
+    os.replace(_tail_file() + ".tmp", _tail_file())
+    _TAILS_KEPT["was"] = kept
+
+
+def tails_load():
+    """The bookmarks the last run left. One that no longer fits its record is dropped by _helper_tail."""
+    try:
+        with open(_tail_file(), encoding="utf-8") as f:
+            for p, (ino, pos, final, tasks) in json.load(f).items():
+                _HELPER_TAIL[str(p)] = {"ino": int(ino), "pos": int(pos), "final": bool(final), "tasks": set(tasks)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
 
 
 def _held_tasks():
     """The background commands still running, by id: those whose <id>.output file under Claude
     Code's task folders a process holds open. None when the processes cannot be read."""
-    if time.time() - _HELD[0] < 3:
+    with _HELD_LOCK:
+        if time.time() - _HELD[0] >= 3:
+            _HELD[:] = [time.time(), _held_now()]
         return _HELD[1]
+
+
+def _held_now():
     held = set()
     try:
         pids = [p for p in os.listdir("/proc") if p.isdigit()]
@@ -2756,8 +2794,7 @@ def _held_tasks():
                 continue
             if link.endswith(".output") and "/tasks/" in link:
                 held.add(link.rsplit("/", 1)[1][:-7])
-    _HELD[:] = [time.time(), held if pids is not None else None]
-    return _HELD[1]
+    return held if pids is not None else None
 
 
 def _helper_state(n, updated, news, alive, now, path=""):
@@ -2768,14 +2805,15 @@ def _helper_state(n, updated, news, alive, now, path=""):
     if not alive:
         return "done" if n["done"] else "stopped"
     final, tasks = _helper_tail(path) if path else (True, set())
-    held = _held_tasks()
+    waits = _WAITING in (news or "")
+    held = _held_tasks() if tasks or waits else set()
     if tasks and held and tasks & held and now - updated < HELPER_HELD:
         return "working"
     if not n["done"]:
         return "working" if now - updated < HELPER_QUIET else "stopped"
     if not final and updated > n["at"] + 1 and now - updated < HELPER_QUIET:
         return "working"
-    if held is None and _WAITING in (news or "") and now - n["at"] < HELPER_WAIT:
+    if held is None and waits and now - n["at"] < HELPER_WAIT:
         return "working"
     return "done"
 
@@ -6818,6 +6856,121 @@ def watchdog_loop():
         watchdog_step()
 
 
+# --- a page that asks again must not make a slow answer slower (ADR 0109) -----------------------
+# The page gives up on a look after a few seconds and asks again; the look it gave up on went on
+# running. On 2026-12-31 that was 127 looks at once at the same records, and none ever finished.
+# So one look of a kind runs at a time, and all who ask during it share the next one, which begins
+# after they asked: nobody is shown something older than their question.
+_LOOKS = {}
+_LOOKS_LOCK = threading.Lock()
+LOOK_WAIT = 25  # seconds one who shares a look waits for it (nginx gives up at 30)
+
+
+class Busy(Exception):
+    pass
+
+
+def together(key, make, wait=None):
+    wait = LOOK_WAIT if wait is None else wait
+    mine = {"done": threading.Event(), "out": None, "fault": None}
+    with _LOOKS_LOCK:
+        at = _LOOKS.setdefault(key, {"run": None, "next": None})
+        before = at["run"]
+        if before is None:
+            at["run"] = share = mine
+        elif at["next"] is None:
+            at["next"] = share = mine
+        else:
+            share = at["next"]
+    if share is not mine:
+        if not share["done"].wait(wait):
+            raise Busy("the console is busy")
+        if share["fault"] is not None:
+            raise share["fault"]
+        return share["out"]
+    if before is not None and not before["done"].wait(wait):
+        with _LOOKS_LOCK:
+            if at["next"] is mine:
+                at["next"] = None
+        mine["fault"] = Busy("the console is busy")
+        mine["done"].set()
+        raise mine["fault"]
+    if before is not None:
+        with _LOOKS_LOCK:
+            at["run"], at["next"] = mine, None
+    try:
+        mine["out"] = make()
+        return mine["out"]
+    except Exception as exc:
+        mine["fault"] = exc
+        raise
+    finally:
+        with _LOOKS_LOCK:
+            if at["next"] is None:
+                _LOOKS.pop(key, None)
+        mine["done"].set()
+
+
+# The watch above asks whether the locks can be had, and through those nine minutes they could: what
+# hung was every answer the page was waiting for. So the looks themselves are timed. One that has run
+# JAM_AFTER seconds means the page is getting nothing: where every thread stands is written to
+# live/stalls/, and the service ends, for systemd to start again. The chats are not in it and go on.
+JAM_AFTER = 30
+JAM_APART = 600  # not twice in this many seconds: a restart that did not help is not repeated without end
+_LOOKING = {}  # thread -> (when its look began, what it is)
+
+
+@contextlib.contextmanager
+def timed(what):
+    me = threading.get_ident()
+    _LOOKING[me] = (time.monotonic(), what)
+    try:
+        yield
+    finally:
+        _LOOKING.pop(me, None)
+
+
+def jammed(now=None):
+    """The looks that have run too long, longest first: [(seconds, what)]."""
+    now = time.monotonic() if now is None else now
+    return sorted(((int(now - at), what) for at, what in list(_LOOKING.values()) if now - at > JAM_AFTER), reverse=True)
+
+
+def jam_step(end=os._exit, now=None):
+    """One look for a jam. True when it was one and the service was ended for it."""
+    stuck = jammed(now)
+    if not stuck:
+        return False
+    folder = os.path.join(LIVE_DIR, "stalls")
+    os.makedirs(folder, exist_ok=True)
+    past = sorted(os.listdir(folder))
+    if past and time.time() - os.path.getmtime(os.path.join(folder, past[-1])) < JAM_APART:
+        return False
+    import faulthandler
+    with open(os.path.join(folder, time.strftime("%Y%m%d-%H%M%S.txt", time.gmtime())), "w", encoding="utf-8") as f:
+        f.write("\n".join("%ds %s" % one for one in stuck) + "\n\n")
+        f.flush()
+        faulthandler.dump_traceback(file=f, all_threads=True)
+    for old in past[:-19]:
+        os.remove(os.path.join(folder, old))
+    _keeper_log("", "", f"{len(stuck)} of the page's looks got no answer, the longest for {stuck[0][0]}s ({stuck[0][1]}): the service is started again; live/stalls/ says where it stood")
+    # Not in the middle of typing a message or writing the queue, unless that is what hangs.
+    _TYPING.acquire(timeout=10)
+    _QLOCK.acquire(timeout=5)
+    end(75)
+    return True
+
+
+def jam_loop():
+    kept = 0.0
+    while True:
+        time.sleep(5)
+        jam_step()
+        if time.monotonic() - kept > 30:
+            kept = time.monotonic()
+            tails_keep()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -6832,6 +6985,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _look(self, key, make):
+        """Answer one of the page's looks: shared with whoever asks the same, and timed."""
+        def run():
+            with timed("/" + " ".join(str(k) for k in key if k)):
+                return make()
+        try:
+            out = together(key, run)
+        except Busy as exc:
+            return self._send(503, {"error": str(exc)})
+        self._send(200, out)
 
     def _send_html(self, code, html):
         body = html.encode("utf-8")
@@ -6872,11 +7036,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/status":
                 if q.get("v"):
                     _saw(s, conv)
-                return self._send(200, status(s, conv))
+                return self._look(("status", s, conv), lambda: status(s, conv))
             if path == "/push/key":
                 return self._send(200, push_key())
             if path == "/conversations":
-                return self._send(200, {"conversations": conversations(s)})
+                return self._look(("conversations", s), lambda: {"conversations": conversations(s)})
             if path == "/find":
                 return self._send(200, find_chats(s, q.get("q", [""])[0]))
             if path == "/snapshot":
@@ -6895,16 +7059,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, {"queue": queue_list(s, conv or None)})
             if path == "/messages":
                 before = q.get("before", [""])[0]
-                return self._send(200, chat(s, have=q.get("have", [""])[0], conv=conv, after=q.get("after", [""])[0],
-                                            before=int(before) if before.isdigit() else None))
+                have, after = q.get("have", [""])[0], q.get("after", [""])[0]
+                before = int(before) if before.isdigit() else None
+                return self._look(("messages", s, conv, have, after, before),
+                                  lambda: chat(s, have=have, conv=conv, after=after, before=before))
             if path == "/step":
                 return self._send(200, step(s, conv, q.get("id", [""])[0], q.get("agent", [""])[0]))
             if path == "/now":
-                return self._send(200, doing_now(s, conv))
+                return self._look(("now", s, conv), lambda: doing_now(s, conv))
             if path == "/turn":
                 return self._send(200, turn(s, conv, q.get("id", [""])[0]))
             if path == "/helpers":
-                return self._send(200, helpers(s))
+                return self._look(("helpers", s), lambda: helpers(s))
             if path == "/wait":
                 _saw(s, conv)
                 return self._send(200, wait(s, q.get("since", [""])[0], conv=conv))
@@ -7057,6 +7223,9 @@ if __name__ == "__main__":
         _forever(namer_loop)
     if "usage" in FEATURES:
         _forever(usage_loop)
+    tails_load()
+    if NOTIFY_SOCKET:  # (only where systemd will start it again)
+        _forever(jam_loop)
     if WATCHDOG_USEC and NOTIFY_SOCKET:
         _forever(watchdog_loop)
     http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
