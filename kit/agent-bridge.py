@@ -488,8 +488,14 @@ class Gemini(Maker):
             try:
                 self.ask("session/set_mode", {"sessionId": self.sid, "modeId": self.MODES[self.o.mode]})
             except Refused:
-                self.o.mode = "default"
-                self.ui.note("Google's automatic mode is not available here, so it asks before it runs a command. `sudo opsbox-doctor` says what is missing.")
+                # Not offered to this account (a key, some companies). The settings the kit writes keep its commands
+                # in Google's sandbox without asking; this mode does the same for files in the work folder.
+                self.o.mode = "acceptEdits"
+                self.ui.note("Google does not offer its automatic mode to this account: commands run in its sandbox, and it asks before one that has to leave it.")
+                try:
+                    self.ask("session/set_mode", {"sessionId": self.sid, "modeId": "accept-edits"})
+                except Refused:
+                    self.o.mode = "default"
         have = m.get("currentModelId") or ""
         want = self.slug(self.model, self.level)
         if want and want != have:

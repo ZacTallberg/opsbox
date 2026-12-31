@@ -347,6 +347,33 @@ if [ "$AI" != claude ]; then
   rm -f "$hooks"; install -o root -g root -m 444 /etc/opsbox/agent-hooks.json "$hooks"
   [ "$AI" != gemini ] || chattr +i "$hooks" 2>/dev/null || true
 fi
+# Google offers its automatic mode to some accounts only (not with an API key, nor to every company), and its
+# sandbox mounts even the chat's own folder read-only until a rule names it. So: the work folder can be written,
+# this box's own commands need no asking, and where automatic mode is withheld a command still runs in the
+# sandbox by itself and asks only to leave it. What the owner has set there stays.
+[ "$AI" != gemini ] || sudo -u "$U" -H python3 -I - "$WORK" <<'PY'
+import json, os, sys
+p = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
+os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+try:
+    d = json.load(open(p))
+    d = d if isinstance(d, dict) else {}
+except (OSError, ValueError):
+    d = {}
+d.setdefault("enableTerminalSandbox", True)
+d.setdefault("toolPermission", "proceed-in-sandbox")
+rules = d.get("permissions") if isinstance(d.get("permissions"), dict) else {}
+allow = list(rules.get("allow") or [])
+for r in ["write_file(%s)" % sys.argv[1]] + ["command(%s)" % c for c in (
+        "chatwork", "ship", "outbox", "opsbox-app-new", "opsbox-app-deploy", "opsbox-try", "opsbox-shot",
+        "opsbox-notify", "opsbox-site-capture", "opsbox-site-compare")]:
+    if r not in allow:
+        allow.append(r)
+d["permissions"] = {**rules, "allow": allow}
+with open(p + ".bringup", "w") as f:
+    json.dump(d, f, indent=2)
+os.replace(p + ".bringup", p)
+PY
 sudo -u "$U" -H python3 - <<'PY'
 import json, os
 p = os.path.expanduser("~/.claude/settings.json")

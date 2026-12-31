@@ -204,8 +204,11 @@ every agent.
   - **Claude** blocks what it judges risky. Expect one question early on: the first time the agent opens a file outside its
     work folder, Claude Code asks whether reads outside it are allowed. Allow answers "yes, and keep allowing".
   - **Gemini and ChatGPT** run commands inside a sandbox that has no internet and cannot use `sudo`. A command that needs
-    either is asked about (Gemini) or judged by a second look of OpenAI's own (ChatGPT). Building and shipping apps needs
-    both, so expect far more questions than with Claude.
+    either gets a second look from the maker's own program, which lets through what it finds safe and asks you about the
+    rest. Making, checking and shipping apps goes through without asking with Gemini, because the kit names those commands as allowed.
+  - **Google does not offer this to every account:** not with an API key, and not to some companies. Commands then
+    still run in the sandbox by themselves, and every other one that has to leave it is a card for you to answer. If that is too
+    many, the setting below is the other choice.
 - `--dangerously-skip-permissions`: it never asks. The first chat then shows a notice, in the console,
   that you accept responsibility for what it runs; nothing is delivered until you accept. This is how
   the setup this came from runs: the point of the console is that you approve nothing.

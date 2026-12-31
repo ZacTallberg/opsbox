@@ -5,6 +5,7 @@ It speaks just enough of the Gemini API (`models/<m>:streamGenerateContent`) and
 (`/v1/responses`) for `agy` and `codex` to hold a conversation, and answers by what the last message says:
 
   RUN <command>     asks for that command to be run, then says "Done: <what it printed>"
+  OUT <command>     the same, asked for outside the program's sandbox
   WRITE <path>      asks for a small file to be written (Gemini only: ChatGPT does it with a patch)
   BACK <command>    the same command left running in the background (Gemini only)
   HELP <words>      gives those words to a helper agent
@@ -59,7 +60,7 @@ def plan(said, result):
     now = said[-1] if said else ""
     if result is not None:
         return "say", "Done: " + result.strip()[:400]
-    for word, kind in (("RUN ", "run"), ("WRITE ", "write"), ("BACK ", "back"), ("HELP ", "help")):
+    for word, kind in (("RUN ", "run"), ("OUT ", "out"), ("WRITE ", "write"), ("BACK ", "back"), ("HELP ", "help")):
         if now.startswith(word):
             return kind, now[len(word):].strip()
     if now.startswith("SLOW"):
@@ -174,6 +175,8 @@ class H(BaseHTTPRequestHandler):
                                         "responseId": uuid.uuid4().hex}
         if kind == "run":
             parts = [{"functionCall": {"name": "run_command", "args": {"CommandLine": v, "WaitMsBeforeAsync": 60000, "toolSummary": "Run the stand-in's command"}}}]
+        elif kind == "out":
+            parts = [{"functionCall": {"name": "run_command", "args": {"CommandLine": v, "WaitMsBeforeAsync": 60000, "BypassSandbox": True, "toolSummary": "Outside the sandbox"}}}]
         elif kind == "back":
             parts = [{"functionCall": {"name": "run_command", "args": {"CommandLine": v, "WaitMsBeforeAsync": 500, "toolSummary": "Left running"}}}]
         elif kind == "help":
@@ -225,10 +228,12 @@ class H(BaseHTTPRequestHandler):
         if kind == "help":
             item = {"type": "function_call", "id": "fc_" + uuid.uuid4().hex, "call_id": "call_" + uuid.uuid4().hex[:12], "namespace": "collaboration",
                     "name": "spawn_agent", "arguments": json.dumps({"task_name": "checker", "message": v, "fork_turns": "none"})}
-        elif kind in ("run", "write"):
+        elif kind in ("run", "write", "out"):
             name = next((n for n in ("exec_command", "shell_command", "shell") if n in tools), "exec_command")
-            cmd = v if kind == "run" else "printf 'one\\ntwo\\n' > " + v
+            cmd = v if kind != "write" else "printf 'one\\ntwo\\n' > " + v
             args = {"cmd": cmd} if name == "exec_command" else {"command": cmd if name == "shell_command" else ["bash", "-lc", cmd]}
+            if kind == "out":
+                args.update(sandbox_permissions="require_escalated", justification="It needs to leave the sandbox")
             item = {"type": "function_call", "id": "fc_" + uuid.uuid4().hex, "call_id": "call_" + uuid.uuid4().hex[:12],
                     "name": name, "arguments": json.dumps(args)}
         else:
