@@ -96,7 +96,7 @@ use() { PW=$(cat ~/.pw) python3 -u ~/drive.py "$agent" "$@"; }
 names_it() { local out; out=$(sudo opsbox-update --check || true); echo "$out"; grep -q -- "--to $1" <<<"$out"; }
 
 case "$what" in
-  install) t0=$(date +%s); install_kit; step "the owner's password" password; use chat first; echo "     installed in $(( $(date +%s) - t0 ))s" ;;
+  install) t0=$(date +%s); install_kit; step "the owner's password" password; use first chat; echo "     installed in $(( $(date +%s) - t0 ))s" ;;
   fresh)
     t0=$(date +%s); install_kit; echo "     installed in $(( $(date +%s) - t0 ))s"
     step "the owner's password" password; step "opsbox-doctor" doctor
