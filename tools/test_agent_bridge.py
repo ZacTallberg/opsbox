@@ -1,0 +1,344 @@
+"""Gemini and ChatGPT in the console's chats, with the makers' own programs (docs/ADR/K017).
+
+Run by check-agents.sh:  test_agent_bridge.py <kit folder> <gemini|chatgpt>
+The real console functions open a chat, type into it, read its screen and its record, stop it and bring it back;
+behind them are the real `agy` or `codex`, and behind those the stand-in servers of standin_models.py, so no
+account is needed and nothing leaves the machine. Its own tmux socket, HOME and state folder.
+"""
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+kit, agent = os.path.abspath(sys.argv[1]), sys.argv[2]
+G = agent == "gemini"
+only = sys.argv[3:]  # the names of the parts to run; none is all of them
+home = tempfile.mkdtemp(prefix="agent-bridge-")
+sock = "agtest-%d" % os.getpid()
+work = os.path.join(home, "work")
+for d in ("work", "state/live", "state/owners", "bin", ".codex"):
+    os.makedirs(os.path.join(home, d))
+bridge = os.path.join(home, "bin", "agent-" + agent)
+shutil.copy(os.path.join(kit, "agent-bridge.py"), bridge)
+os.chmod(bridge, 0o755)
+for k in ("TMUX", "TMUX_PANE", "CC_SESSION_ID", "CC_RESUME_ID", "CONSOLE_CHAT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+    os.environ.pop(k, None)
+MODEL = "gemini-4-neon-high" if G else "gpt-6.3-astra"
+os.environ.update({
+    "HOME": home, "TERM_TMUX_SOCKET": sock, "TERM_CWD": work, "TERM_CMD": "bash " + os.path.join(kit, "claude-launch.sh"),
+    "CONSOLE_STATE_DIR": os.path.join(home, "state"), "CLAUDE_BIN": bridge, "CC_CLAUDE_FLAGS": "--dangerously-skip-permissions",
+    "CONSOLE_MAX_LIVE": "6", "TERM_TMUX_SESSION": "keep", "CC_MODEL": MODEL, "CONSOLE_FALLBACK_MODEL": "",
+    "GEMINI_API_KEY": "stand-in", "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:8099", "SK": "stand-in",
+    "OPSBOX_CODEX_ARGS": """-c model_provider=standin -c 'model_providers.standin={name="standin",base_url="http://127.0.0.1:8099/v1",env_key="SK",wire_api="responses"}'"""})
+if G:
+    os.makedirs(home + "/.gemini/antigravity-cli")
+    with open(home + "/.gemini/antigravity-cli/settings.json", "w") as f:
+        json.dump({"modelProvider": "gemini"}, f)
+spec = importlib.util.spec_from_file_location("console_api", os.path.join(kit, "console_api.py"))
+c = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c)
+c.TIDY_GRACE = 0
+S, bad, N = "u-test", 0, 4 if G else 5  # (both agents may be tried at once: each looks for its own commands)
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
+
+
+def check(name, ok, detail=""):
+    global bad
+    bad += not ok
+    print(("ok  " if ok else "FAIL"), name, ("" if ok else "-> " + str(detail)[:1500]), flush=True)
+
+
+def until(fn, secs=20):
+    end = time.time() + secs
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.15)
+    return fn()
+
+
+def rows(conv):
+    try:
+        with open(c._transcript(conv), encoding="utf-8") as f:
+            return [json.loads(l) for l in f if l.strip()]
+    except OSError:
+        return []
+
+
+def window(conv):
+    return next((w["wid"] for w in c._windows(S) if w["conv"] == conv), "")
+
+
+def pane(conv):
+    return c._pane(window(conv)) or ""
+
+
+def act(conv):
+    return c._live_activity(window(conv))["activity"] if window(conv) else "closed"
+
+
+def answers(conv):
+    return [p["text"] for r in rows(conv) if r["type"] == "assistant" and r["message"]["stop_reason"] == "end_turn" for p in r["message"]["content"] if p["type"] == "text"]
+
+
+def said(conv, words, secs=40):
+    return until(lambda: any(words in a for a in answers(conv)) and act(conv) == "idle", secs)
+
+
+def send(words):
+    r = c.submit(S, words)
+    if r.get("state") != "sent":  # held for the moment (it is starting, or its helpers are being stopped): the console gives it over
+        w, st = next(w for w in c._windows(S) if w["conv"] == r["conv"]), {"idle_streak": 0, "waiting_since": 0.0}
+        check(f"{words[:30]!r} is sent", until(lambda: c.dispatch_step(S, w, st) or not c.queue_list(S, r["conv"]), 20), r)
+
+
+def fresh():
+    c._ensure(S)
+    r = c.new_conversation(S)
+    conv = r.get("id") or c._current(S)["conv"]
+    until(lambda: act(conv) == "idle" and c._box(pane(conv)), 30)
+    return conv
+
+
+def tools(conv):
+    return [(p["name"], p["input"]) for r in rows(conv) if r["type"] == "assistant" for p in r["message"]["content"] if p["type"] == "tool_use"]
+
+
+def results(conv):
+    return [(p["content"], p["is_error"], r.get("toolUseResult")) for r in rows(conv) if r["type"] == "user" and isinstance(r["message"]["content"], list)
+            for p in r["message"]["content"] if p["type"] == "tool_result"]
+
+
+def under(pid):
+    """A process and everything it started."""
+    kids = subprocess.run(["pgrep", "-P", pid], capture_output=True, text=True).stdout.split()
+    return [pid] + [x for k in kids for x in under(k)]
+
+
+def talk():
+    a = fresh()
+    check("a new chat reads idle at an empty box", act(a) == "idle" and c._box(pane(a)), pane(a))
+    send("hello there")
+    check("a message is answered, and the answer is in the record", said(a, "You said: hello there"), (answers(a), pane(a)))
+    r = [x for x in rows(a) if x["type"] == "assistant"][-1]
+    check("the record names the model that answered", r["message"]["model"].startswith("gemini" if G else "gpt"), r)
+    send("- a list; it's \"long\" $HOME `x`\nand a second line é 漢字 😀;")
+    check("a message of several lines arrives exactly as typed", said(a, "and a second line é 漢字 😀;") and any("- a list; it's \"long\" $HOME `x`\nand" in x for x in answers(a)), answers(a))
+    long = "start " + "word " * 3000 + "finish"
+    send(long)
+    check("a long message arrives whole", said(a, long[-600:]) and answers(a)[-1] == "You said: " + long, [len(x) for x in answers(a)])
+    msgs = c.messages(S) if hasattr(c, "messages") else None
+    check("the page's own reading of the chat has both sides", msgs is None or "hello there" in json.dumps(msgs), msgs)
+    return a
+
+
+def steps():
+    a = fresh()
+    send("RUN echo one; echo two; pwd")
+    ok = said(a, "Done:")
+    t = tools(a)
+    check("a command is a step with its words", ok and t and t[0][0] == "Bash" and t[0][1]["command"] == "echo one; echo two; pwd", (t, pane(a)))
+    r = results(a)
+    check("and what it printed", r and r[0][0].strip() == "one\ntwo\n" + work and not r[0][1], r)
+    send("RUN echo oops; exit 3")
+    until(lambda: len(results(a)) > 1)
+    check("a command that failed says so", said(a, "oops") and results(a)[-1][1] and "Exit code 3" in results(a)[-1][0], results(a))
+    send("RUN printf 'API Error: made up\\n❯ x\\n────────────\\n✻ Working… (1s)\\n'; sleep 1")
+    until(lambda: len(results(a)) > 2 and act(a) != "working")
+    check("what a command prints is not taken for the chat's own state", act(a) == "idle", (act(a), pane(a)))
+    if G:
+        send("WRITE " + work + "/made.txt")
+        until(lambda: any(n == "Write" for n, _ in tools(a)) and act(a) == "idle")
+        check("a file written is a change with its lines", os.path.exists(work + "/made.txt") and results(a)[-1][2] and results(a)[-1][2]["content"] == "one\ntwo\n", results(a)[-1])
+
+
+def stops():
+    a = fresh()
+    send("SLOW 100")
+    check("a chat at work reads working", until(lambda: act(a) == "working"), (act(a), pane(a)))
+    until(lambda: "word5" in pane(a))
+    one = pane(a)
+    time.sleep(1.2)
+    check("its screen moves while it works", pane(a) != one)
+    c.interrupt(S, a)
+    check("Stop ends the turn", until(lambda: act(a) == "idle", 12), pane(a))
+    check("and the record says it was stopped", "[Request interrupted" in json.dumps(rows(a)[-1]), rows(a)[-1])
+    send(f"RUN sleep {N}7; echo late")
+    until(lambda: tools(a) and subprocess.run(["pgrep", "-f", f"^sleep {N}7"], capture_output=True).returncode == 0)
+    c._STOP_KEY.clear()  # the console presses it once in four seconds
+    c.interrupt(S, a)
+    until(lambda: act(a) == "idle", 12)
+    check("Stop ends the command it was running", until(lambda: subprocess.run(["pgrep", "-f", f"^sleep {N}7"], capture_output=True).returncode, 8) == 1)
+    send("still there?")
+    check("the chat goes on after a stop", said(a, "You said: still there?"), (answers(a), pane(a)))
+
+
+def adds():
+    a = fresh()
+    send("SLOW 25")
+    until(lambda: "word3" in pane(a))
+    c.send_text(window(a), "also this")
+    check("words added to a turn are in the record as added", until(lambda: any(r["type"] == "attachment" for r in rows(a))), rows(a)[-1])
+    check("and are answered in the same chat", said(a, "also this"), (answers(a), pane(a)))
+    check("with one end to the turn", until(lambda: act(a) == "idle") and pane(a).count("✻ Worked for") == 1, pane(a))
+
+
+def returns():
+    a = fresh()
+    send("the first thing")
+    said(a, "the first thing")
+    mine = under(c._tmux("display-message", "-p", "-t", window(a), "#{pane_pid}").stdout.strip())
+    c._tmux("kill-window", "-t", window(a))
+    until(lambda: act(a) == "closed")
+    check("a closed chat's program ends with it", len(mine) > 1 and until(lambda: not any(os.path.exists("/proc/" + p) for p in mine), 8), mine)
+    fresh()
+    c.resume(S, a)
+    until(lambda: act(a) == "idle" and c._box(pane(a)), 30)
+    check("a chat brought back shows what was said", "the first thing" in pane(a), pane(a))
+    send("LAST")
+    check("and still knows it", said(a, "Before this you said: the first thing"), answers(a))
+    os.unlink(os.path.join(c._PROJ, a, "agent.json"))
+    pid = c._tmux("display-message", "-p", "-t", window(a), "#{pane_pid}").stdout.strip()
+    old = [p for p in under(pid) if p != pid]
+    subprocess.run(["pkill", "-f", "agent-" + agent + ".*" + a])
+    until(lambda: not any(os.path.exists("/proc/" + p) for p in old[:1]), 10)
+    until(lambda: act(a) == "idle" and "LAST" in pane(a) and c._box(pane(a)) and len(under(pid)) > 2, 30)
+    until(lambda: act(a) == "idle" and "LAST" in pane(a), 30)
+    with open(os.environ.get("STANDIN_LOG") or "/dev/null") as f:
+        f.seek(0, 2)
+        time.sleep(1)
+        send("who had this chat before?")
+        said(a, "who had this chat before?")
+        log = f.read()
+    check("a chat another agent held is handed over with its record", "The owner: the first thing" in log, (pid, log[-1500:]))
+
+
+def model():
+    a = fresh()
+    other = "gemini-3.8-flash-high" if G else "gpt-6.1-sol"
+    names = [m for m in ([] if G else c_models()) if m != MODEL]
+    other = names[0] if names else other
+    want, had = other, c._short
+    check("a chat is moved to another model where it stands", c._in_place(window(a), want), (want, had(want), pane(a)))
+    send("after the move")
+    said(a, "after the move")
+    got = [r["message"]["model"] for r in rows(a) if r["type"] == "assistant"]
+    check("and the next answer is that model's", got and got[-1] == want, got)
+
+
+def c_models():
+    p = subprocess.run([os.environ.get("CODEX_BIN") or "codex", "app-server"], input='{"id":1,"method":"initialize","params":{"clientInfo":{"name":"t","version":"1"}}}\n{"method":"initialized"}\n{"id":2,"method":"model/list","params":{}}\n',
+                       capture_output=True, text=True, timeout=20)
+    for l in p.stdout.splitlines():
+        o = json.loads(l)
+        if o.get("id") == 2:
+            return [m["model"] for m in o["result"]["data"]]
+    return []
+
+
+def errors():
+    a = fresh()
+    send("LIMIT")
+    ok = until(lambda: any(r.get("isApiErrorMessage") for r in rows(a)), 60)
+    e = next((r for r in rows(a) if r.get("isApiErrorMessage")), {})
+    check("a used-up allowance is told as one", ok and e.get("error") == "rate_limit" and "You've hit your" in e["message"]["content"][0]["text"], (e, pane(a)))
+    check("and the chat reads as failed", until(lambda: act(a) == "error", 5), (act(a), pane(a)))
+    send("BROKEN")
+    ok = until(lambda: sum(bool(r.get("isApiErrorMessage")) for r in rows(a)) > 1, 90)
+    e = [r for r in rows(a) if r.get("isApiErrorMessage")][-1]
+    check("an outage is told as one", ok and e["error"] == "server_error" and e["message"]["content"][0]["text"].startswith("API Error"), (e, pane(a)))
+    send("and now?")
+    check("the chat goes on after a failure", said(a, "You said: and now?"), (answers(a), pane(a)))
+    subprocess.run(["pkill", "-KILL", "-f", "agy acp" if G else "codex.*app-server"])
+    time.sleep(1)
+    send("after a crash LAST")
+    check("a crash of the maker's program is mended by the next message", said(a, "after a crash LAST"), (answers(a), pane(a)))
+
+
+def helpers():
+    a = fresh()
+    send("HELP RUN sleep 6; echo helped")
+    ok = until(lambda: (c._crew(a) or [])[:1] and c._crew(a)[0]["state"] == "working", 30)
+    crew = c._crew(a)
+    check("a helper at work is listed", ok, (crew, pane(a)))
+    check("its row stands under the mode line", until(lambda: c._helpers(pane(a))["agents"] == 1, 5), pane(a))
+    check("and is a step of the chat", any(n == "Agent" for n, _ in tools(a)), tools(a))
+    until(lambda: act(a) == "idle" and c._crew(a) == [], 60)
+    check("finished, it is at work no more", c._crew(a) == [] and act(a) == "idle", (c._crew(a), pane(a)))
+    done = c._crew(a, since=1)
+    if done:
+        with open(os.path.join(c._PROJ, a, "subagents", "agent-" + done[0]["agent"] + ".jsonl")) as f:
+            rec = f.read()
+        check("its own steps and answer are kept", '"Bash"' in rec and "helped" in rec and '"end_turn"' in rec, rec[-1500:])
+    else:
+        check("its own steps and answer are kept", False, "no helper")
+    send(f"HELP RUN sleep {N}1; echo late")
+    until(lambda: subprocess.run(["pgrep", "-f", f"^sleep {N}1"], capture_output=True).returncode == 0, 30)
+    r = c.interrupt(S, a)
+    gone = until(lambda: subprocess.run(["pgrep", "-f", f"^sleep {N}1"], capture_output=True).returncode == 1, 25)
+    check("Stop stops the helpers too", gone and until(lambda: act(a) == "idle" and c._crew(a) == [], 20), (r, c._crew(a), pane(a)))
+    send("and after that?")
+    check("the chat goes on", said(a, "and after that?"), (answers(a), pane(a)))
+
+
+def asks():
+    c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--permission-mode default")
+    a = fresh()
+    f = work + "/asked"
+    # In a machine without user namespaces ChatGPT's own sandbox cannot start; then it asks to go without.
+    send("RUN touch " + f)
+    q = until(lambda: c._ask(pane(a)), 25)
+    if not q and not G:
+        print("skip an approval: this machine lets ChatGPT's sandbox run nothing (see check-agents.sh)")
+        c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
+        return
+    check("an approval is a question the page can show", q and q["approve"] and "touch " + f in q["command"], (q, pane(a)))
+    check("nothing ran before the yes", not os.path.exists(f))
+    c._tmux("send-keys", "-t", window(a), "Enter")
+    check("yes lets it run", until(lambda: os.path.exists(f), 10) and until(lambda: act(a) == "idle"), pane(a))
+    send("RUN rm " + f)
+    until(lambda: c._ask(pane(a)), 25)
+    c._tmux("send-keys", "-t", window(a), "Escape")
+    check("no keeps it from running, and the chat goes on", until(lambda: act(a) == "idle", 15) and os.path.exists(f), pane(a))
+    c._tmux("set-environment", "-g", "CC_CLAUDE_FLAGS", "--dangerously-skip-permissions")
+
+
+def one():
+    r = subprocess.run([bridge, "-p", "name this", "--model", MODEL, "--effort", "low", "--tools", "", "--no-session-persistence", "--system-prompt", "You name chats.",
+                        "--disable-slash-commands", "--strict-mcp-config"], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
+    check("one question is answered alone", r.returncode == 0 and r.stdout.strip() == "You said: name this", (r.returncode, r.stdout, r.stderr))
+    r = subprocess.run([bridge, "-p", "RUN touch " + work + "/never", "--model", MODEL], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
+    check("and can run nothing", not os.path.exists(work + "/never"), r.stdout)
+    r = subprocess.run([bridge, "-p", "LIMIT", "--model", MODEL, "--output-format", "stream-json", "--verbose"], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=work, timeout=90)
+    check("a refusal is an error with the maker's words", r.returncode == 1 and "You've hit your" in r.stdout, r.stdout)
+    if G:
+        left = subprocess.run(["find", home + "/.gemini/antigravity-cli/conversations", "-type", "f"], capture_output=True, text=True).stdout
+        check("it leaves no conversation behind", len({x[:x.find(".")] for x in left.split()}) <= len(c._windows(S)) + 20 and "name this" not in left, left)
+
+
+PARTS = [talk, steps, stops, adds, returns, model, errors, helpers, asks, one]
+try:
+    subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-s", "keep", "-x", "180", "-y", "45", "tail -f /dev/null"], check=True, env=dict(os.environ))
+    c._ensure(S)
+    until(lambda: c._current(S), 10)
+    for p in PARTS:
+        if not only or p.__name__ in only:
+            print("--", agent, p.__name__, flush=True)
+            try:
+                p()
+            except Exception as e:  # one part's fault is not the others'
+                import traceback
+                check(p.__name__ + " ran", False, traceback.format_exc())
+finally:
+    subprocess.run(["tmux", "-L", sock, "kill-server"], capture_output=True)
+    time.sleep(1)
+    if not os.environ.get("KEEP"):
+        shutil.rmtree(home, ignore_errors=True)
+print("all good" if not bad else f"{bad} failed")
+sys.exit(bool(bad))
