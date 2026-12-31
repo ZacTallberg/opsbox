@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Inside a test machine (tools/rig/rig puts it there): install the kit in the documented order with nobody at a
 # terminal, then use it. Never for a computer anyone uses: it sends the model makers' addresses to a stand-in.
-#   guest.sh install|fresh|update <agent> <address> <release> [<bundle>]
-#     install   the kit at that release        fresh   install, then use        update   take that release, then use
+#   guest.sh install|fresh|update|restarted <agent> <address> <release> [<bundle>]
+#     install   the kit at that release        fresh       install, then use
+#     update    take that release, then use    restarted   the computer was restarted: everything came back by itself
 set -euo pipefail
-what=$1 agent=$2 from=$3 release=$4 bundle=${5:-}
+what=$1 agent=$2 from=${3:-} release=${4:-} bundle=${5:-}
 [ -d /etc/cloud ] && [ "$(hostname)" = friendbox ] || { echo "guest.sh is for the rig's own machines" >&2; exit 2; }
 exec </dev/null
 cd ~
@@ -85,6 +86,12 @@ an_app() { # an app from the template, live, the way the agent does it
   local sha; sha=$(sudo -u opsagent git -C /home/opsagent/work/notes rev-parse --short=7 HEAD)
   curl -fsS -H 'Host: notes.example.test' -H 'X-Forwarded-Proto: https' http://127.0.0.1/ | grep -q "build-$sha"
 }
+back() { # nobody signs in to the computer for this: both pages answer within three minutes of the start
+  local h i; for h in ops notes; do
+    for i in $(seq 60); do curl -fsS -o /dev/null -m 5 -H "Host: $h.example.test" -H 'X-Forwarded-Proto: https' http://127.0.0.1/ && break; sleep 3; done
+    [ "$i" -lt 60 ] || { echo "$h does not answer"; return 1; }
+  done
+}
 use() { PW=$(cat ~/.pw) python3 -u ~/drive.py "$agent" "$@"; }
 names_it() { local out; out=$(sudo opsbox-update --check || true); echo "$out"; grep -q -- "--to $1" <<<"$out"; }
 
@@ -93,7 +100,7 @@ case "$what" in
   fresh)
     t0=$(date +%s); install_kit; echo "     installed in $(( $(date +%s) - t0 ))s"
     step "the owner's password" password; step "opsbox-doctor" doctor
-    use chat first steps stop limit log
+    use chat first steps unchecked stop limit log
     step "an app made and live" an_app; step "opsbox-doctor again" doctor ;;
   update)
     standin >/dev/null 2>&1; cd ~/opsbox
@@ -110,5 +117,9 @@ case "$what" in
     step "opsbox-doctor" doctor
     use carried first steps stop log
     step "an app made and live" an_app ;;
+  restarted)
+    standin >/dev/null 2>&1
+    step "the console and the app are back" back; step "opsbox-doctor" doctor
+    use first ;;
   *) echo "what?" >&2; exit 2 ;;
 esac

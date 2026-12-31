@@ -7,6 +7,7 @@ conversation, and answers by what the last message says:
 
   RUN <command>     asks for that command to be run, then says "Done: <what it printed>"
   OUT <command>     the same, asked for outside the program's sandbox
+  BLIND <command>   as RUN, with no safety verdict in the answer, as from a server that gives none (Claude only)
   WRITE <path>      asks for a small file to be written (Gemini only: ChatGPT does it with a patch)
   BACK <command>    the same command left running in the background (Gemini only)
   HELP <words>      gives those words to a helper agent
@@ -61,7 +62,7 @@ def plan(said, result):
     now = said[-1] if said else ""
     if result is not None:
         return "say", "Done: " + result.strip()[:400]
-    for word, kind in (("RUN ", "run"), ("OUT ", "out"), ("WRITE ", "write"), ("BACK ", "back"), ("HELP ", "help")):
+    for word, kind in (("RUN ", "run"), ("OUT ", "out"), ("BLIND ", "blind"), ("WRITE ", "write"), ("BACK ", "back"), ("HELP ", "help")):
         if now.startswith(word):
             return kind, now[len(word):].strip()
     if now.startswith("SLOW"):
@@ -226,7 +227,7 @@ class H(BaseHTTPRequestHandler):
             code, word, why = (429, "rate_limit_error", "This request would exceed your account's rate limit. Please try again later.") if kind == "limit" \
                 else (529, "overloaded_error", "Overloaded")
             return self.send(code, {"type": "error", "error": {"type": word, "message": why}})
-        tool = {"run": "Bash", "out": "Bash", "back": "Bash", "write": "Write", "help": "Agent" if "Agent" in tools else "Task"}.get(kind)
+        tool = {"run": "Bash", "out": "Bash", "blind": "Bash", "back": "Bash", "write": "Write", "help": "Agent" if "Agent" in tools else "Task"}.get(kind)
         if tool and tool not in tools:
             kind, v, tool = "say", "You said: " + said[-1], None
         args = {"Bash": {"command": v, "description": "Run the stand-in's command", **({"run_in_background": True} if kind == "back" else {})},
@@ -237,8 +238,14 @@ class H(BaseHTTPRequestHandler):
         head = {"id": mid, "type": "message", "role": "assistant", "model": b.get("model"), "stop_sequence": None, "usage": use}
         block = {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:20], "name": tool, "input": args[tool]} if tool else {"type": "text", "text": v if kind == "say" else ""}
         why = "tool_use" if tool else "end_turn"
+        # Auto mode asks for each tool use to be judged in the answer itself, and takes an answer without it for a
+        # server that does not check (code.claude.com/docs/en/llm-gateway-protocol).
+        judged = {}
+        if b.get("safeguards") and kind != "blind":
+            judged = {"safeguard_results": [{"type": "dangerous_tool_use", "status": {"type": "available", "tool_uses": {
+                block["id"]: {"type": "evaluated", "outcome": "not_flagged"}} if tool else {}}}]}
         if not b.get("stream"):
-            return self.send(200, {**head, "content": [block], "stop_reason": why})
+            return self.send(200, {**head, "content": [block], "stop_reason": why, **judged})
         self.stream()
         ev = lambda name, **kw: self.ev({"type": name, **kw}, name)
         ev("message_start", message={**head, "content": [], "stop_reason": None})
@@ -248,7 +255,7 @@ class H(BaseHTTPRequestHandler):
             time.sleep(0.2)
         ev("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps(block["input"])} if tool else {"type": "text_delta", "text": block["text"] or "end."})
         ev("content_block_stop", index=0)
-        ev("message_delta", delta={"stop_reason": why, "stop_sequence": None}, usage=use)
+        ev("message_delta", delta={"stop_reason": why, "stop_sequence": None, **judged}, usage=use)
         ev("message_stop")
 
     # --- OpenAI's Responses API ---

@@ -165,6 +165,15 @@ def part_steps():
     check("a command that needs root gets it", "root" in r.split("Done:")[-1], (a, r))
 
 
+def part_unchecked():
+    """Anthropic gives no safety verdict (an account or a region that has none yet): the question comes to the page."""
+    if AGENT != "claude":
+        return
+    new()
+    r, a = ask("BLIND sudo -n id -un")
+    check("a command nobody could check is asked about, and Allow runs it", a and "root" in r.split("Done:")[-1], (a, r))
+
+
 def part_stop():
     idle()
     send("SLOW 200")
