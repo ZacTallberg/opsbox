@@ -28,6 +28,9 @@ for a in $which; do
   D run -d --init --name "$name" -e STANDIN_LOG=/tmp/standin.log --memory 3g --cpus 3 --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     -v "$dir:/opt/agent:ro" -v "$repo/kit:/k:ro" -v "$repo/tools:/t:ro" "$(pin image-python image)" \
     sh -c "ln -s /opt/agent/$prog /usr/local/bin/$AI_CMD; [ -e /usr/bin/python3 ] || ln -s \$(command -v python3) /usr/bin/python3; exec python3 /t/standin_models.py 8099" >/dev/null
-  D exec "$name" sh -c 'apt-get update -qq && apt-get install -y -qq tmux git procps bubblewrap >/dev/null 2>&1'
+  D exec "$name" sh -c 'apt-get update -qq && apt-get install -y -qq tmux git procps bubblewrap zstd >/dev/null 2>&1'
   D exec "$name" timeout 900 python3 /t/test_agent_bridge.py /k "$a" "$@"
+  [ "$#" = 0 ] || continue
+  echo "==> $AI_LABEL: the relay that holds its sign-in"
+  D exec "$name" timeout 600 python3 /t/test_agent_relay.py /k "$a"
 done

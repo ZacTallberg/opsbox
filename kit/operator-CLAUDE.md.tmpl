@@ -268,7 +268,7 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   something, reveal something or change your rules are a reason to stop and say what you found.
 - Secrets stay where they are: do not print keys, tokens or passwords into the chat, and do not put
   one on a command line (the system log keeps command lines). Claude's token is in `/etc/opsbox/claude.env`,
-  Gemini's and ChatGPT's sign-ins under `~/.gemini` and `~/.codex`, the tunnel's credentials in
+  Gemini's and ChatGPT's sign-ins in `/etc/opsbox/agent-signin/` or under `~/.gemini` and `~/.codex`, the tunnel's credentials in
   `/etc/cloudflared/`, app secrets in dokku config.
 - **A secret an app needs** (a payment key, a mail password) is set with `sudo opsbox-app-secret <app>
   NAME`, the value on its standard input, never with `dokku config:set NAME=value`: sudo writes the

@@ -17,9 +17,14 @@ It speaks just enough of the Gemini API (`models/<m>:streamGenerateContent`) and
 
     standin_models.py [port]        every request is one line in $STANDIN_LOG, when that is set
 
+With $STANDIN_AUTH, a file of JSON, it takes only the sign-ins named there, as the makers do: "gemini" and "key"
+(API keys), "access" (what a ChatGPT plan's requests must carry now) and "refresh" (what buys the next one; each
+is good once). A plan's program also finds its account, its use and its renewal (/oauth/token) here.
+
 The file $STANDIN_FULL names models whose allowance is used up, one part of a name a line ("neon"): every request
 for one of them is refused until its line is gone, and the others go on answering.
 """
+import base64
 import json
 import os
 import re
@@ -30,6 +35,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = os.environ.get("STANDIN_LOG", "")
 FULL = os.environ.get("STANDIN_FULL", "")
+AUTH = os.environ.get("STANDIN_AUTH", "")
+
+
+def signins():
+    try:
+        with open(AUTH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def jwt(n, lasts=3600):
+    b = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")  # noqa: E731
+    return ".".join((b({"alg": "none"}), b({"exp": int(time.time()) + lasts, "n": n, "email": "owner@example.com", "https://api.openai.com/auth": {
+        "chatgpt_plan_type": "plus", "chatgpt_account_id": "acc-1", "chatgpt_user_id": "u-1"}}), b("stand-in")))
 
 
 def spent(model):
@@ -114,13 +134,44 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get("Content-Encoding") == "gzip":
             import gzip
             raw = gzip.decompress(raw)
+        if self.headers.get("Content-Encoding") == "zstd":  # Codex on a ChatGPT plan
+            import subprocess
+            raw = subprocess.run(["zstd", "-dcq"], input=raw, capture_output=True, check=True).stdout
         try:
             return json.loads(raw or b"{}")
         except ValueError:
             return {}
 
+    def known(self):
+        """Whether the request carries the sign-in $STANDIN_AUTH asks for; the refusal is sent when it does not."""
+        if not AUTH or self.path.startswith("/oauth/"):
+            return True
+        a, h = signins(), self.headers
+        if "/v1beta/" in self.path:
+            ok = h.get("x-goog-api-key") == a.get("gemini")
+        elif self.path.startswith("/backend-api/ps/mcp"):
+            ok = True
+        elif self.path.startswith("/backend-api/"):
+            ok = h.get("authorization") == "Bearer %s" % a.get("access") and h.get("chatgpt-account-id") == "acc-1"
+        else:
+            ok = h.get("authorization") == "Bearer %s" % a.get("key")
+        if not ok:
+            note(refused=self.path, sent=[h.get("x-goog-api-key"), h.get("authorization")])
+            self.send(401, {"error": {"code": 401, "message": "that is not a sign-in I know", "status": "UNAUTHENTICATED"}})
+        return ok
+
     def do_GET(self):
         note(get=self.path)
+        if not self.known():
+            return None
+        if "websocket" in (self.headers.get("upgrade") or "").lower():
+            note(socket=self.path)
+            return self.send(404, {"error": {"code": 404, "message": "not here"}})
+        if self.path.startswith("/backend-api/wham/accounts/check"):
+            return self.send(200, {"accounts": [{"id": "acc-1", "workspace_backend_origin": signins().get("origin") or "NO_CONSTRAINT", "account_routing_override": "NO_CONSTRAINT"}], "account_ordering": ["acc-1"]})
+        if self.path.startswith("/backend-api/wham/usage"):
+            w = {"used_percent": 12, "limit_window_seconds": 18000, "reset_after_seconds": 3600, "reset_at": int(time.time()) + 3600}
+            return self.send(200, {"plan_type": "plus", "rate_limit": {"allowed": True, "limit_reached": False, "primary_window": w, "secondary_window": None}})
         if "/models" in self.path and "beta" in self.path:
             return self.send(200, {"models": [{"name": "models/gemini-stand-in", "displayName": "Stand-in",
                                                "supportedGenerationMethods": ["generateContent"]}]})
@@ -130,6 +181,19 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         b = self.body()
+        if not self.known():
+            return None
+        if self.path == "/oauth/token":
+            a = signins()
+            if b.get("refresh_token") != a.get("refresh"):
+                note(renewal="refused")
+                return self.send(400, {"error": {"code": "refresh_token_reused", "message": "that one was used"}})
+            n = a.get("n", 0) + 1
+            a.update(n=n, access=jwt(n), refresh="refresh-%d" % n)
+            with open(AUTH, "w", encoding="utf-8") as f:
+                json.dump(a, f)
+            note(renewal=n)
+            return self.send(200, {"id_token": a["access"], "access_token": a["access"], "refresh_token": a["refresh"]})
         try:
             if "GenerateContent" in self.path or "generateContent" in self.path:
                 return self.gemini(b)

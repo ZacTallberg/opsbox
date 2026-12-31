@@ -3,6 +3,7 @@
 #   sudo opsbox-setup agent sign-in [key] | verify                     link your account with the agent's maker; ask it one question
 #   sudo opsbox-setup agent use claude | gemini | chatgpt [key | sign-in]  move this box to another agent, its chats with it
 #   sudo opsbox-setup agent install | move-chats                       the pinned program again; restart idle chats
+#   sudo opsbox-setup agent release | hold                             Gemini or ChatGPT: where the sign-in is kept (docs/RUNBOOK.md)
 #   sudo opsbox-setup agent token | previous | another <name> | sign-ins   Claude only: its token, the one before, spares
 #   sudo opsbox-setup console password                                 the console password
 #   sudo opsbox-setup tunnel ...                                       the Cloudflare tunnel
@@ -20,7 +21,7 @@ case "${1:-}" in
   extras) s=50-extras.sh ;;
   updates) s=updates-key.sh
     [ "${2:-}" = key ] || { echo "usage: sudo opsbox-setup updates key [owner/repository]" >&2; exit 2; } ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 step="$1"; shift
 [ -f "$here/$s" ] || { echo "$here/$s is not on this box yet: ship the kit once (tools/ship-console.sh kit), or run install/$s from a checkout" >&2; exit 1; }

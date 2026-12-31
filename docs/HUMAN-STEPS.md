@@ -155,9 +155,8 @@ at the maker first.
 
 ### For both of them
 
-The sign-in is a file in the agent's own folder on the box (`~/.gemini` or `~/.codex` of the account `opsagent`), because
-their programs keep and renew it themselves. So the agent could read it, where Claude's token is kept from it
-([SECURITY.md](SECURITY.md)). The agent then runs `sudo install/30-agent.sh verify`, which asks one real question and says
+An API key or a ChatGPT plan's sign-in is put where the agent cannot read it. A Google AI plan's sign-in stays in a file of
+Google's program in the agent's own folder, which the agent could read ([SECURITY.md](SECURITY.md)). The agent then runs `sudo install/30-agent.sh verify`, which asks one real question and says
 exactly what came back. To use another account later, run `sudo opsbox-setup agent sign-in` again.
 
 **Changing to another agent later:** `sudo opsbox-setup agent use claude` (or `gemini`, or `chatgpt`) installs it, asks for its

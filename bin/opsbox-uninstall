@@ -23,8 +23,8 @@ revoke=""
 for a in $OPSBOX_AGENTS; do
   case "$a" in
     claude) [ -s /etc/opsbox/claude.env ] || continue ;;
-    gemini) [ -e "$H/.gemini/antigravity-cli/antigravity-oauth-token" ] || [ -e "$H/.gemini/opsbox-api-key" ] || continue ;;
-    chatgpt) [ -s "$H/.codex/auth.json" ] || continue ;;
+    gemini) [ -e "$H/.gemini/antigravity-cli/antigravity-oauth-token" ] || [ -e "$H/.gemini/opsbox-api-key" ] || [ -e /etc/opsbox/agent-signin/gemini-key ] || continue ;;
+    chatgpt) [ -s "$H/.codex/auth.json" ] || [ -s /etc/opsbox/agent-signin/codex/auth.json ] || continue ;;
   esac
   agent_facts "$a" && revoke="$revoke
   - end the $AI_LABEL sign-in: $AI_REVOKE"
@@ -58,7 +58,7 @@ elif [ "${OPSBOX_UNINSTALL_CONFIRM:-}" != "$(hostname)" ]; then
 fi
 set +e
 for u in $units cloudflared.service; do systemctl disable -q --now "$u" 2>/dev/null; done
-for c in OPSBOX OPSBOXS OPSBOXRELAY OPSBOXRELAYS; do
+for c in OPSBOX OPSBOXS OPSBOXRELAY OPSBOXRELAYS OPSBOXAGENT OPSBOXAGENTS; do
   iptables -S OUTPUT 2>/dev/null | grep -- "-j $c\$" | sed 's/^-A/-D/' | while read -r r; do iptables $r; done
   iptables -F "$c" 2>/dev/null; iptables -X "$c" 2>/dev/null
 done

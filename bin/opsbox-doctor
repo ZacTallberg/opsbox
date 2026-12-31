@@ -111,12 +111,20 @@ if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || ec
   if grep -q "^$prof " /sys/kernel/security/apparmor/profiles 2>/dev/null; then ok "AppArmor lets $AI_PROG make its sandbox"
   else fail "AppArmor does not let $AI_PROG make its sandbox, so its automatic mode asks before every command (sudo opsbox-setup agent install)"; fi
 fi
-case "$AI" in
-  gemini) [ -s "/home/$U/.gemini/opsbox-api-key" ] || as_agent "$AI_BIN" login --status >/dev/null 2>&1 </dev/null ;;
-  chatgpt) as_agent "$AI_BIN" login status >/dev/null 2>&1 </dev/null ;;
+relay_says=$(OPSBOX_AGENT_USER="$U" /usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.py status "$AI" 2>/dev/null) && held=1 || held=0
+case "$AI$held" in
+  *1) ;;
+  gemini0) [ -s "/home/$U/.gemini/opsbox-api-key" ] || as_agent "$AI_BIN" login --status >/dev/null 2>&1 </dev/null ;;
+  chatgpt0) as_agent "$AI_BIN" login status >/dev/null 2>&1 </dev/null ;;
 esac
 if [ $? = 0 ]; then
   ok "$AI_LABEL is signed in, as $U"
+  if [ "$held" = 1 ]; then
+    arp="${OPSBOX_AGENT_RELAY_PORT:-7789}"
+    if said=$(curl -s -m 5 "http://127.0.0.1:$arp/opsbox-relay") && [[ "$said" == *'"answering"'* ]]; then ok "the sign-in is $relay_says: the agent's account has a placeholder"
+    else fail "the sign-in is $relay_says, and the relay on :$arp says: ${said:-nothing} (journalctl -u opsbox-agent-relay; sign in again: sudo opsbox-setup agent sign-in)"; fi
+    if sudo -u nobody curl -s -m 3 -o /dev/null "http://127.0.0.1:$arp/" 2>/dev/null; then fail "another account on the box can use your $AI_LABEL sign-in through the relay on :$arp (opsbox-agent-relay.service)"; else ok "other accounts on the box are refused the relay to $AI_LABEL (:$arp)"; fi
+  else info "the sign-in is ${relay_says:-in the home of $U}. A command the agent runs could read it there (docs/SECURITY.md)"; fi
   if [ "$LIVE" = 1 ]; then
     ask() { as_agent OPSBOX_AGENT_ONCE=110 timeout 130 "$AI_BRIDGE" -p "Reply with the single word READY." --model "$1" --effort low 2>&1 </dev/null; }
     m="${OPSBOX_MODEL:-$AI_MODEL}"; spare="${OPSBOX_FALLBACK_MODEL:-}"

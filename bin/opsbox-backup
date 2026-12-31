@@ -47,7 +47,8 @@ copy() {
 }
 copy "$STORAGE" storage
 copy /srv/git git
-copy /etc/opsbox etc-opsbox
+# (A ChatGPT sign-in changes at each renewal: a copy would be used up, and still open the account for a while.)
+copy /etc/opsbox etc-opsbox --exclude=/agent-signin --exclude='/agent-relay.*'
 copy /etc/cloudflared etc-cloudflared
 copy /etc/console-keys etc-console-keys
 # Each app's own settings (what `dokku config` holds): without them a rebuilt box has every app's data
