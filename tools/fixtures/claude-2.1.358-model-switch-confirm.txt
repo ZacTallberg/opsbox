@@ -1,0 +1,32 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Run these one at a time, each as its own Bash call: sleep 8; then sleep 8; then sleep 8; then reply DONE.
+
+● Bash(sleep 8)
+  ⎿  (No output)
+
+● Bash(sleep 8)
+  ⎿  Running… (3s)
+     (ctrl+b twice to run in background)
+
+✶ Choreographing… (14s · ↓ 162 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Switch model?
+  Your next response will be slower and use more tokens
+
+  This conversation is cached for the current model. Switching to Sonnet 5.5 means the full history gets re-read.
+
+  ❯ 1. Yes, switch to Sonnet 5.5
+    2. No, go back
+
+  enter to confirm · esc to cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on                                                    tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking

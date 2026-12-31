@@ -1,10 +1,10 @@
-# Made by opsbox-pin-requirements from requirements.txt on 2026-12-23: every package it needs for Python
+# Made by opsbox-pin-requirements from requirements.txt on 2026-12-31: every package it needs for Python
 # 3.12 on Linux (x86_64 and aarch64), with the sha256 of each wheel, read from the wheel itself. The
 # Dockerfile installs nothing else (pip --require-hashes). Do not edit: change requirements.txt and run
 # opsbox-pin-requirements again (docs/ADR/K010). The line below is the list this was made from.
 # requirements.txt sha256 d2ad99e42eb97c183bd3e01943eee4455d36f6d5107f661a27630b1d20e8d394
-anyio==4.16.0 \
-    --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
+anyio==4.17.0 \
+    --hash=sha256:211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765
 asgiref==3.14.0 \
     --hash=sha256:45b323f140cf35211151344b25541a7221a54ac103353dff0eb9ef3a70817bf9
 click==8.5.1 \
@@ -18,8 +18,8 @@ httptools==0.9.0 \
     --hash=sha256:58a1b0ec4cbb930e69669f9771715b2c7898d3cdf064d9811f7a66afef96b544
 idna==3.22 \
     --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
-python-dotenv==1.2.4 \
-    --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc
+python-dotenv==1.2.5 \
+    --hash=sha256:073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300
 pyyaml==6.0.5 \
     --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426 \
     --hash=sha256:aabd838ca752102019b47c6306198daae637831f1baa181ffbeb6d4f14ac612d

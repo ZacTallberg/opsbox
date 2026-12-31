@@ -12,9 +12,9 @@
 #          a browser older than 90 days. docs/RUNBOOK.md, "Moving a pin", says how to move one.
 node-amd64         22.24.0    d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz
 node-arm64         22.24.0    2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152  https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz
-claude-code        2.1.322    39f9d22aa2938cf276494d46b0c2bb593b4ef923323d02bf3cc5805b9d9a71c9  https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.322.tgz
-claude-code-amd64  2.1.322    3cc175d82980c20ab66057d345bd2d913244f8cf1791d10722a1225214b57219  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.322.tgz
-claude-code-arm64  2.1.322    74da2ac1f318733a976390a48486756ed8fd99dcc4bdb0b484e3cfd63f61ae5c  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.322.tgz
+claude-code        2.1.358    8c491c68645552103b19e25fd00d91250093c1b658503db0d6de2b71d83004ae  https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.358.tgz
+claude-code-amd64  2.1.358    2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz
+claude-code-arm64  2.1.358    481284aeba50821b2ba3dbd10a9e94e348f85ccc3133b9b8b50ac80123693844  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.358.tgz
 agy-amd64          1.6.6      8a08c31c539213dea27050f72fc2cb040c22c98c7ad16a21d3c392b6fd76a163  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-x64/cli_linux_x64.tar.gz
 agy-arm64          1.6.6      5b29ea903b311672f3fc9cd36f53869a4cd8fe61cc31f4682394bf80425e9cdd  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-arm/cli_linux_arm64.tar.gz
 codex-amd64        0.180.0    2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2  https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.gz
@@ -24,7 +24,7 @@ cloudflared-arm64  2026.12.2  4965447dd47f3a30d3a98cc6b2f17e3bdacf2576d7a987a934
 docker-apt-key     9DC858229FC7DD38854AE2D88D81803C0EBFCD88  1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570  https://download.docker.com/linux/ubuntu/gpg
 dokku-apt-key      0027A6FCE4DEB304104D2D13F1FF6851288B3315  2fe8a4ab484717b600c3564d5fefe30f829b1544a8481a0efb96096e9d515735  https://packagecloud.io/dokku/dokku/gpgkey
 dokku              0.38.17    apt  https://packagecloud.io/dokku/dokku
-image-python       3.12-slim  d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14  docker.io/library/python:3.12-slim  2026-12-19
+image-python       3.12-slim  df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76  docker.io/library/python:3.12-slim  2026-12-19
 image-browser      1.66.1     1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2  mcr.microsoft.com/playwright/python:v1.66.1-noble  2026-12-18
 lima-macos-arm64   2.3.2      40fcf4757d218735382c25ac69b82eb6cff87e85f55eb476352372080d92cf51  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-arm64.tar.gz
 lima-macos-amd64   2.3.2      ee8fdd7001c04ae27056b212cef451a5453fa9533858a2d74773dc8a179f9f6f  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Darwin-x86_64.tar.gz

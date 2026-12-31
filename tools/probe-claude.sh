@@ -5,7 +5,8 @@
 # approval dialog as tools/fixtures/claude-<version>-bash-approval.txt. It also prints what the
 # console's own reading makes of the idle, working and asking screens, which must be idle, working
 # and needs-you. Nothing here touches the live console. Costs one short request.
-#   tools/probe-claude.sh            (TOKEN_ENV=/path/to/env to read the token from somewhere else)
+#   tools/probe-claude.sh            (TOKEN_ENV=/path/to/env to read the token from somewhere else, CC_MODEL=<model> for
+#                                    another model, CLAUDE_BIN=<path> for another copy of the program)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 TOKEN_ENV="${TOKEN_ENV:-/etc/opsbox/claude.env}"
@@ -35,7 +36,8 @@ cat > "$T/classify.py" <<'PY'
 import importlib.util, os, sys, tempfile
 os.environ["HOME"] = tempfile.mkdtemp()
 spec = importlib.util.spec_from_file_location("console_api", sys.argv[1]); c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
-print(c._classify(sys.stdin.read()))
+p = sys.stdin.read()
+print(c._classify(p) if len(sys.argv) < 3 else "yes" if (c._dialog(p) or {}).get("approve") else "no")
 PY
 read_as() { python3 "$T/classify.py" "$here/../kit/console_api.py"; }
 until_screen() { for _ in $(seq 1 "$2"); do pane | grep -q "$1" && return 0; sleep 1; done; return 1; }
@@ -53,6 +55,8 @@ done
 [ -n "$seen_working" ] || echo "working screen reads as:  NEVER SEEN AS WORKING (the status line may have moved)"
 if [ "$(pane | read_as)" != needs-you ]; then echo "the approval dialog was not recognised. The screen:"; pane | grep -v '^\s*$' | tail -25; exit 1; fi
 echo "asking screen reads as:   needs-you"
+# Only an approval is kept: a question of another kind (what to do about a usage limit, say) is not one.
+if [ "$(pane | python3 "$T/classify.py" "$here/../kit/console_api.py" approve)" != yes ]; then echo "that question is not an approval, so nothing is saved. The screen:"; pane | grep -v '^\s*$' | tail -25; exit 1; fi
 out="$here/fixtures/claude-$ver-bash-approval.txt"
 pane | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$out"
 tmux -L "$sock" send-keys -t c Escape

@@ -1,7 +1,7 @@
 # __APP__. Built on the box from a clean export of a commit and handed to dokku (`ship __APP__`).
 # The base image by its digest, and every package by the sha256 of its wheel: requirements.lock, which
 # `opsbox-pin-requirements` makes from requirements.txt. After changing requirements.txt, run it.
-FROM docker.io/library/python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+FROM docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=5000 DJANGO_SETTINGS_MODULE=project_site.settings
 WORKDIR /app
 COPY requirements.txt requirements.lock ./

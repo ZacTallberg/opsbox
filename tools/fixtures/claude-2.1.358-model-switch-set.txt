@@ -1,0 +1,21 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.5 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Run these one at a time, each as its own Bash call: sleep 8; then sleep 8; then sleep 8; then reply DONE.
+
+● Bash(sleep 8)
+  ⎿  (No output)
+
+  Bash(sleep 8)
+  ⎿  Running… (5s)
+     (ctrl+b twice to run in background)
+
+✽ Choreographing… (16s · ↓ 162 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt                                              Set model to Sonnet 5.5 and saved as your default for new sessions

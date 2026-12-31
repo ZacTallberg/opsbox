@@ -1,0 +1,18 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Fable 5.2 with low effort · Claude subscription
+ ▝▝   ▝▝   ~/work
+
+⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details
+
+❯ Say ok.
+  ⎿  You've hit your Fable limit · resets Jan 4, 2027, 10pm (UTC)
+
+❯ /rate-limit-options
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  What do you want to do?
+
+  ❯ 1. Stop and wait for limit to reset
+    2. Wait here, then continue automatically at Jan 4, 2027, 10pm
+
+  enter to confirm · esc to cancel
