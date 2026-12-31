@@ -20,6 +20,7 @@ It never prints a sign-in. What is in force is in $OPSBOX_AGENT_RELAY (/etc/opsb
 no secret and which only root writes: the bridge (agent-bridge.py) reads it each time it starts a program.
 """
 import base64
+import contextlib
 import fcntl
 import hashlib
 import http.client
@@ -38,8 +39,11 @@ BOX = os.environ.get("OPSBOX_SIGNIN_DIR") or "/etc/opsbox/agent-signin"
 MARK = os.environ.get("OPSBOX_AGENT_RELAY") or "/etc/opsbox/agent-relay.json"
 GEMINI_KEY, CODEX_HOME = os.path.join(BOX, "gemini-key"), os.path.join(BOX, "codex")
 CODEX_AUTH = os.path.join(CODEX_HOME, "auth.json")
+NEXT_HOME = os.path.join(BOX, "codex-renewing")  # a renewal happens here, on a copy
+NEXT_AUTH = os.path.join(NEXT_HOME, "auth.json")
 CODEX = os.environ.get("CODEX_BIN") or "/usr/local/bin/codex"
 STAND_IN = "opsbox-relay"  # what the agent's account holds in a sign-in's place
+SIGNED = base64.urlsafe_b64encode(b'"opsbox"').decode().rstrip("=")  # the last part of a plan's placeholder
 UP = {"gemini": os.environ.get("RELAY_GEMINI") or "https://generativelanguage.googleapis.com",
       "key": os.environ.get("RELAY_OPENAI") or "https://api.openai.com",
       "plan": os.environ.get("RELAY_CHATGPT") or "https://chatgpt.com"}
@@ -50,6 +54,7 @@ MAY = {"gemini": r"/v1(beta|alpha)/(models|cachedContents|files)(/|$)|/upload/v1
        "plan": r"/backend-api/(codex|wham|ps)/"}
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
 SOON = 300        # seconds before its end that a plan's sign-in is renewed
+ROOM = 32 << 20   # bytes free on the disk, or a renewal is not begun
 AGAIN = 60        # seconds between two tries to renew one that would not be
 _renewing, _tried = threading.Lock(), {"at": 0.0, "why": ""}
 
@@ -129,31 +134,59 @@ def placeholder(auth):
     own = {k: v for k, v in (was.get("https://api.openai.com/auth") or {}).items()
            if k in ("chatgpt_plan_type", "chatgpt_account_id", "chatgpt_user_id", "user_id", "chatgpt_account_is_fedramp")}
     b = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")  # noqa: E731
-    jwt = b({"alg": "none", "typ": "JWT"}) + "." + b({"exp": 4102444800, "email": was.get("email") or "", "https://api.openai.com/auth": own}) + "." + b("opsbox")
+    jwt = b({"alg": "none", "typ": "JWT"}) + "." + b({"exp": 4102444800, "email": was.get("email") or "", "https://api.openai.com/auth": own}) + "." + SIGNED
     return {"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": "2099-01-01T00:00:00Z",
             "tokens": {"id_token": jwt, "access_token": jwt, "refresh_token": STAND_IN, "account_id": t.get("account_id")}}
 
 
 # --- a plan's sign-in is renewed by OpenAI's own program ------------------------------------------------------
+@contextlib.contextmanager
+def alone():
+    """Nobody renews the sign-in, or moves it, but the one inside. (`hold` and `release` are other processes than
+    the relay, and a bring-up takes the same lock before it restarts the relay.) Not to be taken twice."""
+    os.makedirs(BOX, mode=0o700, exist_ok=True)
+    with _renewing, open(os.path.join(BOX, ".renewing"), "w") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        yield
+
+
+def settle():
+    """What a renewal left becomes the sign-in, in one step: also one whose own end was cut off, by a power cut or
+    a full disk. The one before it is used up by then. Only a whole one counts, and it is inside `alone`."""
+    new = load(NEXT_AUTH)
+    if kind(new) == "plan" and kind(load(CODEX_AUTH)) == "plan" and new["tokens"] != load(CODEX_AUTH)["tokens"]:
+        keep(CODEX_AUTH, json.dumps(new, indent=2))
+    drop(NEXT_AUTH)
+
+
 def renew(stale):
-    """Have the pinned `codex`, run by root on root's own folder, renew the sign-in. True when there is a newer
-    one than `stale` afterwards. One at a time: a sign-in is good for one renewal."""
-    with _renewing, open(os.path.join(CODEX_HOME, ".renewing"), "w") as turn:
-        fcntl.flock(turn, fcntl.LOCK_EX)  # (`hold` is another process than the relay)
+    """Have the pinned `codex`, run by root on a copy in root's own folder, renew the sign-in. True when there is
+    a newer one than `stale` afterwards. One at a time: a sign-in is good for one renewal."""
+    with alone():
+        try:
+            settle()
+        except OSError as e:
+            say("ChatGPT: a renewed sign-in could not be put in its place: " + str(e)[:200])
+            return False
         now = ((load(CODEX_AUTH).get("tokens") or {}).get("access_token") or "")
         if now != stale:
-            return True
+            return bool(now)
         if time.time() - _tried["at"] < AGAIN and _tried["why"]:
             return False
         _tried.update(at=time.time(), why="")
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "HTTPS_PROXY", "https_proxy", "SSL_CERT_FILE")}
-        env.update(HOME=CODEX_HOME, CODEX_HOME=CODEX_HOME)
+        env.update(HOME=NEXT_HOME, CODEX_HOME=NEXT_HOME)
         why = "OpenAI gave no newer sign-in"
         p = None
         try:
+            os.makedirs(NEXT_HOME, mode=0o700, exist_ok=True)
+            room = os.statvfs(NEXT_HOME)
+            if room.f_bavail * room.f_frsize < ROOM:  # renewed and not written down, it would be lost
+                raise OSError("this computer's disk is full")
+            keep(NEXT_AUTH, json.dumps(load(CODEX_AUTH), indent=2))
             # With ChatGPT itself out of its reach (nothing answers at that address) it renews once and does nothing
             # else: anything more could be a second renewal, cut off half way below with the sign-in used up.
-            p = subprocess.Popen([CODEX, "-c", 'cli_auth_credentials_store="file"', "-c", 'chatgpt_base_url="http://127.0.0.1:1/backend-api/"', "app-server"], env=env, cwd=CODEX_HOME, text=True,
+            p = subprocess.Popen([CODEX, "-c", 'cli_auth_credentials_store="file"', "-c", 'chatgpt_base_url="http://127.0.0.1:1/backend-api/"', "app-server"], env=env, cwd=NEXT_HOME, text=True,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, umask=0o077)
             stop = threading.Timer(45, p.kill)
             stop.start()
@@ -173,6 +206,10 @@ def renew(stale):
             if p:
                 p.kill()
                 p.wait()
+        try:
+            settle()
+        except OSError as e:  # it stays beside, whole, and the next try puts it in its place
+            why = str(e)[:200]
         now = ((load(CODEX_AUTH).get("tokens") or {}).get("access_token") or "")
         ok = bool(now) and now != stale
         _tried["why"] = "" if ok else why
@@ -208,6 +245,17 @@ class Relay(BaseHTTPRequestHandler):
             out += self.rfile.read(n)
             self.rfile.readline(10)
 
+    def stranger(self):
+        """A web page open in a browser on this box could send requests here too, as the agent's account. A browser
+        says so in a header, or, led here under another name, asks for that name; the programs do neither."""
+        names = {"%s:%d" % (ip, self.server.server_address[1]) for ip in ("127.0.0.1", "127.0.0.2")}
+        return (self.headers.get("host") or "") not in names or any(self.headers.get(h) for h in ("origin", "referer", "sec-fetch-mode", "sec-fetch-site"))
+
+    def shown(self, heads, query):
+        """Whether the request came with what the agent's account holds in a sign-in's place."""
+        word = re.sub(r"(?i)^bearer\s+", "", heads.get("authorization") or "").strip()
+        return STAND_IN in (word, heads.get("x-goog-api-key")) or word.endswith("." + SIGNED) or "key=" + STAND_IN in query.split("&")
+
     def signin(self, path):
         """Whose request this is, by its path, and what goes into it: (which, heads). which is "" when nobody's."""
         if re.match(MAY["gemini"], path):
@@ -235,6 +283,9 @@ class Relay(BaseHTTPRequestHandler):
         at = urlsplit(self.path)
         if at.path == "/opsbox-relay":  # the doctor and the self-check look here; it says nothing secret
             return self.tell(200, _tried["why"] or "answering")
+        if self.stranger():
+            say("refused, from a web page:", self.command, re.sub(r"[^\w/.:-]", "?", at.path)[:200])
+            return self.tell(403, "this box's relay answers the agent's programs only")
         plain = unquote(at.path)
         odd = "%" in plain or "\\" in plain or "//" in plain or any(p in (".", "..") for p in plain.split("/"))
         which, own = ("", None) if odd else self.signin(plain)
@@ -249,6 +300,8 @@ class Relay(BaseHTTPRequestHandler):
         # Only a request that came with the placeholder is given the sign-in: Codex sends some without, on purpose.
         bare = which == "plan" and "authorization" not in heads
         query = at.query
+        if not bare and not self.shown(heads, query):
+            return self.tell(401, "that request did not come from the agent's programs", status="UNAUTHENTICATED")
         if which == "gemini":
             heads.pop("authorization", None)
             query = "&".join(q for q in query.split("&") if q and not q.lower().startswith("key="))
@@ -365,7 +418,9 @@ class Agent:
             self.write(json.dumps(placeholder(load(CODEX_AUTH)), indent=2))
 
     def back(self):
-        """The sign-in as it is now (a plan's changes at each renewal) into the agent's home again."""
+        """The sign-in as it is now (a plan's changes at each renewal) into the agent's home again. Inside `alone`."""
+        if self.name == "chatgpt":
+            settle()
         try:
             with open(GEMINI_KEY if self.name == "gemini" else CODEX_AUTH, encoding="utf-8") as f:
                 self.write(f.read())
@@ -413,6 +468,8 @@ def forget(agent, why=""):
         d[agent] = {"held": False, "why": why}
     keep(MARK, json.dumps(d, indent=1) + "\n", 0o644)
     drop(GEMINI_KEY if agent == "gemini" else CODEX_AUTH)
+    if agent == "chatgpt":
+        drop(NEXT_AUTH)
     drop(os.path.join(BOX, "." + agent + "-taken"))
 
 
@@ -455,8 +512,11 @@ def hold(agent, port, asked=False):
         print(load(MARK)[agent]["why"])
         return 3
     else:
-        keep(GEMINI_KEY if agent == "gemini" else CODEX_AUTH, found + "\n" if agent == "gemini" else json.dumps(found, indent=2))
-        keep(taken, sum_)
+        with alone():
+            if agent == "chatgpt":
+                drop(NEXT_AUTH)  # of the sign-in before this one
+            keep(GEMINI_KEY if agent == "gemini" else CODEX_AUTH, found + "\n" if agent == "gemini" else json.dumps(found, indent=2))
+            keep(taken, sum_)
     unit = os.environ.get("OPSBOX_RELAY_UNIT", "opsbox-agent-relay.service")
     if unit:
         subprocess.run(["systemctl", "enable", "-q", "--now", unit], check=False)
@@ -485,8 +545,9 @@ def hold(agent, port, asked=False):
         a.leave()
         why = a.asks()
     if why:
-        a.back()
-        forget(agent, why)
+        with alone():
+            a.back()
+            forget(agent, why)
         print("the sign-in stays in the agent's home, as before. The relay was tried: " + why)
         return 3
     mark(agent, held=True, proven=True, kind=how, port=port)
@@ -525,9 +586,10 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)  # a bring-up and a sign-in at the same moment take turns
         if do == "hold":
             return hold(agent, int(os.environ.get("OPSBOX_AGENT_RELAY_PORT") or 7789), "asked" in sys.argv[3:])
-        if do == "release" and held(agent):
-            Agent(agent).back()
-        forget(agent)
+        with alone():  # a renewal under way ends first: what goes home is the one in force
+            if do == "release" and held(agent):
+                Agent(agent).back()
+            forget(agent)
         if do == "release":
             mark(agent, held=False, why="it was given back by hand", stay=True)
     print("the sign-in is in the agent's home again" if do == "release" else "nothing of it is held now")

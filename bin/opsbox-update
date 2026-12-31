@@ -145,8 +145,8 @@ back() {
 }
 trap back EXIT
 echo "==> merged ${full:0:12}; shipping the console app"
-# The keys this release was found by, so the ship knows it for a signed one too.
-[ -z "$release" ] || export OPSBOX_SIGNERS="$next"
+# Every key on the way to this release, so the ship knows it for a signed one too: it may have dropped its own.
+[ -z "$release" ] || export OPSBOX_SIGNERS="$next.all"
 tools/ship-console.sh app
 app_live=1
 echo "==> shipping the kit"

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 kit, agent = os.path.abspath(sys.argv[1]), sys.argv[2]
@@ -103,6 +104,11 @@ def key_way():
     check("key: the agent's account cannot find or read it", *nowhere(real))
     check("key: a question is answered with it", ask("hello") == "You said: hello", log()[-3:])
     check("key: no request carried the placeholder out", not [x for x in log() if "refused" in x], [x for x in log() if "refused" in x])
+    n = len(log())
+    path = "/v1beta/models/%s:generateContent" % MODEL if agent == "gemini" else "/v1/responses"
+    shown = {"x-goog-api-key": "opsbox-relay"} if agent == "gemini" else {"authorization": "Bearer opsbox-relay"}
+    got = [call(path, heads=h)[0] for h in ({**shown, "Origin": "https://example.com"}, {**shown, "Host": "example.com:%d" % PORT}, {**shown, "Sec-Fetch-Mode": "no-cors"}, {})]
+    check("key: a web page open on this box cannot spend it", got == [403, 403, 403, 401] and len(log()) == n, (got, log(n)))
     check("key: taking it over again changes nothing", do("hold") == (0, "held already"))
     model = "/v1beta/models/x:generateContent" if agent == "gemini" else "/v1/responses"
     check("  what the program needs is passed on", call(model, heads={"x-goog-api-key": "opsbox-relay", "authorization": "Bearer opsbox-relay"})[0] == 200)
@@ -110,7 +116,7 @@ def key_way():
     check("  and nothing else is", [call(p)[0] for p in other] == [403] * len(other), [call(p)[0] for p in other])
     if agent == "gemini":
         n = len(log())
-        call(model + "?key=someone&alt=json", heads={"authorization": "Bearer x"})
+        call(model + "?key=opsbox-relay&alt=json", heads={"authorization": "Bearer x"})
         check("  a key in the address is left out", log(n)[-1]["path"].endswith("?alt=json"), log(n))
     # A key the maker refuses through the relay: everything is put back as it was.
     fake = "OTHER-KEY-0123456789abcdef"
@@ -158,11 +164,30 @@ def plan_way():
     put(BOX + "/codex/auth.json", d)
     n = len(log())
     check("plan: one about to end is renewed first", ask("soon") == "You said: soon" and [x for x in log(n) if "renewal" in x] and not [x for x in log(n) if "refused" in x and "ps/mcp" not in x["refused"]], log(n))
+    # A renewal whose own end was cut off (a full disk, a power cut): the new one lies beside the used-up one.
+    now, held = json.loads(get(AUTH)), get(BOX + "/codex/auth.json")
+    d = json.loads(held)
+    d["tokens"].update(access_token="used-up", refresh_token="refresh-used-up")
+    put(BOX + "/codex/auth.json", d)
+    put(BOX + "/codex-renewing/auth.json", held)
+    n = len(log())
+    check("plan: a renewal cut off before its end is finished by the next question", ask("carry on") == "You said: carry on" and json.loads(get(AUTH))["n"] == now["n"], log(n))
+    put(BOX + "/codex-renewing/auth.json", held[:200])
+    put(AUTH, {**now, "access": "ended"})
+    check("plan: half a file from one is not taken for a sign-in", ask("and on") == "You said: and on" and not os.path.exists(BOX + "/codex-renewing/auth.json"), log(n))
     mine = {"authorization": "Bearer opsbox-relay"}
     others = ["/backend-api/conversations", "/backend-api/me", "/backend-api/codex/../conversations", "/backend-api/codex/%2e%2e/me"]
     check("plan: the person's own conversations are not reachable through it", [call(p, "GET", mine)[0] for p in others] == [403] * 4, [call(p, "GET", mine)[0] for p in others])
+    # Given back in the middle of a renewal: what goes home is the new one, not the one just used up.
+    put(AUTH, {**json.loads(get(AUTH)), "access": "ended"})
+    was = json.loads(get(AUTH))["n"]
+    asking = threading.Thread(target=call, args=("/backend-api/codex/responses", "POST", mine))
+    asking.start()
+    time.sleep(0.2)
     rc, words = do("release")
+    asking.join()
     now = json.loads(get(AUTH))
+    check("  (a renewal was under way)", now["n"] == was + 1, (was, now["n"]))
     check("plan: given back, it is the one in force now", rc == 0 and now["refresh"] in get(FILE), (words, get(FILE)))
     # Cut off after the renewal, before the placeholder: the home still has the one that was used up.
     old = get(FILE)

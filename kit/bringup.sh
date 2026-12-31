@@ -796,7 +796,8 @@ if [ "$AI" != claude ] && /usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.
   systemctl enable -q opsbox-agent-relay.service
   relay_sig="$(cat /usr/local/lib/opsbox/agent-relay.py "$CTRL/console-firewall.sh" /etc/systemd/system/opsbox-agent-relay.service | sha256sum)"
   if [ "$(cat /etc/opsbox/agent-relay.started 2>/dev/null)" != "$relay_sig" ] || ! systemctl is-active -q opsbox-agent-relay.service; then
-    systemctl restart opsbox-agent-relay.service
+    # (Not in the middle of a renewal: agent-relay.py holds this lock while it has one under way.)
+    flock -w 60 /etc/opsbox/agent-signin/.renewing systemctl restart opsbox-agent-relay.service || systemctl restart opsbox-agent-relay.service
     printf '%s\n' "$relay_sig" > /etc/opsbox/agent-relay.started
   fi
 else
@@ -946,8 +947,9 @@ fi
 echo "   agent SSH public key (authorize it on other hosts and on your git host as needed):"
 echo "   $(cat "$H/.ssh/id_ed25519.pub")"
 pwd > "$CTRL/kit.dir"
-# Last, when everything else is in place: an API key or a ChatGPT plan's sign-in leaves the agent's home for the
-# relay, when one question is answered that way. Whatever it says, chats have a sign-in that works.
+echo "==> operator console bring-up complete"
+# Last, and after the word that everything else is in place, for whoever waits for that (this can take minutes):
+# an API key or a ChatGPT plan's sign-in leaves the agent's home for the relay, when one question is answered that
+# way. Whatever it says, chats have a sign-in that works.
 [ "$AI" = claude ] || env OPSBOX_AGENT_USER="$U" OPSBOX_MODEL="$MODEL" OPSBOX_FALLBACK_MODEL="$FALLBACK" OPSBOX_AGENT_RELAY_PORT="$AGENT_RELAY_PORT" \
   /usr/bin/python3 -I /usr/local/lib/opsbox/agent-relay.py hold "$AI" 2>&1 | sed 's/^/   /' || true
-echo "==> operator console bring-up complete"

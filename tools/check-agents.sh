@@ -3,7 +3,7 @@
 # (docs/ADR/K017). They talk to stand-in servers (standin_models.py), so it needs no account and uses nobody's
 # allowance. Run it when a pin of theirs moves, or when kit/agent-bridge.py changes. Needs docker; about five
 # minutes for each agent, the first time also two downloads (kept in ~/.cache/opsbox-agents).
-#   tools/check-agents.sh [gemini|chatgpt] [parts...]      parts: see tools/test_agent_bridge.py
+#   tools/check-agents.sh [gemini|chatgpt] [parts...]      parts: relay, or see tools/test_agent_bridge.py
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in gemini|chatgpt) which=$1; shift ;; "") which="gemini chatgpt" ;; *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;; esac
@@ -29,8 +29,8 @@ for a in $which; do
     -v "$dir:/opt/agent:ro" -v "$repo/kit:/k:ro" -v "$repo/tools:/t:ro" "$(pin image-python image)" \
     sh -c "ln -s /opt/agent/$prog /usr/local/bin/$AI_CMD; [ -e /usr/bin/python3 ] || ln -s \$(command -v python3) /usr/bin/python3; exec python3 /t/standin_models.py 8099" >/dev/null
   D exec "$name" sh -c 'apt-get update -qq && apt-get install -y -qq tmux git procps bubblewrap zstd >/dev/null 2>&1'
-  D exec "$name" timeout 900 python3 /t/test_agent_bridge.py /k "$a" "$@"
-  [ "$#" = 0 ] || continue
+  [ "$*" = relay ] || D exec "$name" timeout 900 python3 /t/test_agent_bridge.py /k "$a" "$@"
+  [ "$#" = 0 ] || [ "$*" = relay ] || continue
   echo "==> $AI_LABEL: the relay that holds its sign-in"
   D exec "$name" timeout 600 python3 /t/test_agent_relay.py /k "$a"
 done

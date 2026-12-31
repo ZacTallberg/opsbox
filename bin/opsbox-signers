@@ -4,7 +4,8 @@
 # after it, in its own install/release-signers. Nothing else changes the list: not a commit, not a pushed
 # branch, not a tag signed by anyone else, not a file changed in this box's own copy.
 #   opsbox-signers newest <repo> <version> <signers> <out>   the newest signed release in that version's
-#                       history, as "<name> <commit>"; writes the keys trusted once it is taken to <out>
+#                       history, as "<name> <commit>"; writes the keys trusted once it is taken to <out>,
+#                       and with those every key that led there to <out>.all
 #   sudo opsbox-signers adopt <repo> [<signers>]              trust from now on what the newest signed release
 #                       in <repo>'s HEAD names (tools/ship-console.sh runs it once the kit is in)
 # A list that leaves out the key which signed the release counts only when the signed words of that release
@@ -24,7 +25,7 @@ keys() {  # <signers file>: the fingerprint of each key it names; fails when a l
 }
 newest() {  # <version> <signers> <out>
   local trust="$3" top best=-1 found="" tag c depth said key names round next
-  top=$(g rev-parse -q --verify "$1^{commit}"); cat "$2" > "$trust"; next=$(mktemp)
+  top=$(g rev-parse -q --verify "$1^{commit}"); cat "$2" > "$trust"; cat "$2" > "$trust.all"; next=$(mktemp)
   # Each round finds the furthest release the trusted keys signed; when it hands on to other keys, the
   # next round looks further with those.
   for round in $(seq 1 20); do
@@ -45,7 +46,7 @@ newest() {  # <version> <signers> <out>
     names=$(keys "$next") && [ -n "$names" ] || break
     grep -qxF -- "$key" <<<"$names" || [ "$changed" != 0 ] || break
     ! cmp -s "$next" "$trust" || break
-    cat "$next" > "$trust"
+    cat "$next" > "$trust"; cat "$next" >> "$trust.all"
   done
   rm -f "${next:?}"
   [ -n "$found" ] && echo "$found"
@@ -57,7 +58,7 @@ case "$cmd" in
   adopt)
     signers="${3:-/etc/opsbox/release-signers}"; from="$signers.from"
     [ -n "$repo" ] && [ -s "$signers" ] || exit 0
-    new=$(mktemp "$signers.XXXXXX"); trap 'rm -f "${new:?}"' EXIT
+    new=$(mktemp "$signers.XXXXXX"); trap 'rm -f "${new:?}" "${new:?}.all"' EXIT
     release=$(newest HEAD "$signers" "$new") || exit 0
     ! cmp -s "$new" "$signers" || exit 0
     # Only ever forwards: an older release cannot bring back a key a later one left out.

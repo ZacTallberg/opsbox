@@ -18,12 +18,16 @@ What each maker's program supports, read in its documents and source and tried w
   account only. It holds the sign-in in `/etc/opsbox/agent-signin/` (root, 700) and puts it into each request. The agent's
   home holds a placeholder. It passes on requests for models and what the program asks about its account, and refuses
   the rest: a ChatGPT sign-in would also open the person's own conversations.
-- **Codex itself renews a plan's sign-in**, run by root on root's copy, before it ends and when OpenAI refuses it. The kit
+- **Codex itself renews a plan's sign-in**, run by root on a copy beside root's own, before it ends and when OpenAI refuses it. The kit
   never speaks to OpenAI's sign-in server.
+  The new one takes the old one's place in one step, also after a power cut or a full disk. Giving a sign-in back, and a bring-up
+  that restarts the relay, wait for a renewal to end.
+- **It answers the agent's programs, not a web page.** A page open in a browser on the box could send requests to the relay too.
+  A request that a browser made, or that comes without the placeholder, gets nothing.
 - **It proves itself on each box, or goes back.** Taking a sign-in over ends with one real question through the
   relay. When that is not answered, for any reason, the sign-in returns to the agent's home, chats go on as before, and
   `opsbox-doctor` says which way is in force and why. So a real account decides on the box it is used on.
-- **It is the last step** of a sign-in and of a kit install. A sign-in that works is never moved by an install that then fails.
+- **It is the last step** of a sign-in and of a kit install, after the install has said it is complete. A sign-in that works is never moved by an install that then fails.
 - **A Google plan sign-in is left where it is.** What stands around it: the file is closed to other accounts, automatic mode's
   sandbox hides the home folder from commands, and the action hook refuses a command or a file read that names a sign-in file.
 
