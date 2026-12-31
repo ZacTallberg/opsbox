@@ -252,6 +252,11 @@
     dialog#sheet { margin:auto; border-radius:22px; border-bottom:1px solid var(--line); }
     .sh .grab { visibility:hidden; margin-bottom:6px; }
     .toast { left:230px; max-width:420px; }
+    /* With nothing made yet there is nothing to open beside the list: the page is one column. */
+    html.js body:has(#list > .empty) { grid-template-columns:1fr; }
+    html.js body:has(#list > .empty) #reader { display:none !important; }
+    html.js body:has(#list > .empty) #find { display:none; }
+    html.js body:has(#list > .empty) #shelf { border-right:0; width:100%; max-width:760px; margin:0 auto; padding-top:12vh; }
   }
   @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
 </style>

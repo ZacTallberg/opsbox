@@ -4246,6 +4246,7 @@ def interrupt(s, conv=""):
             _STOPPING[w["wid"]] = now + 6
             threading.Thread(target=_stop_helpers, args=(s, dict(w, stopped=int(now)), agents), daemon=True).start()
             return {"ok": True, "helpers": agents}
+        threading.Thread(target=_stop_late_helpers, args=(s, dict(w, stopped=int(now))), daemon=True).start()
         return {"ok": True}
     _tmux("send-keys", "-t", w["wid"] if w else s, "C-c")
     return {"ok": True}
@@ -4292,6 +4293,24 @@ def _stop_helpers(s, w, agents):
     end = time.time() + STOP_WATCH
     while time.time() < end and not stopped_step(s, w):
         time.sleep(0.2)
+
+
+def _stop_late_helpers(s, w):
+    """A helper that was starting as the admin pressed Stop is on no screen yet when the helpers are
+    counted, and the key that stops the turn leaves it running. The chat is watched for a few seconds
+    more, and a helper that turns up is stopped like the rest. A chat written to again is let be."""
+    wid, end = w["wid"], time.time() + STOP_WATCH
+    try:
+        while time.time() < end:
+            time.sleep(0.3)
+            agents = _helpers(_pane(wid) or "")["agents"]
+            if _tmux("display-message", "-p", "-t", wid, "#{@stopped}").stdout.strip() != str(w["stopped"]):
+                return
+            if agents:
+                _STOPPING[wid] = time.time() + 6
+                return _stop_helpers(s, w, agents)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def stopped_step(s, w, now=None):

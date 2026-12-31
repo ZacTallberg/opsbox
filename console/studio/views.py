@@ -765,6 +765,20 @@ def console_box(request):
             body += '<h3>Waiting on you</h3><ul class="plain">%s</ul>' % "".join("<li>%s</li>" % escape(str(x.get("text", ""))) for x in waiting)
         if not wrong and not waiting:
             body += '<p class="ok">Nothing is wrong and nothing is waiting on you.</p>'
+    health = state.get("health") if isinstance(state.get("health"), dict) else {}
+    found = [x for x in (health.get("found") or []) if isinstance(x, dict) and x.get("level") in ("ok", "warn", "bad")]
+    if found:
+        def line(x):
+            return '<li%s><b>%s</b><br>%s</li>' % (' class="wrong"' if x["level"] == "bad" else "",
+                                                   escape(str(x.get("key", "")).replace("-", " ").capitalize()), escape(str(x.get("text", ""))))
+        look = sorted((x for x in found if x["level"] != "ok"), key=lambda x: x["level"] != "bad")
+        fine = [x for x in found if x["level"] == "ok"]
+        body += "<h3>The machines</h3>"
+        if now - int(health.get("at") or 0) > 7200:
+            body += '<p class="err">The look at the machines has stopped: this is from %s.</p>' % _ago(int(health.get("at") or 0), now)
+        body += ('<ul class="plain">%s</ul>' % "".join(line(x) for x in look)) if look else '<p class="ok">All %d checks are fine.</p>' % len(fine)
+        if fine:
+            body += '<details><summary>%d fine</summary><ul class="plain">%s</ul></details>' % (len(fine), "".join(line(x) for x in fine))
     up = state.get("update") if isinstance(state.get("update"), dict) else None
     if up and up.get("behind") and re.fullmatch(r"[0-9a-f]{40}", str(up.get("version", ""))) and not working:
         n = int(up["behind"])

@@ -254,6 +254,31 @@ while time.time() < end and "@2" in c._STOPPING:
     time.sleep(0.1)
 check("helpers that do not stop are tried three times and no more", keys.count(CHORD) == 6 and "@2" not in c._STOPPING, keys.count(CHORD))
 
+# A helper that was only starting when Stop was pressed is on no screen yet: it is stopped as it shows.
+def late(helpers_seen, still_stopped=True):
+    keys.clear()
+    c._STOP_KEY.clear()
+    c._read = lambda t, pane: {"activity": "working", "doing": "", "helpers": {"agents": 0, "shells": 0}}
+    c._helpers = lambda pane: {"agents": helpers_seen.pop(0) if len(helpers_seen) > 1 else helpers_seen[0], "shells": 0}
+    plain, c.STOP_WATCH = c._tmux, 1.0
+
+    def tmux(*a, **kw):
+        r = plain(*a, **kw)
+        if a[0] == "display-message" and "@stopped" in a[-1]:
+            r = R()
+            r.stdout = next(k[5] for k in keys if k[:1] == ("set-option",)) if still_stopped else ""
+        return r
+    c._tmux = tmux
+    said = c.interrupt(S, B)
+    time.sleep(2.6)
+    c._tmux, c.STOP_WATCH = plain, 0.3
+    return said, [a[3:] for a in keys if a[:1] == ("send-keys",)]
+
+
+got = [late([0, 0, 1, 0]), late([0]), late([0, 1], still_stopped=False)]
+check("a helper that was starting as Stop was pressed is stopped when it shows; with none, or a chat written to again, no key is pressed for it",
+      got == [({"ok": True}, [("C-c",), ("C-x", "C-k"), ("C-x", "C-k")]), ({"ok": True}, [("C-c",)]), ({"ok": True}, [("C-c",)])], got)
+
 # A chat the admin stopped does nothing more until the admin writes to it. A turn it starts by
 # itself (a helper reports, a command it left running ends) is stopped as it starts.
 STOPPED_AT = int(time.time()) - 20

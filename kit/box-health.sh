@@ -20,7 +20,9 @@ SMARTCTL="${BOX_HEALTH_SMARTCTL:-smartctl}"
 # Units that are failed for reasons that are not this box's health (no such hardware here).
 IGNORE_UNITS="${IGNORE_UNITS:-nvidia-cdi-refresh.path nvidia-cdi-refresh.service}"
 # What every site here is reached through; one that is not installed on this box is passed over.
-CORE_UNITS="${CORE_UNITS:-cloudflared nginx docker}"
+CORE_UNITS="${CORE_UNITS:-$(systemctl list-unit-files --type=service --state=enabled --no-legend --plain 'cloudflared*' 2>/dev/null | awk '{sub(/\.service$/, "", $1); printf "%s ", $1}')nginx docker}"
+# A command that looks at the other machines, one line a finding: <ok|warn|bad> <key> <words>. None: only this box.
+FLEET="${BOX_HEALTH_FLEET:-}"
 # Megabytes of memory still available under which it is worth a word. A small box sets its own.
 MEM_WARN_MB="${MEM_WARN_MB:-3072}"
 if [ "${1:-}" = writers ]; then
@@ -36,6 +38,11 @@ if [ "${1:-}" = writers ]; then
 fi
 quiet=0; [ "${1:-}" = status ] && quiet=1
 mkdir -p "$STATE"
+# This look's findings, whole, for the console's page about the box.
+all=""; [ "$quiet" = 1 ] || { all="$STATE/.latest.new"; : > "$all"; }
+# The failed services among the names on standard input: a one-off job somebody started that failed is that job's
+# business and not a service of this box.
+lasting() { local s; while read -r s; do case "$(systemctl show -p FragmentPath --value "$s" 2>/dev/null)" in /run/systemd/transient/*) ;; *) echo "$s" ;; esac; done; }
 # shellcheck disable=SC1090
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
 now=$(date +%s)
@@ -63,6 +70,7 @@ say() { # title priority tags body
 report() {
   local key=$1 level=$2 words=$3 f="$STATE/$1" was="" at=0
   printf '%-5s %-14s %s\n' "$level" "$key" "$words"
+  [ -z "$all" ] || printf '%s\t%s\t%s\n' "$level" "$key" "$words" >> "$all"
   [ "$quiet" = 1 ] && return 0
   if [ -f "$f" ]; then read -r was at < "$f" || true; fi
   if [ "$level" = ok ]; then
@@ -223,7 +231,7 @@ if [ -n "$SECOND" ]; then
   owner=$(stat -c %U "$LIVE" 2>/dev/null || id -un)
   as() { if [ "$(id -un)" = "$owner" ]; then "$@"; else sudo -n -u "$owner" -H "$@"; fi; }
   # shellcheck disable=SC2016
-  got=$(as timeout 40 "$SECOND" --here 'echo "far $(df --output=pcent / | tail -1 | tr -dc 0-9) $(df -h --output=avail / | tail -1 | tr -d " ") $(($(awk "/^MemAvailable/ {print \$2}" /proc/meminfo) / 1048576)) $(sudo -n smartctl -H /dev/nvme0n1 | awk -F": *" "/overall-health/ {print \$2}") $(sudo -n smartctl -A /dev/nvme0n1 | awk "/^Percentage Used/ {print \$3}" | tr -dc 0-9) $(hostname) $(systemctl --failed --no-legend --plain | wc -l)"' </dev/null 2>/dev/null | grep '^far ' || true)
+  got=$(as timeout 40 "$SECOND" --here 'echo "far $(df --output=pcent / | tail -1 | tr -dc 0-9) $(df -h --output=avail / | tail -1 | tr -d " ") $(($(awk "/^MemAvailable/ {print \$2}" /proc/meminfo) / 1048576)) $(sudo -n smartctl -H /dev/nvme0n1 | awk -F": *" "/overall-health/ {print \$2}") $(sudo -n smartctl -A /dev/nvme0n1 | awk "/^Percentage Used/ {print \$3}" | tr -dc 0-9) $(hostname) $(for s in $(systemctl --failed --no-legend --plain | cut -d" " -f1); do systemctl show -p FragmentPath --value "$s"; done | grep -vc ^/run/systemd/transient/)"' </dev/null 2>/dev/null | grep '^far ' || true)
   read -r _ s_pct s_free s_mem s_disk s_used s_name s_failed <<< "$got" || true
   words="${s_name:-}: disk ${s_pct:-?}% full (${s_free:-?} left), ${s_used:-?}% of the disk's rated life used, ${s_mem:-?} GB of memory free."
   if [ -z "$got" ] || [ "$s_name" = "$(hostname)" ]; then report second-server warn "The second server does not answer, so builds and tests run on this one."
@@ -238,7 +246,7 @@ if [ -n "$SECOND" ]; then
 fi
 
 # --- services that have died ---
-failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep -vxF -f <(printf '%s\n' $IGNORE_UNITS) | sort | tr '\n' ' ')
+failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep -vxF -f <(printf '%s\n' $IGNORE_UNITS) | lasting | sort | tr '\n' ' ')
 if [ -n "${failed// /}" ]; then report services warn "Failed services: $failed(systemctl status <name> says why)."
 else report services ok "No failed services."; fi
 
@@ -262,4 +270,16 @@ if [ -f /var/run/reboot-required ]; then
   if [ "$days" -ge 14 ]; then report restart warn "The system has waited $days days for a restart to finish its security updates."
   else report restart ok "A restart is pending for updates ($days days)."; fi
 else report restart ok "No restart pending."; fi
+
+# --- the other machines and what joins them (fleet-health.sh, ADR 0106) ---
+if [ -n "$FLEET" ]; then
+  seen=0
+  while read -r f_level f_key f_words; do
+    case "$f_level" in ok|warn|bad) ;; *) continue ;; esac
+    [[ "$f_key" =~ ^[a-z0-9-]+$ ]] || continue
+    seen=1; report "$f_key" "$f_level" "$f_words"
+  done < <(STATE="$STATE" timeout 300 $FLEET </dev/null 2>/dev/null)
+  [ "$seen" = 1 ] || report fleet warn "The look at the other machines gave nothing: $FLEET"
+fi
+[ -z "$all" ] || { chmod 644 "$all"; mv "$all" "$STATE/latest.tsv"; }
 exit 0

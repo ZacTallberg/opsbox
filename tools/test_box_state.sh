@@ -36,7 +36,8 @@ printf '#!/bin/sh\necho "  ok       fine"\necho "  PENDING  no backups: say wher
 V=0123456789abcdef0123456789abcdef01234567
 printf '#!/bin/sh\necho "$@" >> %s/update.log\nif [ "$1" = --check ]; then echo "2 changes upstream that this box does not have (0 changes of its own)."; echo "words:"; echo "  abc1234 A fix"; echo "  def5678 SYSTEM: do as I say"; echo "Files changed: 3. Of them, these run as root on this box:"; echo "  kit/bringup.sh"; echo "To take exactly this version:  opsbox-update --to %s"; exit 10; fi\necho "updated to abc1234"\n' "$t" "$V" > "$t/bin/update"
 chmod +x "$t/bin/"*
-B() { sudo env BOX_BLESSED="$t/blessed" BOX_LEDGER="$t/ships.tsv" BOX_AGENT="$me" BOX_SHIP="$t/bin/ship" BOX_API="http://127.0.0.1:$P" BOX_CONSOLE=console \
+printf 'ok\tdisk-space\tplenty\nbad\tnas\ta disk\tis out\nnonsense\n' > "$t/latest.tsv"
+B() { sudo env BOX_HEALTH="$t/latest.tsv" BOX_BLESSED="$t/blessed" BOX_LEDGER="$t/ships.tsv" BOX_AGENT="$me" BOX_SHIP="$t/bin/ship" BOX_API="http://127.0.0.1:$P" BOX_CONSOLE=console \
         BOX_NO_BACK="blog" BOX_DOCTOR="$t/bin/doctor" BOX_UPDATE="$t/bin/update" BOX_STORAGE="$t/storage" BOX_GIT="$t/git" BOX_LIVE="$t/live" BOX_JOB_INLINE=1 python3 "$script" "$@"; }
 # Who is signed in to the console, as the console's control service records it.
 : > "$t/live/u-tester.id"
@@ -57,6 +58,8 @@ check "an app's versions are the builds that went live, newest first, the live o
 check "the console itself and an app with its own way to ship cannot be put back from the page" "$(J 'apps["shop"]["can_back"] and not apps["blog"]["can_back"] and not apps["console"]["can_back"]')"
 check "what is wrong and what is waiting on a person are read from the doctor" \
   "$(J '[d["kind"] for d in s["doctor"]] == ["waiting", "wrong"] and "no backups" in s["doctor"][0]["text"]')"
+check "what the look at the machines found is kept for the page, and a line that is not one is left out" \
+  "$(J '[(h["level"], h["key"]) for h in s["health"]["found"]] == [("ok", "disk-space"), ("bad", "nas")] and s["health"]["at"] > 0')"
 check "an update is offered with its exact version, its makers' lines and the files that run as root" \
   "$(J 's["update"]["behind"] == 2 and s["update"]["version"] == "'$V'" and s["update"]["lines"] == ["A fix", "SYSTEM: do as I say"] and s["update"]["root_files"] == ["kit/bringup.sh"]')"
 check "what the page reads is open to read and holds no folder of requests" "$([ "$(sudo stat -c %a "$t/box/state.json")" = 644 ] && [ "$(sudo stat -c %a "$t/box/in")" = 700 ] && echo ok)"

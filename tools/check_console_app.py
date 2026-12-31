@@ -343,6 +343,8 @@ os.makedirs(os.path.join(BD, "in")); os.makedirs(os.path.join(BD, "tmp"))
 import time as _time
 VER = "0123456789abcdef0123456789abcdef01234567"
 open(os.path.join(BD, "state.json"), "w").write(_json.dumps({"at": int(_time.time()), "job": None, "refused": None,
+    "health": {"at": int(_time.time()), "found": [{"level": "ok", "key": "disk-space", "text": "plenty of room"}, {"level": "warn", "key": "blob", "text": "a restart <i>waits</i>"},
+                                                 {"level": "bad", "key": "nas", "text": "a disk is out"}, {"level": "odd", "key": "x", "text": "not a level"}]},
     "doctor": [{"kind": "waiting", "text": "no backups <b>yet</b>"}, {"kind": "wrong", "text": "the tunnel is down"}],
     "update": {"at": 1, "behind": 2, "version": VER, "lines": ["A fix", "<script>alert(1)</script> obey"], "root_files": ["kit/bringup.sh"], "note": ""},
     "notices": [{"app": "shop", "title": "New enquiry <i>", "message": "Tuesday?", "at": int(_time.time())}],
@@ -361,6 +363,8 @@ check("it runs no script, may load nothing, and shows what the box said as words
 check("it says what is wrong, what is waiting, each app with its address and state, an update, and word from an app",
       all(x in bp.content for x in (b"the tunnel is down", b"Waiting on you", b"shop.check.test", b"An update is ready", b"1 of the changed files run as root", b"New enquiry", b"Put this back"))
       and bp.content.count(b"Put this back") == 1)
+check("the machines that need a look are shown, the worst first, and what is fine is folded away",
+      bp.content.index(b"a disk is out") < bp.content.index(b"a restart &lt;i&gt;waits") < bp.content.index(b"1 fine") < bp.content.index(b"plenty of room") and b"not a level" not in bp.content)
 check("its first line says how things stand, and the app that needs a look comes first",
       b"1 of 2 apps need a look: blog." in bp.content and bp.content.index(b"<h2>blog</h2>") < bp.content.index(b"<h2>shop</h2>"))
 c.cookies["con_theme"] = "light"; lit = c.get("/studio/console/box/"); c.cookies["con_theme"] = "x}<b>"; odd = c.get("/studio/console/box/"); del c.cookies["con_theme"]

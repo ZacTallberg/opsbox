@@ -24,6 +24,7 @@ Set by the unit that runs it:
     BOX_NO_BACK    apps with their own way to ship, space separated: never put back from the page
     BOX_DOCTOR     a command that prints one line per thing that is wrong or waiting on a person
                    ("  WRONG    words" / "  PENDING  words"); empty where there is none
+    BOX_HEALTH     what box-health.sh last found, a line each: "<ok|warn|bad>\t<key>\t<words>"
     BOX_UPDATE     the kit's update command; empty where there is none
     BOX_STORAGE    where apps keep their data (default /var/lib/dokku/data/storage)
 """
@@ -44,7 +45,7 @@ BLESSED, LEDGER, AGENT = E("BOX_BLESSED", ""), E("BOX_LEDGER", ""), E("BOX_AGENT
 SHIP, API, CONSOLE = E("BOX_SHIP", "/usr/local/bin/ship"), E("BOX_API", ""), E("BOX_CONSOLE", "ops")
 NO_BACK = set(E("BOX_NO_BACK", "").split()) | {CONSOLE}
 DOCTOR, UPDATE, STORAGE = E("BOX_DOCTOR", ""), E("BOX_UPDATE", ""), E("BOX_STORAGE", "/var/lib/dokku/data/storage")
-GIT_DIR = E("BOX_GIT", "/srv/git")
+GIT_DIR, HEALTH = E("BOX_GIT", "/srv/git"), E("BOX_HEALTH", "")
 APP = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 STAMP = re.compile(rb"build-([0-9a-f]{7,40})")
@@ -236,6 +237,17 @@ def doctor():
     return rows[:30]
 
 
+def health():
+    """What the look at the machines last found, and when; None where nothing looks."""
+    try:
+        with open(HEALTH, encoding="utf-8", errors="replace") as f:
+            rows, at = [r.rstrip("\n").split("\t", 2) for r in f.readlines()[:60]], int(os.path.getmtime(HEALTH))
+    except OSError:
+        return None
+    return {"at": at, "found": [{"level": r[0], "key": r[1][:40], "text": one_line(r[2], 400)} for r in rows
+                                if len(r) == 3 and r[0] in ("ok", "warn", "bad")]}
+
+
 def update(old, fresh=False):
     if not UPDATE:
         return None
@@ -261,7 +273,7 @@ def update(old, fresh=False):
 
 def refresh(d, fresh_update=False):
     old = read_json(os.path.join(d, "state.json"), {})
-    state = {"at": now(), "apps": apps(), "doctor": doctor(), "update": update(old.get("update"), fresh_update),
+    state = {"at": now(), "apps": apps(), "doctor": doctor(), "health": health(), "update": update(old.get("update"), fresh_update),
              "job": read_json(os.path.join(d, "job.json"), {}) or None, "notices": read_json(os.path.join(d, "notices.json"), [])[:20],
              "refused": old.get("refused") if now() - int((old.get("refused") or {}).get("at") or 0) < 600 else None}
     write_json(os.path.join(d, "state.json"), state)

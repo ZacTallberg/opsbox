@@ -2119,7 +2119,7 @@ with sync_playwright() as pw:
     np.reload()
     np.wait_for_function("!document.getElementById('pushask').hidden", timeout=15000)
     check("blocked notifications say how many reached nobody and where to allow them, the box is told, and not now lasts a week",
-          "163 notifications reached nobody since 26 December" in offer[0] and "allow" in offer[1] and gone and told and told[-1]["allowed"] == "denied" and told[-1]["subscribed"] is False, (offer, told, gone))
+          "163 notifications reached nobody since 26 December" in offer[0] and "allow" in offer[1].lower() and gone and told and told[-1]["allowed"] == "denied" and told[-1]["subscribed"] is False, (offer, told, gone))
     state["work"] = None
     nctx.close()
     check("and the page raised no errors on the way", not uerr, uerr)
