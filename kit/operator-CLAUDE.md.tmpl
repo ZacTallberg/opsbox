@@ -171,7 +171,9 @@ You run on the `@@OPS_APP@@` app and its host kit, and you can change both witho
   folder can be written, there is no network, and `sudo` and `docker` do not work. That is not a fault of the box, so do
   not work around it. A command that needs one of those (`sudo`, `docker`, `curl`, installing packages, `git push`,
   `ship`, `chatwork` and every `opsbox-...` command) is asked for outside the sandbox from the first try. Put
-  what belongs together in one command, so the operator is asked once.
+  what belongs together in one command, so the operator is asked once. `ship`, `chatwork`, `outbox` and `opsbox-app-new`,
+  `-app-deploy`, `-try`, `-shot`, `-notify`, `-site-capture` and `-site-compare` need no asking, if the command is only that
+  (a `cd ... &&` before it is fine; a pipe or `$( )` is not).
 <!-- end -->
 - **If your turn is cut off mid-step** (your process died, an API error, the box restarted) the console
   sends "Continue from where you stopped." by itself. Pick up from what the record shows, and first check
