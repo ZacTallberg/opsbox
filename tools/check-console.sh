@@ -192,4 +192,10 @@ echo "==> what an app leaves for the operator's phone is passed on once, and onl
 bash "$tmp/tools/test_notify.sh" "$tmp/bin/opsbox-notify"
 echo "==> the watcher: the shipped build is OK, another is wrong, and an app being shipped is left alone (opsbox-canary)"
 bash "$tmp/tools/test_canary.sh" "$tmp/bin/opsbox-canary"
+# A release asks for this line (all of the checks, on just these files): what every box runs as it installs
+# must have passed before the kit is published.
+if [ "${SKIP_BROWSER:-0}" != 1 ]; then
+  seen="${XDG_STATE_HOME:-$HOME/.local/state}/opsbox-checked"
+  mkdir -p "$(dirname "$seen")"; git -C "$repo" rev-parse "HEAD^{tree}" >> "$seen"
+fi
 echo "checks passed for $sha (image $app:$sha is built)"
