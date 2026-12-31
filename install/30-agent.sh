@@ -122,7 +122,7 @@ install_program() {
     say "$AI_PROG $want, from $AI_MAKER"
     work=$(mktemp -d /opt/opsbox-agents/.new.XXXXXX)
     # shellcheck disable=SC2064
-    trap "rm -rf '${work:?}'" EXIT
+    trap "rc=\$?; rm -rf '${work:?}'; record_end \$rc" EXIT
     fetch_pinned "$AI_PIN" "$work/program.tar.gz" || exit 1
     mkdir "$work/p"; tar -xzf "$work/program.tar.gz" -C "$work/p" --no-same-owner
     chown -R root:root "$work/p"; chmod -R u+rwX,go+rX,go-w "$work/p"
@@ -130,7 +130,7 @@ install_program() {
       gemini) [ -f "$work/p/antigravity" ] && chmod 755 "$work/p/antigravity" && ln -s antigravity "$work/p/run" ;;
       chatgpt) [ -x "$work/p/bin/codex" ] && ln -s bin/codex "$work/p/run" ;;
     esac || die "$AI_PROG's archive does not hold the program expected in it"
-    rm -rf "${dir:?}"; mv "$work/p" "$dir"; rm -rf "${work:?}"; trap - EXIT
+    rm -rf "${dir:?}"; mv "$work/p" "$dir"; rm -rf "${work:?}"; trap 'record_end $?' EXIT
   fi
   ln -sfn "$(readlink -f "$dir/run")" "$AI_BIN"
   have=$(as_nobody "$AI_BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
@@ -264,7 +264,7 @@ case "$cmd" in
       apt-get update -qq && DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq ca-certificates curl xz-utils >/dev/null
     fi
     work=$(mktemp -d); chmod 755 "$work"
-    trap 'rm -rf "${work:?}"' EXIT
+    trap 'rc=$?; rm -rf "${work:?}"; record_end $rc' EXIT
     # A Node.js already here is kept if it is at least the pinned one's major version (the CLI's own
     # package asks for 22 or later); otherwise the pinned one goes into /usr/local, ahead in PATH.
     need=$(pin "node-$arch" version | cut -d. -f1)

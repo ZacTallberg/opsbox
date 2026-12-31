@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Prove the kit the way a stranger meets it: a new Ubuntu machine, the public link, the documented steps, then a
+# person at the console. It needs docker and /dev/kvm, about 12 GB of disk and 7 GB of memory a machine, and no account:
+# the makers' real programs run, against stand-in servers inside the machine (tools/standin_models.py).
+#
+#   rig fresh  <claude|gemini|chatgpt>   a new machine, installed from the public link, and used
+#   rig update <claude|gemini|chatgpt>   a machine on the release before, updated to the newest, and used
+#        --from <address>    clone from there                 (https://github.com/ZacTallberg/opsbox.git)
+#        --ref <tag|commit>  that version, not the newest release
+#        --base <tag>        for update: the version to start from (default: the release before)
+#        --keep              leave the machine running afterwards
+#        --bundle <file>     take the kit from a git bundle, signed inside the machine with a throwaway key:
+#                            a version that is not published yet
+#   rig sh  <name> '<command>'           run something in a machine that was kept (its name is the last run's first line)
+#   rig put <name> <file> [where]        put a file in it
+#   rig rm  <name>                       take it away
+#   rig ls                               the machines there are
+#
+# Each run ends with one line, "RIG ok ..." or "RIG FAILED ...", and exits the same way; the whole of it is in
+# <RIG_DIR>/logs/. A machine installed from a release and found good is kept, small, in RIG_KEPT (default <RIG_DIR>/kept),
+# so the next release's update starts from it in seconds.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"; kit="$(cd "$here/../.." && pwd)"
+DIR="${RIG_DIR:-$HOME/.cache/opsbox-rig}"; KEPT="${RIG_KEPT:-$DIR/kept}"
+RUN="${RIG_RUN:-$DIR}"; ROOM=1500  # RIG_RUN=/dev/shm/opsbox-rig runs the machines' disks in memory: about 9 GB each
+case "$RUN" in /dev/shm/*) ROOM=14000 ;; esac
+FROM=https://github.com/ZacTallberg/opsbox.git; REF=""; BASE=""; KEEP=0; BUNDLE=""
+CPUS="${RIG_CPUS:-4}"; MEM="${RIG_MEM:-7000}"
+die() { echo "rig: $*" >&2; exit 2; }
+mkdir -p "$DIR/logs" "$DIR/disks" "$KEPT" "$RUN"
+
+gssh() { local n=$1; shift; ssh -i "$DIR/key" -p "$(cat "$RUN/$n/port")" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=20 -o ServerAliveCountMax=6 friend@127.0.0.1 "$@"; }
+put() { gssh "$1" "cat > $(printf %q "${3:-$(basename "$2")}")" < "$2"; }
+
+ubuntu() { # the disk the kit itself pins, checked by its own sum
+  local v sum url
+  read -r _ v sum url _ < <(grep '^ubuntu-disk-amd64 ' "$kit/install/pins.lock")
+  exec 7>"$DIR/disks/lock"; flock 7  # two machines started together fetch it once
+  if [ ! -f "$DIR/disks/$sum.img" ]; then
+    curl -fsSL -o "$DIR/disks/$sum.part" "$url"
+    [ "$(sha256sum "$DIR/disks/$sum.part" | cut -d' ' -f1)" = "$sum" ] || die "Ubuntu's disk ($v) is not the one pinned"
+    mv "$DIR/disks/$sum.part" "$DIR/disks/$sum.img"
+  fi
+  exec 7>&-
+  echo "$DIR/disks/$sum.img"
+}
+
+start() { # start <name> [a kept disk to start from]
+  local n=$1 from=${2:-} m="$RUN/$1" port free
+  free=$(df --output=avail -BG "$RUN" | tail -1 | tr -dc 0-9); [ "$free" -ge 13 ] || die "only $free GB free where the machines live ($RUN); 13 are needed"
+  [ -f "$DIR/key" ] || ssh-keygen -q -t ed25519 -N '' -f "$DIR/key" -C rig
+  mkdir -p "$m"; port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'); echo "$port" > "$m/port"
+  docker image inspect opsbox-rig >/dev/null 2>&1 \
+    || printf 'FROM debian:12-slim\nRUN apt-get update -qq && apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils >/dev/null && rm -rf /var/lib/apt/lists/*\n' | docker build -q -t opsbox-rig - >/dev/null
+  printf 'instance-id: %s\nlocal-hostname: friendbox\n' "$n" > "$m/meta-data"
+  { printf '#cloud-config\nhostname: friendbox\nssh_pwauth: false\nusers:\n  - name: friend\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    ssh_authorized_keys:\n      - '; cat "$DIR/key.pub"; } > "$m/user-data"
+  local base; if [ -n "$from" ]; then base="$from"; else base="$(ubuntu)"; fi
+  docker run -d --init --name "opsbox-rig-$n" --network host --memory "$((MEM + ROOM))m" --cpus "$CPUS" --device /dev/kvm \
+    -v "$m:/v" -v "$(dirname "$base"):/base:ro" -w /v opsbox-rig sh -c "
+      cloud-localds seed.img user-data meta-data; [ -f disk.qcow2 ] || qemu-img create -q -f qcow2 -b '/base/$(basename "$base")' -F qcow2 disk.qcow2 30G
+      exec qemu-system-x86_64 -enable-kvm -cpu host -smp $CPUS -m $MEM -nographic -drive file=disk.qcow2,if=virtio,discard=unmap,cache=unsafe \
+        -drive file=seed.img,if=virtio,format=raw -netdev user,id=n,hostfwd=tcp:127.0.0.1:$port-:22 -device virtio-net-pci,netdev=n" >/dev/null
+  up "$n" || { docker logs --tail 20 "opsbox-rig-$n" 2>&1 | tail -20; die "the machine did not start"; }
+}
+up() { local i; for i in $(seq 80); do gssh "$1" true 2>/dev/null && { gssh "$1" 'cloud-init status --wait >/dev/null 2>&1; true'; return 0; }; sleep 3; done; return 1; }
+
+remove() { local n=$1; docker rm -f "opsbox-rig-$n" >/dev/null 2>&1 || true
+  # Its files were made by the container's root.
+  [ ! -d "$RUN/$n" ] || docker run --rm --init --memory 256m -v "$RUN:/d" opsbox-rig rm -rf "/d/$n"; }
+
+save() { # a good machine, shut down and made small: the start of the next update
+  local n=$1 name=$2 base; gssh "$n" 'sudo fstrim -a >/dev/null 2>&1; sudo poweroff' 2>/dev/null || true
+  timeout 90 docker wait "opsbox-rig-$n" >/dev/null 2>&1 || return 0
+  base="$(dirname "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/base"}}{{.Source}}{{end}}{{end}}' "opsbox-rig-$n")/x")"
+  docker run --rm --init --memory 2g --cpus 4 -v "$RUN/$n:/v" -v "$base:/base:ro" -v "$KEPT:/kept" opsbox-rig sh -c "
+    qemu-img convert -q -c -W -m 8 -O qcow2 /v/disk.qcow2 '/kept/$name.part' && chown $(id -u):$(id -g) '/kept/$name.part'" || { echo "   (the machine could not be kept)"; return 0; }
+  mv -f "$KEPT/$name.part" "$KEPT/$name.qcow2"
+  # One a side is enough: what is kept of this agent from other releases goes.
+  find "$KEPT" -maxdepth 1 -name "${name%@*}@*.qcow2" ! -name "$name.qcow2" -delete
+  echo "   kept as $name ($(du -h "$KEPT/$name.qcow2" | cut -f1))"
+}
+
+prove() { # prove <fresh|update> <agent>
+  local how=$1 agent=$2 n t0 tags newest before start_at="" rc=0
+  n="$how-$agent-$(date +%H%M%S)"; t0=$(date +%s)
+  echo "machine $n"
+  if [ -n "$BUNDLE" ]; then newest="${REF:-unpublished}"
+  else
+    tags=$(git ls-remote --tags --refs "$FROM" | sed 's#.*refs/tags/##' | grep -E '^r[0-9]' | sort -V)
+    newest="${REF:-$(tail -1 <<<"$tags")}"; before="${BASE:-$(grep -vxF "$newest" <<<"$tags" | tail -1)}"
+  fi
+  if [ "$how" = update ]; then
+    [ -z "$BUNDLE" ] || { tags=$(git ls-remote --tags --refs "$FROM" | sed 's#.*refs/tags/##' | grep -E '^r[0-9]' | sort -V); before="${BASE:-$(tail -1 <<<"$tags")}"; }
+    [ ! -f "$KEPT/$agent@$before.qcow2" ] || start_at="$KEPT/$agent@$before.qcow2"
+  fi
+  start "$n" "$start_at"
+  for f in "$here/guest.sh" "$here/drive.py" "$kit/tools/standin_models.py"; do put "$n" "$f"; done
+  [ -z "$BUNDLE" ] || put "$n" "$BUNDLE" kit.bundle
+  if [ "$how" = fresh ]; then
+    gssh "$n" "bash guest.sh fresh $agent '$FROM' '${newest}' '${BUNDLE:+kit.bundle}'" </dev/null || rc=$?
+  else
+    if [ -z "$start_at" ]; then echo "== first the release before, $before"; gssh "$n" "bash guest.sh install $agent '$FROM' '$before' ''" </dev/null || rc=$?; fi
+    [ "$rc" != 0 ] || gssh "$n" "bash guest.sh update $agent '$FROM' '${newest}' '${BUNDLE:+kit.bundle}'" </dev/null || rc=$?
+  fi
+  if [ "$rc" = 0 ] && [ "$KEEP" = 0 ] && [ -z "$BUNDLE" ] && [ "$how" = fresh ] && [ -z "$REF" ]; then save "$n" "$agent@$newest"; fi
+  [ "$KEEP" = 1 ] || remove "$n"
+  if [ "$rc" = 0 ]; then echo "RIG ok $how $agent $newest in $(( $(date +%s) - t0 ))s"; else echo "RIG FAILED $how $agent $newest after $(( $(date +%s) - t0 ))s"; fi
+  return "$rc"
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  fresh|update)
+    agent=${1:-}; shift || true
+    case "$agent" in claude|gemini|chatgpt) ;; *) die "which agent: claude, gemini or chatgpt" ;; esac
+    while [ $# -gt 0 ]; do case "$1" in
+      --from) FROM=$2; shift ;; --ref) REF=$2; shift ;; --base) BASE=$2; shift ;; --keep) KEEP=1 ;;
+      --bundle) BUNDLE=$(realpath "$2"); shift ;; *) die "unknown option $1" ;; esac; shift; done
+    [ -w /dev/kvm ] || docker info >/dev/null 2>&1 || die "this needs docker and /dev/kvm"
+    log="$DIR/logs/$(date +%Y%m%d-%H%M%S)-$cmd-$agent.log"
+    set +e; prove "$cmd" "$agent" 2>&1 | tee "$log"; exit "${PIPESTATUS[0]}" ;;
+  sh) gssh "$@" ;;
+  put) put "$@" ;;
+  rm) for n in "$@"; do case "$n" in *[!a-z0-9-]*|"") die "not a machine's name: $n" ;; esac; remove "$n"; done ;;
+  ls) docker ps -a --filter name=opsbox-rig- --format '{{.Names}}	{{.Status}}' | sed 's/^opsbox-rig-//' ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

@@ -76,7 +76,8 @@ lock="$root/install/pins.lock"
 form=$(awk '/^[[:space:]]*(#|$)/ { next }
   { if (NF < 4) print "line " NR ": fewer than four fields"
     if (seen[$1]++) print "line " NR ": " $1 " twice"
-    if ($3 != "apt" && (length($3) != 64 || $3 ~ /[^0-9a-f]/)) print "line " NR ": " $1 " has no sha256"
+    if ($3 != "apt" && $3 !~ /^git:[0-9a-f]+$/ && (length($3) != 64 || $3 ~ /[^0-9a-f]/)) print "line " NR ": " $1 " has no sha256"
+    if ($3 ~ /^git:/ && length($3) != 44) print "line " NR ": " $1 " does not name a whole commit"
     if ($1 ~ /^image-/ && $5 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) print "line " NR ": " $1 " has no made date"
     if ($1 !~ /^image-/ && $4 !~ /^https:\/\//) print "line " NR ": " $1 " is not fetched over https"
     n++ }

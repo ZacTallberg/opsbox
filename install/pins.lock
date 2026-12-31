@@ -7,7 +7,7 @@
 # sha256   a file's own, read from the file after downloading it into an empty folder, never copied
 #          from a web page. For an image, the digest of its index, which names each architecture's
 #          layers by their own digests. "apt" for a package from a repository whose signing key is
-#          pinned here: apt checks every package against that key.
+#          pinned here: apt checks every package against that key. "git:<commit>" for a repository.
 # made     the day an image was built (its own "created" date). tools/test_pins.sh --release refuses
 #          a browser older than 90 days. docs/RUNBOOK.md, "Moving a pin", says how to move one.
 node-amd64         22.24.0    d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz
@@ -32,3 +32,11 @@ lima-linux-arm64   2.3.2      18cd5294b3433342c7063e953c3480f1cfbad1d623da190e4a
 lima-linux-amd64   2.3.2      3abeb717581deae347d8ef0ae3e27483ece12b21416000774f6865008dafe399  https://github.com/lima-vm/lima/releases/download/v2.3.2/lima-2.3.2-Linux-x86_64.tar.gz
 ubuntu-disk-amd64  24.04-20261213  ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2  https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
 ubuntu-disk-arm64  24.04-20261213  ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7  https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img
+dokku-postgres     2.8.1      git:eb3c9a862692502f7679ceabc36d5917683979c7  https://github.com/dokku/dokku-postgres.git
+dokku-redis        2.8.1      git:9f6a6f1ab121304c23c03b7ed7a7148632d97e54  https://github.com/dokku/dokku-redis.git
+dokku-datastore-amd64  v0.16.1  05394191ce114ed7a0921563ce4d4ff9c85c140e9cadeeb123bc3dcb76028c76  https://github.com/dokku/dokku-datastore/releases/download/v0.16.1/dokku-datastore-linux-amd64
+dokku-datastore-arm64  v0.16.1  2710fc3660b4d7ed227e278b110acc78d2ee0afbb98237facbe24f3469291295  https://github.com/dokku/dokku-datastore/releases/download/v0.16.1/dokku-datastore-linux-arm64
+image-postgres     19.0           a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8  docker.io/library/postgres:19.0  2026-12-19
+image-redis        8.12.2         1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71  docker.io/library/redis:8.12.2  2026-12-19
+image-busybox      1.37.0-uclibc  7aa3d3c53cc1ed823c6a5967ebaac87700a5b0766af45ff599dbca3506c8b072  docker.io/library/busybox:1.37.0-uclibc  2024-09-26
+image-dokku-wait   0.9.3          92faf0a751f4b6a777e623c2afe5968dcde066ce78c1d64f7125ab85aa64421f  docker.io/dokku/wait:0.9.3  2024-09-22

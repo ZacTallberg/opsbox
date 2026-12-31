@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Stand-in model servers, so that Google's and OpenAI's own programs can be run for real without an account.
 
-It speaks just enough of the Gemini API (`models/<m>:streamGenerateContent`) and of OpenAI's Responses API
-(`/v1/responses`) for `agy` and `codex` to hold a conversation, and answers by what the last message says:
+It speaks just enough of the Gemini API (`models/<m>:streamGenerateContent`), of OpenAI's Responses API
+(`/v1/responses`) and of Anthropic's Messages API (`/v1/messages`) for `agy`, `codex` and `claude` to hold a
+conversation, and answers by what the last message says:
 
   RUN <command>     asks for that command to be run, then says "Done: <what it printed>"
   OUT <command>     the same, asked for outside the program's sandbox
@@ -135,6 +136,10 @@ class H(BaseHTTPRequestHandler):
                 return self.gemini(b)
             if self.path.split("?")[0].endswith("/responses"):
                 return self.openai(b)
+            if self.path.split("?")[0].endswith("/messages"):
+                return self.anthropic(b)
+            if self.path.split("?")[0].endswith("/count_tokens"):
+                return self.send(200, {"input_tokens": 100})
             note(post=self.path, body=b)
             self.send(200, {})
         except (BrokenPipeError, ConnectionResetError):
@@ -194,6 +199,57 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(0.2)
             parts = [{"text": "end."}]
         self.ev(out(parts, True))
+
+    # --- Anthropic's Messages API ---
+    def anthropic(self, b):
+        said, result = [], None
+        for m in b.get("messages", []):
+            parts = m.get("content")
+            parts = [{"type": "text", "text": parts}] if isinstance(parts, str) else parts or []
+            for p in parts if m.get("role") == "user" else []:
+                if p.get("type") == "text":
+                    t = re.sub(r"<(system-reminder|local-command-\w+|command-\w+)>.*?</\1>", "", p.get("text", ""), flags=re.S).strip()
+                    if t:
+                        said.append(t)
+                        result = None
+                elif p.get("type") == "tool_result":
+                    r = p.get("content")
+                    result = r if isinstance(r, str) else " ".join(x.get("text", "") for x in r or [] if isinstance(x, dict))
+        tools = [t.get("name") for t in b.get("tools") or []]
+        system = b.get("system") if isinstance(b.get("system"), str) else " ".join(x.get("text", "") for x in b.get("system") or [])
+        note(api="anthropic", path=self.path, said=[t[:300] for t in said[-2:]], result=result, tools=tools, model=b.get("model"), system=system[:400],
+             key=bool(self.headers.get("authorization") or self.headers.get("x-api-key")), beta=self.headers.get("anthropic-beta"))
+        kind, v = plan(said, result)
+        if spent(str(b.get("model"))):
+            kind = "limit"
+        if kind in ("limit", "broken"):
+            code, word, why = (429, "rate_limit_error", "This request would exceed your account's rate limit. Please try again later.") if kind == "limit" \
+                else (529, "overloaded_error", "Overloaded")
+            return self.send(code, {"type": "error", "error": {"type": word, "message": why}})
+        tool = {"run": "Bash", "out": "Bash", "back": "Bash", "write": "Write", "help": "Agent" if "Agent" in tools else "Task"}.get(kind)
+        if tool and tool not in tools:
+            kind, v, tool = "say", "You said: " + said[-1], None
+        args = {"Bash": {"command": v, "description": "Run the stand-in's command", **({"run_in_background": True} if kind == "back" else {})},
+                "Write": {"file_path": v, "content": "one\ntwo\n"},
+                "Agent": {"description": "a check", "prompt": v, "subagent_type": "general-purpose"}}
+        args["Task"] = args["Agent"]
+        mid, use = "msg_" + uuid.uuid4().hex, {"input_tokens": 100, "output_tokens": 20, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+        head = {"id": mid, "type": "message", "role": "assistant", "model": b.get("model"), "stop_sequence": None, "usage": use}
+        block = {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:20], "name": tool, "input": args[tool]} if tool else {"type": "text", "text": v if kind == "say" else ""}
+        why = "tool_use" if tool else "end_turn"
+        if not b.get("stream"):
+            return self.send(200, {**head, "content": [block], "stop_reason": why})
+        self.stream()
+        ev = lambda name, **kw: self.ev({"type": name, **kw}, name)
+        ev("message_start", message={**head, "content": [], "stop_reason": None})
+        ev("content_block_start", index=0, content_block={**block, **({"input": {}} if tool else {"text": ""})})
+        for i in range(v if kind == "slow" else 0):
+            ev("content_block_delta", index=0, delta={"type": "text_delta", "text": "word%d " % i})
+            time.sleep(0.2)
+        ev("content_block_delta", index=0, delta={"type": "input_json_delta", "partial_json": json.dumps(block["input"])} if tool else {"type": "text_delta", "text": block["text"] or "end."})
+        ev("content_block_stop", index=0)
+        ev("message_delta", delta={"stop_reason": why, "stop_sequence": None}, usage=use)
+        ev("message_stop")
 
     # --- OpenAI's Responses API ---
     def openai(self, b):

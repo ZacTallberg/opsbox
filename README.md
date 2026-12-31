@@ -112,6 +112,11 @@ How to work:
    comes back after a restart, what is still waiting on me (backups, notifications), and the three
    commands I am most likely to need.
 
+9. As you go, keep ~/opsbox-install-notes.md: one line, with the time, for each thing that stopped you,
+   each command you had to change, and each question I had to ask. At the end show it to me with what
+   `sudo opsbox-doctor --report` prints, and ask whether I want to send them to the people who make
+   opsbox. Send nothing yourself.
+
 Care: this box will hold an agent with root that takes instructions through a web page. Do not weaken
 anything docs/ARCHITECTURE.md "What protects it" describes to get past a problem; tell me instead.
 ```
@@ -126,6 +131,8 @@ during the install. Read each one, and allow it when it matches what the agent j
 ### If the install stops
 
 - Every step is safe to run again. Ask your agent to read what the step printed, fix the cause and repeat it.
+- Still stuck: [open an issue](https://github.com/ZacTallberg/opsbox/issues/new?template=problem.md) with what
+  `sudo opsbox-doctor --report` prints. It leaves out your domain, addresses, account and app names.
 - **If you downloaded opsbox on 30 or 31 December 2026** and the step `install/40-console.sh` failed, that was a fault in
   that version, mended since. Tell your agent: "run `git pull` in ~/opsbox, bring the box's copy up to date with
   `install/on-box --send`, then run `sudo install/40-console.sh` on the box again".
@@ -364,7 +371,9 @@ they do not work.
   upstream" in a chat. It is checked before it goes live and put back if it does not work.
 - **Questions and problems:** [open an issue](https://github.com/ZacTallberg/opsbox/issues). For a security weakness, use
   [a private report](https://github.com/ZacTallberg/opsbox/security/advisories/new) instead.
-- **Licence:** the author has not chosen one for the kit's own files yet, so ordinary copyright applies to them: ask
-  before you redistribute or sell it. Other people's work in it keeps its own licence ([THIRD-PARTY.md](THIRD-PARTY.md)).
+- **Licence:** use it, change it and share it for anything except selling it, or a service like it, as your own; each
+  version becomes Apache-2.0 two years after it is published ([LICENSE.md](LICENSE.md), the Functional Source License).
+  What you make with it is yours, the app template included ([MIT-0](template/LICENSE)). Other people's work in it keeps
+  its own licence ([THIRD-PARTY.md](THIRD-PARTY.md)).
 - opsbox runs Claude Code (Anthropic's), Antigravity CLI (Google's) or Codex CLI (OpenAI's), each as its maker publishes
   it. It is an independent project, not made or endorsed by any of them.

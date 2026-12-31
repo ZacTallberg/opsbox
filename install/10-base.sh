@@ -128,6 +128,7 @@ else
   # Every app here builds from its own Dockerfile. herokuish, which dokku recommends for apps without
   # one, is left out: installing it pulls a 1 GB build image by its tag, not by its digest.
   step apt-get install -y -qq "dokku=$DOKKU_VERSION" herokuish-
+  touch /etc/opsbox/nginx-is-ours   # what it listens on is this kit's to set (below)
   step dokku plugin:install-dependencies --core
   note "$(dokku version) · $(docker --version)"
 fi
@@ -142,12 +143,24 @@ if command -v dokku >/dev/null 2>&1; then
   fi
   # App names plus the domain make long server names; nginx's default bucket is too small for some.
   [ -e /etc/nginx/conf.d/server_names_hash_bucket_size.conf ] || echo 'server_names_hash_bucket_size 512;' > /etc/nginx/conf.d/server_names_hash_bucket_size.conf
+  # The tunnel runs on this machine, so nginx listens on this machine's own address and on no network,
+  # unless OPSBOX_LAN_CIDR opens it to one. A dokku that was here before the kit keeps its own setting.
+  how=reload v4=0.0.0.0 v6=:: ; [ -n "${OPSBOX_LAN_CIDR:-}" ] || { v4=127.0.0.1; v6=::1; }
+  if [ -e /etc/opsbox/nginx-is-ours ]; then
+    if [ "$(dokku nginx:report --global --nginx-global-bind-address-ipv4 2>/dev/null)" != "$v4" ]; then
+      dokku nginx:set --global bind-address-ipv4 "$v4" >/dev/null
+      dokku nginx:set --global bind-address-ipv6 "$v6" >/dev/null
+      rm -f /etc/nginx/conf.d/00-default-vhost.conf
+      how=restart   # a reload cannot swap every address for one of them
+      [ -z "$(dokku --quiet apps:list 2>/dev/null)" ] || dokku proxy:build-config --all >/dev/null
+    fi
+  else v4=0.0.0.0 v6=::; fi
   # A request for a host name no app has claimed gets no answer at all, rather than the first app.
   if [ ! -e /etc/nginx/conf.d/00-default-vhost.conf ]; then
-    cat > /etc/nginx/conf.d/00-default-vhost.conf <<'NGINX'
+    cat > /etc/nginx/conf.d/00-default-vhost.conf <<NGINX
 server {
-    listen      80 default_server;
-    listen      [::]:80 default_server;
+    listen      $v4:80 default_server;
+    listen      [$v6]:80 default_server;
     server_name _;
     access_log  off;
     return 444;
@@ -155,8 +168,8 @@ server {
 NGINX
   fi
   rm -f /etc/nginx/sites-enabled/default
-  nginx -t >/dev/null 2>&1 && systemctl reload nginx || { nginx -t; die "nginx rejected its config"; }
-  note "unknown host names are refused"
+  nginx -t >/dev/null 2>&1 && systemctl $how nginx || { nginx -t; die "nginx rejected its config"; }
+  note "nginx listens on $v4 · unknown host names are refused"
 fi
 
 say "firewall"
@@ -173,7 +186,7 @@ elif [ "${OPSBOX_FIREWALL:-ufw}" = ufw ]; then
   note "ufw on: ssh ($(echo $ports)) from ${OPSBOX_SSH_FROM:-anywhere}; port 80 from ${OPSBOX_LAN_CIDR:-nowhere (the tunnel reaches nginx on loopback)}"
 else
   note "left alone (OPSBOX_FIREWALL=none)"
-  warn "with no firewall, port 80 on this machine answers the console in plain HTTP to whoever can reach it, past Cloudflare. Only do this on a network of your own (docs/SECURITY.md)."
+  [ "${v4:-0.0.0.0}" = 127.0.0.1 ] || warn "with no firewall, port 80 on this machine answers the console in plain HTTP to whoever can reach it, past Cloudflare. Only do this on a network of your own (docs/SECURITY.md)."
 fi
 
 say "repositories: /srv/git, group gitops"

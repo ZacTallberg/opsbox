@@ -10,7 +10,7 @@ if [ -r "$OPSBOX_REPO/kit/agents.sh" ]; then . "$OPSBOX_REPO/kit/agents.sh"; els
 say()  { printf '==> %s\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
-die()  { printf 'FATAL: %s\n' "$*" >&2; exit 1; }
+die()  { printf 'FATAL: %s\n' "$*" >&2; WHY="$*"; exit 1; }
 human() { printf '\nHUMAN STEP: %s\n' "$*"; }
 need_root() { [ "$(id -u)" = 0 ] || die "run this with sudo"; }
 load_conf() {
@@ -24,6 +24,17 @@ load_conf() {
   OPERATOR="${OPSBOX_OPERATOR:-operator}"
   agent_facts "${OPSBOX_AGENT:-claude}" || exit 1
 }
+# One line for each run of an install step: when, which, how long, and what stopped it. `opsbox-doctor
+# --report` puts these lines, without this box's names, in what the owner can send when they ask for help.
+WHY="" STEP_NAME="$(basename "$0" .sh)"
+case "${1:-}" in ""|*[!a-z-]*|-*) ;; *) STEP_NAME="$STEP_NAME $1" ;; esac
+record_end() { # record_end <exit status>
+  [ "$(id -u)" = 0 ] && [ -d /etc/opsbox ] || return 0
+  install -d -m 755 /var/lib/opsbox 2>/dev/null || return 0
+  { [ "$1" = 0 ] && WHY="done" || WHY="stopped (exit $1)${WHY:+: $WHY}"
+    ( umask 077; printf '%s  %-20s %5ss  %s\n' "$(date -u +%FT%TZ)" "$STEP_NAME" "$SECONDS" "$(printf '%s' "$WHY" | tr '\n' ' ' | cut -c1-400)" >> /var/lib/opsbox/install.log ); } 2>/dev/null || true
+}
+trap 'record_end $?' EXIT
 # set_conf KEY VALUE: replace or append one setting, keeping the comments around it.
 set_conf() {
   local k=$1 v=$2 q

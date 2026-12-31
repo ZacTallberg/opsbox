@@ -127,15 +127,12 @@ Found by the review of 2026-12-18 and not yet closed:
   makers' own console, whose agent has root there.
 - **A Gemini or ChatGPT sign-in can be read by the agent** and by code it runs outside a sandbox (an install script, a
   test suite). Claude's cannot: since K013 the relay holds it.
-- **A database for an app** (`opsbox-app-deploy --postgres` or `--redis`) installs dokku's plugin
-  from its GitHub repository as it is that day, and the plugin starts its service from an image by
-  tag. Everything the install itself downloads is checked against its own sha256 or digest.
-- **nginx listens on every interface**; the firewall keeps port 80 closed. With `--firewall none` on a
-  rented server the console would answer in plain HTTP past Cloudflare; the installer warns.
 - **The backup holds the keys to the box** (the Claude token, the tunnel's credentials, sign-in data,
   saved keys). It is refused unless its folder can be kept to root alone, and it is not encrypted.
 
-Closed since the review: another account answering on a console port; an open terminal outliving a
+Closed since the review: nginx listening on every interface (a box installed from now on listens on its own
+loopback address, unless `--lan-cidr` opens it to a network); a database add-on and its images taken as they
+were that day (`install/pins.lock` names each now); another account answering on a console port; an open terminal outliving a
 sign-out or a password change; a changed password leaving old sign-ins open; the control service
 answering under any name; the tunnel token and app secrets on command lines (`opsbox-app-secret`);
 the action log's hook in a file the agent owns (it is in root's managed settings now); uninstalling

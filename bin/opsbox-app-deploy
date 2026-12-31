@@ -61,16 +61,38 @@ fi
 if grep -q "def sso" app/views.py 2>/dev/null && [ "$($S dokku config:get "$APP" SSO_KEY 2>/dev/null | wc -c)" -lt 32 ]; then
   if [ $fresh = 1 ]; then opsbox-sso --no-restart "$APP"; else opsbox-sso "$APP"; fi | sed 's/^/   /'
 fi
-plugin() { $S dokku plugin:list 2>/dev/null | grep -q "^ *$1 " || { echo "   installing the dokku $1 plugin"; $S dokku plugin:install "https://github.com/dokku/dokku-$1.git" "$1" >/dev/null; }; }
+# A database: dokku's add-on at the commit pinned in pins.lock, its helper program checked against its
+# sha256 before the add-on looks for it, and the images by digest (docs/ADR/K010). An add-on that is
+# already here is left as it is: the databases it made depend on it.
+database() { # database postgres|redis
+  local kind=$1 name arch d helper img
+  local lib=/usr/local/share/opsbox/install
+  # shellcheck disable=SC1091
+  . "$lib/pins.sh"
+  if ! $S dokku plugin:list 2>/dev/null | grep -q "^ *$kind "; then
+    echo "   installing the dokku $kind add-on $(pin "dokku-$kind")"
+    arch=$(dpkg --print-architecture); d="/var/lib/dokku/data/$kind"; helper="dokku-datastore-$(pin "dokku-datastore-$arch")"
+    fetch_pinned "dokku-datastore-$arch" "$tmp/$helper"
+    $S install -d -o dokku -g dokku "$d"
+    $S install -o dokku -g dokku -m 755 "$tmp/$helper" "$d/$helper"
+    $S dokku plugin:install "$(pin "dokku-$kind" source)" --committish "$(pin "dokku-$kind" sha256 | cut -d: -f2)" --name "$kind" >/dev/null
+  fi
+  ! $S dokku "$kind:exists" "$2" >/dev/null 2>&1 || return 0
+  for img in "image-$kind" image-busybox image-dokku-wait; do
+    $S docker image inspect "$(pin "$img" source)" >/dev/null 2>&1 && continue
+    $S docker pull -q "$(pin "$img" image)" >/dev/null
+    $S docker tag "$(pin "$img" image)" "$(pin "$img" source | sed 's#^docker.io/library/##; s#^docker.io/##')"
+  done
+  $S env "${kind^^}_DISABLE_PULL=true" dokku "$kind:create" "$2" --image "$kind" --image-version "$(pin "image-$kind")" >/dev/null
+}
+tmp=$(mktemp -d); trap 'find "$tmp" -depth -delete 2>/dev/null' EXIT
 if [ "$PG" = 1 ]; then
-  plugin postgres
-  $S dokku postgres:exists "$APP-db" >/dev/null 2>&1 || $S dokku postgres:create "$APP-db" >/dev/null
+  database postgres "$APP-db"
   $S dokku postgres:linked "$APP-db" "$APP" >/dev/null 2>&1 || $S dokku postgres:link "$APP-db" "$APP" --no-restart >/dev/null
   echo "   postgres: $APP-db linked (the app reads DATABASE_URL)"
 fi
 if [ "$REDIS" = 1 ]; then
-  plugin redis
-  $S dokku redis:exists "$APP-redis" >/dev/null 2>&1 || $S dokku redis:create "$APP-redis" >/dev/null
+  database redis "$APP-redis"
   $S dokku redis:linked "$APP-redis" "$APP" >/dev/null 2>&1 || $S dokku redis:link "$APP-redis" "$APP" --no-restart >/dev/null
   echo "   redis: $APP-redis linked (the app reads REDIS_URL)"
 fi
@@ -78,4 +100,5 @@ if [ "${OPSBOX_DNS:-wildcard}" = per-app ] && [ "${OPSBOX_TUNNEL:-0}" = 1 ]; the
   getent hosts "$HOST" >/dev/null 2>&1 || { echo "   DNS record for $HOST"; $S /usr/local/bin/opsbox-route "$HOST" || echo "   WARN: add a CNAME for $HOST to the tunnel in the Cloudflare dashboard" >&2; }
 fi
 
+find "$tmp" -depth -delete
 exec ship "$APP" "$top" "${pass[@]}"

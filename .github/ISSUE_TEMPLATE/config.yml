@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security weakness
+    url: https://github.com/ZacTallberg/opsbox/security/advisories/new
+    about: Report it privately here, so it can be mended before it is public.
