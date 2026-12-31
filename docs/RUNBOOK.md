@@ -207,7 +207,9 @@ Redis services and a Gemini or ChatGPT sign-in are not in it.
     sudo opsbox-backup key                # the recovery key again, in a terminal only
 
 It runs every night at 03:40, with the check once a week (`/var/log/opsbox-backup.log`). A failure is said
-once on your phone, and once more when it works again; `sudo opsbox-doctor` shows the last good copy and the last
+once on your phone, and once more when it works again. A database that is stopped or cannot be read counts as one,
+and the rest is still copied. So does a place whose earlier copies are gone, such as a disk that is not mounted
+on the other computer: nothing is written there until you look, or run `setup` again to start over. `sudo opsbox-doctor` shows the last good copy and the last
 practice restore. It keeps every copy of the last three days, then one a day for 30 days
 (`OPSBOX_BACKUP_KEEP`), then one a month for a year.
 
@@ -218,7 +220,7 @@ the live one alone. It says how to remove it. It has the app's real settings, so
 
 **One app, put back.** Its files, databases and settings become those of the copy. What was there is
 kept in a folder the command names, and if the app's page answered before and does not afterwards,
-everything goes back by itself. `--run` takes a copy's name from `list`; without it the newest is used.
+or the restore is cut off half way, everything goes back by itself. `--run` takes a copy's name from `list`; without it the newest is used.
 
     sudo opsbox-backup restore shop --run 1a2b3c4d
 
@@ -229,6 +231,8 @@ everything goes back by itself. `--run` takes a copy's name from `list`; without
 2. Plug in the backup disk, then in a terminal: `sudo opsbox-backup restore-box --from <place>`. It
    asks for the key, brings back the repositories, settings, conversations and the console, and then
    builds each app from its repository at the commit that was live and gives it its data.
+   Settings, keys, conversations and console data the computer already had are moved to a folder it names, so it can be
+   run a second time.
 3. It ends with a list of what is left: starting the tunnel, and signing the agent in if it does not answer.
 
 **Copies from before they were encrypted** are dated folders in the same place. They are left as they are, readable by
