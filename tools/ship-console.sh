@@ -128,6 +128,8 @@ if [ "$ok" != 1 ]; then
 fi
 sudo systemctl reset-failed "$unit" 2>/dev/null || true
 echo "kit $sha installed"
+# A signed release may name who signs the ones after it (docs/ADR/K022).
+sudo bash "$dir/bin/opsbox-signers" adopt "$repo" || echo "NOTE: who signs the next release could not be read from this one" >&2
 # Keep the newest few kit copies; each is a way back (sudo bash /opt/opsbox-kit-<sha>/kit/bringup.sh).
 ls -dt /opt/opsbox-kit-* 2>/dev/null | tail -n +6 | while read -r old; do
   case "$old" in /opt/opsbox-kit-?*) sudo rm -rf "${old:?}" ;; esac

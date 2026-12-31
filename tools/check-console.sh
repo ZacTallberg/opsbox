@@ -106,8 +106,9 @@ bash "$tmp/tools/test_update.sh" "$tmp/bin/opsbox-update"
 bash "$tmp/tools/test_updates_key.sh" "$tmp/install/updates-key.sh"
 grep -q '/etc/claude-code/managed-settings.json' "$b" && grep -q 'env -u OPS_TOOL_LOG -u OPS_TOOL_LOG_DIR /usr/bin/python3 /usr/local/lib/opsbox/tool-log.py' "$b" \
   || { echo "FAIL: the action log's hook would be back in a file the agent's own account can change"; exit 1; }
-[ -s "$tmp/install/release-signers" ] && grep -q 'install/release-signers" /etc/opsbox/release-signers' "$tmp/install/40-console.sh" && grep -q 'verify-tag' "$tmp/bin/opsbox-update" \
+[ -s "$tmp/install/release-signers" ] && grep -q 'install/release-signers" /etc/opsbox/release-signers' "$tmp/install/40-console.sh" && grep -q 'opsbox-signers" newest' "$tmp/bin/opsbox-update" && grep -q 'verify-tag' "$tmp/bin/opsbox-signers" \
   || { echo "FAIL: an update would take whatever was pushed upstream, signed or not"; exit 1; }
+grep -q 'sudo bash "$dir/bin/opsbox-signers" adopt "$repo"' "$tmp/tools/ship-console.sh" || { echo "FAIL: a box would go on trusting a key its makers have put away, and refuse the one that took its place"; exit 1; }
 grep -q 'outbox.sh /usr/local/bin/outbox' "$b" && grep -q 'OUTBOX_DIR=%s' "$b" || { echo "FAIL: bringup.sh does not install outbox, or does not say where the outbox is"; exit 1; }
 bash "$tmp/tools/test_outbox.sh" "$tmp/kit/outbox.sh"
 grep -q 'CONSOLE_FW_SERVE=$U' "$b" || { echo "FAIL: another account could answer on the console's ports while a service restarts"; exit 1; }

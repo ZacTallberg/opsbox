@@ -54,9 +54,10 @@ models, unless you turn that off, and with Google people may read it until then:
 - a failed update is taken back out of the box's own repository.
 
 - **it takes only a release its makers signed**: a tag signed by a key named in
-  `/etc/opsbox/release-signers`, which the install puts there and no update replaces. Someone who
-  can push to the repository, with a stolen login or a leaked token, cannot sign one, so cannot
-  reach your box. Work pushed after the last release is not offered.
+  `/etc/opsbox/release-signers`, which the install puts there. Only a release signed by one of those
+  keys can name the keys for the next. Someone who can push to the repository, with a stolen login or
+  a leaked token, cannot sign one, so cannot reach your box. Work pushed after the last release is
+  not offered.
 
 The update is also on the console's **Your box** page, with the makers' own words about it and the
 changed files that run as root.

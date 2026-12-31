@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Who may sign a release of this kit, and how that is handed on (docs/ADR/K022). The keys this box trusts
+# are in /etc/opsbox/release-signers. A release signed by one of them may name the keys for the releases
+# after it, in its own install/release-signers. Nothing else changes the list: not a commit, not a pushed
+# branch, not a tag signed by anyone else, not a file changed in this box's own copy.
+#   opsbox-signers newest <repo> <version> <signers> <out>   the newest signed release in that version's
+#                       history, as "<name> <commit>"; writes the keys trusted once it is taken to <out>
+#   sudo opsbox-signers adopt <repo> [<signers>]              trust from now on what the newest signed release
+#                       in <repo>'s HEAD names (tools/ship-console.sh runs it once the kit is in)
+# A list that leaves out the key which signed the release counts only when the signed words of that release
+# say "Signers: changed", so a list nobody meant to publish shuts no box out.
+set -euo pipefail
+export GIT_NO_REPLACE_OBJECTS=1
+cmd="${1:-}"; repo="${2:-}"
+g() { git -C "$repo" -c safe.directory='*' -c core.fsmonitor=false -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen "$@"; }
+keys() {  # <signers file>: the fingerprint of each key it names; fails when a line is not a signer
+  local line key print
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    key=$(awk '{for (i = 2; i < NF; i++) if ($i ~ /^(ssh|sk-ssh|sk-ecdsa|ecdsa)-/) {print $i, $(i+1); exit}}' <<<"$line")
+    [ -n "$key" ] && print=$(ssh-keygen -lf - <<<"$key" 2>/dev/null) || return 1
+    awk '{print $2}' <<<"$print"
+  done < "$1"
+}
+newest() {  # <version> <signers> <out>
+  local trust="$3" top best=-1 found="" tag c depth said key names round next
+  top=$(g rev-parse -q --verify "$1^{commit}"); cat "$2" > "$trust"; next=$(mktemp)
+  # Each round finds the furthest release the trusted keys signed; when it hands on to other keys, the
+  # next round looks further with those.
+  for round in $(seq 1 20); do
+    local at=""
+    while read -r tag; do
+      [ -n "$tag" ] || continue
+      c=$(g rev-parse -q --verify "$tag^{commit}" 2>/dev/null) || continue
+      g merge-base --is-ancestor "$c" "$top" 2>/dev/null || continue
+      depth=$(g rev-list --count "$c"); [ "$depth" -gt "$best" ] || continue
+      [ -z "$found" ] || g merge-base --is-ancestor "${found#* }" "$c" || continue
+      said=$(g -c gpg.ssh.allowedSignersFile="$trust" verify-tag "$(g rev-parse "$tag")" 2>&1) || continue
+      best=$depth; at="${tag##*/} $c"; key=$(grep -oE 'SHA256:[A-Za-z0-9+/]+' <<<"$said" | head -1)
+      changed=$(g cat-file tag "$tag" | sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' | grep -cx 'Signers: changed' || true)
+    done < <(g for-each-ref --sort=-creatordate --format='%(refname)' refs/upstream-tags/ refs/tags/ | head -120)
+    [ -n "$at" ] || break
+    found=$at
+    g cat-file blob "${found#* }:install/release-signers" > "$next" 2>/dev/null || break
+    names=$(keys "$next") && [ -n "$names" ] || break
+    grep -qxF -- "$key" <<<"$names" || [ "$changed" != 0 ] || break
+    ! cmp -s "$next" "$trust" || break
+    cat "$next" > "$trust"
+  done
+  rm -f "${next:?}"
+  [ -n "$found" ] && echo "$found"
+}
+case "$cmd" in
+  newest)
+    [ $# = 5 ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+    newest "$3" "$4" "$5" ;;
+  adopt)
+    signers="${3:-/etc/opsbox/release-signers}"; from="$signers.from"
+    [ -n "$repo" ] && [ -s "$signers" ] || exit 0
+    new=$(mktemp "$signers.XXXXXX"); trap 'rm -f "${new:?}"' EXIT
+    release=$(newest HEAD "$signers" "$new") || exit 0
+    ! cmp -s "$new" "$signers" || exit 0
+    # Only ever forwards: an older release cannot bring back a key a later one left out.
+    was=$(cat "$from" 2>/dev/null || true)
+    if [ -n "$was" ] && ! g merge-base --is-ancestor "$was" "${release#* }" 2>/dev/null; then
+      echo "NOTE: ${release% *} does not continue the release this box's list of signers came from: the list stays as it is" >&2; exit 0
+    fi
+    chmod 644 "$new"; cp -p "$signers" "$signers.before"
+    echo "${release#* }" > "$from"; mv -f "$new" "$signers"
+    echo "==> ${release% *} names who signs the releases after it: this box now trusts"
+    keys "$signers" | sed 's/^/    /' ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

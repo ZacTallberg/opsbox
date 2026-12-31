@@ -83,6 +83,40 @@ out="$(up "$t/up" --to "$s3")"; rc=$?
 check "the newer, unsigned work cannot be taken by naming it" "$([ "$rc" = 1 ] && [ "$(git --git-dir="$t/box.git" show main:a.txt)" = one ] && echo ok)" "rc=$rc $out"
 out="$(up "$t/up" --to "$s2")"; rc=$?
 check "the signed release is taken" "$([ "$rc" = 0 ] && [ "$(git --git-dir="$t/box.git" show main:a.txt)" = two ] && echo ok)" "rc=$rc $out"
+# --- the keys change hands (docs/ADR/K022): makers -> phone, by a release the makers' own key signed ---
+ssh-keygen -q -t ecdsa -N '' -C phone -f "$t/phone" </dev/null
+signersbin="$(dirname "$tool")/opsbox-signers"
+line() { printf 'releases@opsbox namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$t/$1.pub")"; }
+# The ship's kit half is what hands the list over; this stand-in does it the way tools/ship-console.sh does.
+printf '#!/usr/bin/env bash\necho "shipped $1"\n[ "$1" != kit ] || bash "%s" adopt "$(cd "$(dirname "$0")/.." && pwd)" "%s"\n' "$signersbin" "$t/signers" > "$t/up/tools/ship-console.sh"
+commit() { g -C "$t/up" add -A; g -C "$t/up" commit -q --allow-empty -m "$1"; }
+handover() { g -C "$t/up" -c gpg.format=ssh -c user.signingkey="$1" tag -s "$2" -m "release $2" -m "Signers: changed"; }
+offered() { sed -n 's/^Release \([^,]*\), signed.*/\1/p' <<<"$(up "$t/up" --check)"; }
+take() { up "$t/up" --to "$(g -C "$t/up" rev-parse "$1^{commit}")"; }
+mkdir -p "$t/up/install"; line makers > "$t/up/install/release-signers"; commit "the list as it was"; sign "$t/makers" r4; out="$(take r4)"
+line stranger > "$t/up/install/release-signers"; commit "a pushed commit names a stranger"; sign "$t/stranger" r5-stolen; g -C "$t/up" tag r5-plain
+handover "$t/stranger" r5-stolen2
+check "a pushed list of signers, unsigned or signed by a stranger, is offered to nobody and trusted by nobody" "$([ "$(offered)" = "" ] && cmp -s "$t/signers" <(line makers) && echo ok)" "$(up "$t/up" --check) $out"
+line phone > "$t/up/install/release-signers"; commit "the phone's key, and nobody said so"; sign "$t/makers" r6; out="$(take r6)"
+check "a list without the key that signed it changes nothing unless the signed words say so" "$(grep -q '^updated to' <<<"$out" && cmp -s "$t/signers" <(line makers) && echo ok)" "$out"
+commit "the change-over"; handover "$t/makers" r7; cp "$t/signers" "$t/signers.old"; g clone -q --bare "$t/box.git" "$t/late.git"
+out="$(take r7)"
+check "a release by the trusted key that says so hands on to the phone's key" "$(cmp -s "$t/signers" <(line phone) && grep -q 'now trusts' <<<"$out" && echo ok)" "$out"
+commit "after"; sign "$t/makers" r8-old-key; out="$(offered)"
+line stranger > "$t/up/install/release-signers"; commit "the old key tries to hand on again"; handover "$t/makers" r8-old-key2
+check "the old key signs nothing this box takes any more" "$([ -z "$out" ] && [ -z "$(offered)" ] && cmp -s "$t/signers" <(line phone) && echo ok)" "$out"
+g -C "$t/up" tag -d r8-old-key r8-old-key2 >/dev/null; line phone > "$t/up/install/release-signers"; commit "the first of the phone's"; sign "$t/phone" r9
+check "the next release is the phone's" "$([ "$(offered)" = r9 ] && grep -q '^updated to' <<<"$(take r9)" && echo ok)"
+# A box that slept through the change-over: only the old key trusted, two releases behind.
+(export OPSBOX_MIRROR_DIR="$t/late.git"; cp "$t/signers.old" "$t/signers"; rm -f "$t/signers.from"; o="$(offered)"; out="$(take r9)"; [ "$o" = r9 ] && cmp -s "$t/signers" <(line phone) && [ "$(git --git-dir="$t/late.git" rev-parse main)" = "$(g -C "$t/up" rev-parse r9^{commit})" ])
+check "a box far behind goes to the newest release in one step and trusts the phone's key after it" "$([ $? = 0 ] && echo ok)"
+# This box's own copy: a list changed here, shipped here, is not the makers' word; nor is an older release.
+g clone -q "$t/late.git" "$t/own"; line stranger > "$t/own/install/release-signers"; g -C "$t/own" commit -qam "our own list"; g -C "$t/own" fetch -q "$t/up" '+refs/tags/r*:refs/upstream-tags/r*'
+bash "$signersbin" adopt "$t/own" "$t/signers"
+{ line phone; line makers; } > "$t/up/install/release-signers"; commit "two keys"; sign "$t/phone" r10; take r10 >/dev/null; two="$(cat "$t/signers")"
+line phone > "$t/up/install/release-signers"; commit "one again"; sign "$t/phone" r11; take r11 >/dev/null
+g -C "$t/up" checkout -q --detach r10; bash "$signersbin" adopt "$t/up" "$t/signers" 2>/dev/null
+check "a list changed in this box's own copy is not taken, and an older release cannot bring a dropped key back" "$([ "$(wc -l <<<"$two")" = 2 ] && cmp -s "$t/signers" <(line phone) && echo ok)" "$two / $(cat "$t/signers")"
 unset OPSBOX_SIGNERS
 check "no working folder is left behind" "$([ -z "$(ls "$t/home/work/.update" | grep -v '^lock$')" ] && echo ok)" "$(ls "$t/home/work/.update")"
 exit $bad

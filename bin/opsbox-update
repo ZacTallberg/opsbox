@@ -7,8 +7,8 @@
 #                              checks, ship the app and the kit
 # Code taken this way runs as root on this box, so (docs/SECURITY.md):
 # - only a release signed by the kit's makers is taken: a version of upstream that carries a tag
-#   signed by a key in /etc/opsbox/release-signers (put there at install, never replaced by an
-#   update). Whoever can push to the repository cannot make one;
+#   signed by a key in /etc/opsbox/release-signers. Whoever can push to the repository cannot make
+#   one, and only a release signed that way can name other keys for the next (bin/opsbox-signers);
 # - the address must be https or ssh, never a plain one;
 # - only a version that continues the last one taken is accepted: an upstream whose history was
 #   rewritten is refused and said;
@@ -68,25 +68,15 @@ cd "$w"
 git remote add upstream "$up"
 git fetch -q upstream main '+refs/tags/r*:refs/upstream-tags/r*' || { echo "could not reach $up" >&2; echo "If the kit's repository is private: sudo opsbox-setup updates key, and add the key it prints to that repository as a read-only deploy key." >&2; exit 1; }
 head_=$(git rev-parse upstream/main)
-# Only a signed release is offered. The newest tag on upstream's main whose signature is by a key
-# this box was installed with is the release; work pushed after it is not yet anyone's to take.
+# Only a signed release is offered: the furthest tag on upstream's main whose signature is by a key this
+# box trusts, or by one such a release handed on to. Work pushed after it is not yet anyone's to take.
 signers="${OPSBOX_SIGNERS:-/etc/opsbox/release-signers}"
 release=""
 if [ -s "$signers" ]; then
-  # Of the signed tags on upstream's main, the one furthest along its history (two made in the same
-  # second cannot be told apart by their dates).
-  best=-1; top=$head_
-  while read -r tag; do
-    [ -n "$tag" ] || continue
-    c=$(git rev-parse -q --verify "$tag^{commit}" 2>/dev/null) || continue
-    git merge-base --is-ancestor "$c" "$top" 2>/dev/null || continue
-    depth=$(git rev-list --count "$c")
-    [ "$depth" -gt "$best" ] || continue
-    if git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$(git rev-parse "$tag")" >/dev/null 2>&1; then
-      release=${tag##*/}; best=$depth; head_=$c
-    fi
-  done < <(git for-each-ref --sort=-creatordate --format='%(refname)' refs/upstream-tags/ | head -60)
-  [ -z "$release" ] || newer=$(git rev-list --count "$head_".."$top")
+  top=$head_; next="$w/.git/release-signers"
+  if found=$(bash "$(dirname "$(readlink -f "$0")")/opsbox-signers" newest "$w" "$top" "$signers" "$next"); then
+    release=${found% *}; head_=${found#* }; newer=$(git rev-list --count "$head_".."$top")
+  fi
   if [ -z "$release" ]; then
     echo "REFUSED: $up offers no release signed by a key this box trusts ($signers). Nothing was changed." >&2
     echo "Its makers have not signed one yet, or what is there is not theirs." >&2
@@ -155,6 +145,8 @@ back() {
 }
 trap back EXIT
 echo "==> merged ${full:0:12}; shipping the console app"
+# The keys this release was found by, so the ship knows it for a signed one too.
+[ -z "$release" ] || export OPSBOX_SIGNERS="$next"
 tools/ship-console.sh app
 app_live=1
 echo "==> shipping the kit"

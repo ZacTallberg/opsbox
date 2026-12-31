@@ -26,8 +26,8 @@ kit=/opt/opsbox-kit-bootstrap
 rm -rf "${kit:?}" && mkdir -p "$kit" && cp -r "$OPSBOX_REPO/kit" "$kit/kit" && chown -R root:root "$kit"
 bash "$kit/kit/bringup.sh" 2>&1 | sed 's/^/    /' || die "the kit's bring-up failed: the lines above say where"
 
-# Who may sign a release of this kit: put in place once, by this install, and never replaced by an
-# update (an update is what it is there to check).
+# Who may sign a release of this kit: put in place by this install. After that only a release signed by a
+# key already in it can change it (bin/opsbox-signers).
 [ -s /etc/opsbox/release-signers ] || install -o root -g root -m 644 "$OPSBOX_REPO/install/release-signers" /etc/opsbox/release-signers
 say "this repository becomes the agent's: /srv/git/opsbox.git and ~$AGENT/work/opsbox"
 git config --system --get-all safe.directory 2>/dev/null | grep -qx "$OPSBOX_REPO" || git config --system --add safe.directory "$OPSBOX_REPO"
